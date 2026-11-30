@@ -285,12 +285,16 @@ impl Writer {
     }
 }
 impl keymouse::ReportWriter for Writer {
+    fn ready(&self) -> bool {
+        !self.pending
+            || self.ack.delivered_sequence().wrapping_sub(self.input.submitted_sequence()) as i32 >= 0
+    }
     fn write(&mut self, data: &[u8], delivery: keymouse::Delivery) -> Result<()> {
         if !self.owner.alive() {
             bail!("HIDMaestro 输出辅助进程已停止");
         }
-        // FlexInput's continuous mouse path publishes raw frames at its I/O
-        // cadence; it does not synchronously wait for every motion ACK.
+        // Stream callers have already checked the previous frame's delivery.
+        // A release must still be able to neutralize a stalled slot.
         if delivery == keymouse::Delivery::Confirmed {
             self.finish()?;
         }

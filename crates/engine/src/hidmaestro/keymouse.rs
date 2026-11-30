@@ -26,6 +26,9 @@ pub(super) enum Delivery {
 }
 
 pub(super) trait ReportWriter: Send + 'static {
+    fn ready(&self) -> bool {
+        true
+    }
     fn write(&mut self, report: &[u8], delivery: Delivery) -> Result<()>;
     fn finish(&mut self) -> Result<()> {
         Ok(())
@@ -146,6 +149,7 @@ impl KeyMouse {
             && s.queue.is_empty()
             && dx.unsigned_abs() <= 32767
             && dy.unsigned_abs() <= 32767
+            && self.shared.with_mouse(|writer| Ok(writer.ready()))?
         {
             self.write_at_tick(&mut s, mouse_report(buttons, dx as i16, dy as i16, 0, 0))?;
             s.stats.direct_motion_reports += 1;
@@ -164,13 +168,15 @@ impl KeyMouse {
         let mut s = self.shared.lock();
         Shared::error(&s)?;
         if !s.busy && !s.reset && s.queue.is_empty() && s.last_mouse[1..7] != [0; 6] {
+            if !self.shared.with_mouse(|writer| Ok(writer.ready()))? {
+                return self.enqueue(s, Report::Motion { buttons, x: 0, y: 0 });
+            }
             self.write_at_tick(&mut s, mouse_report(buttons, 0, 0, 0, 0))?;
         }
         Ok(())
     }
     fn write_at_tick(&self, s: &mut State, report: [u8; 7]) -> Result<()> {
-        // An idle worker owns no pending edge or ACK. Hold the state lock
-        // through the nonblocking raw write so it cannot start one mid-flush.
+        // The caller holds the state lock from the ready check through publication.
         let start = Instant::now();
         let result = self
             .shared
@@ -416,6 +422,7 @@ impl<K: ReportWriter> Devices<'_, K> {
                 mut x,
                 mut y,
             } => loop {
+                self.shared.with_mouse(|writer| writer.finish())?;
                 if !self.shared.current(generation) {
                     return Ok(());
                 }
@@ -948,6 +955,51 @@ mod tests {
             .unwrap()
             .iter()
             .all(|(_, b)| b.iter().all(|v| *v == 0)));
+    }
+    #[test]
+    fn unacknowledged_motion_survives_the_next_move_and_idle_tick() {
+        struct Slot {
+            occupied: bool,
+            pending_ack: Receiver<()>,
+            writes: Sender<Vec<u8>>,
+        }
+        impl ReportWriter for Slot {
+            fn ready(&self) -> bool {
+                !self.occupied
+            }
+            fn finish(&mut self) -> Result<()> {
+                if self.occupied {
+                    self.pending_ack.recv_timeout(Duration::from_secs(2))?;
+                    self.occupied = false;
+                }
+                Ok(())
+            }
+            fn write(&mut self, report: &[u8], mode: Delivery) -> Result<()> {
+                if mode == Delivery::Stream {
+                    assert!(!self.occupied, "overwrote an unacknowledged mouse frame");
+                    self.occupied = true;
+                    self.writes.send(report.to_vec())?;
+                }
+                Ok(())
+            }
+        }
+        let (ack, pending_ack) = mpsc::channel();
+        let (writes, reports) = mpsc::channel();
+        let keyboard = Fake {
+            mouse: false, log: Arc::default(), gate: None, fail_press: false,
+        };
+        let io = KeyMouse::start(keyboard, Slot { occupied: false, pending_ack, writes }).unwrap();
+        io.motion(0, 12, -2).unwrap();
+        io.motion(0, 8, 1).unwrap();
+        let next = || xy(&reports.recv_timeout(Duration::from_secs(2)).unwrap());
+        assert_eq!(next(), (12, -2));
+        ack.send(()).unwrap();
+        io.drain().unwrap();
+        assert_eq!(next(), (8, 1));
+        io.idle_motion(0).unwrap();
+        ack.send(()).unwrap();
+        io.drain().unwrap();
+        assert_eq!(next(), (0, 0));
     }
     #[test]
     fn continuous_motion_streams_discrete_edges_confirm_and_idle_reports_stop() {
