@@ -6,7 +6,71 @@ use crate::{
     profile::GamepadTarget,
 };
 use anyhow::{ensure, Result};
+use flexinput_core::haptic_pcm::HapticConverter;
 use flexinput_virtual::{composite_device::CompositeDevice, VirtualDevice};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+// A game can stream grip PCM without issuing any HID rumble commands.
+// The SDL rumble API takes two magnitudes; let the upstream converter extract
+// them from the rear channels. Speaker samples never enter the rumble mix.
+#[derive(Default)]
+struct GripStream {
+    converter: HapticConverter,
+    last_pcm: Option<Instant>,
+    active: bool,
+}
+
+const PCM_TIMEOUT: Duration = Duration::from_millis(50);
+
+#[derive(Clone, Default)]
+pub struct GripRumble(Arc<Mutex<GripStream>>);
+
+impl GripRumble {
+    pub fn pcm_sink(
+        &self,
+        mut speaker: Option<flexinput_usbip::PcmSink>,
+    ) -> flexinput_usbip::PcmSink {
+        let bus = self.clone();
+        Box::new(move |pcm| {
+            if let Some(sink) = &mut speaker {
+                sink(pcm);
+            }
+            let mut stream = bus.0.lock().unwrap();
+            if !stream.active {
+                return;
+            }
+            let now = Instant::now();
+            if pcm.is_empty()
+                || stream
+                    .last_pcm
+                    .is_some_and(|t| now.duration_since(t) >= PCM_TIMEOUT)
+            {
+                stream.converter = HapticConverter::new();
+                stream.last_pcm = None;
+            }
+            if !pcm.is_empty() && pcm.len() % 8 == 0 {
+                stream.converter.push_pcm(pcm);
+                stream.last_pcm = Some(now);
+            }
+        })
+    }
+
+    pub fn levels(&self, active: bool) -> [f32; 2] {
+        let mut stream = self.0.lock().unwrap();
+        stream.active = active;
+        if let Some(last) = stream.last_pcm {
+            if active && last.elapsed() < PCM_TIMEOUT {
+                return stream.converter.amplitudes();
+            }
+            stream.last_pcm = None;
+            stream.converter = HapticConverter::new();
+        }
+        [0.; 2]
+    }
+}
 
 const KEY: &str = "motion-studio.dualsense";
 /// Read-only presence check; does not open or attach a virtual USB device.
@@ -19,7 +83,10 @@ pub fn probe() -> Result<()> {
             && std::env::var("SDL_JOYSTICK_HIDAPI").as_deref() != Ok("0"),
         "Native output is disabled for this session"
     );
-    ensure!(host_controller_available(), "虚拟 DualSense 需要 usbip-win2 虚拟 USB 主控制器，请在「设置与组件」检查组件。");
+    ensure!(
+        host_controller_available(),
+        "虚拟 DualSense 需要 usbip-win2 虚拟 USB 主控制器，请在「设置与组件」检查组件。"
+    );
     Ok(())
 }
 pub struct DualSenseSink {
@@ -45,7 +112,9 @@ impl DualSenseSink {
 }
 impl Sink for DualSenseSink {
     fn feedback(&mut self) -> Option<FeedbackFrame> {
-        Some(FeedbackFrame::read(&mut self.device))
+        let mut frame = FeedbackFrame::read(&mut self.device);
+        frame.trigger_updates = self.device.take_trigger_updates();
+        Some(frame)
     }
     fn poll(&mut self) -> Result<()> {
         ensure!(
@@ -76,7 +145,8 @@ impl Sink for DualSenseSink {
     fn stage_imu(&mut self, state: ImuState) -> Result<()> {
         match state {
             ImuState::Sample(sample) => {
-                self.device.set_imu_sample(sample.timestamp_ns, sample.gyro_dps, sample.accel_g);
+                self.device
+                    .set_imu_sample(sample.timestamp_ns, sample.gyro_dps, sample.accel_g);
             }
             ImuState::Neutral => self.device.clear_imu(true),
             ImuState::Off => self.device.clear_imu(false),

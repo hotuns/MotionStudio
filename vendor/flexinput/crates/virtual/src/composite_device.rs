@@ -52,11 +52,16 @@ pub struct CompositeDevice {
     /// The haptic waveform the game streams (output channels 3/4), measured
     /// into per-side amplitude and frequency on the pacing thread.
     haptics: Arc<Mutex<HapticConverter>>,
+    trigger_updates: [Option<[u8; 11]>; 2],
     feedback_sequence: u64,
     sensors: Option<SensorStream>,
 }
 
 impl CompositeDevice {
+    /// Raw right/left effect updates from this poll, including game-defined zone tables.
+    pub fn take_trigger_updates(&mut self) -> [Option<[u8; 11]>; 2] {
+        std::mem::take(&mut self.trigger_updates)
+    }
     /// Studio owns setup and teardown. Only attach through an already-installed
     /// host controller; do not install drivers or sweep other sessions.
     pub fn attach_existing(id: &str, profile_json: &str, pcm: Option<flexinput_usbip::PcmSink>) -> Result<Self, String> {
@@ -178,6 +183,7 @@ impl CompositeDevice {
             rumble: (0.0, 0.0),
             sony: SonyFeedback::default(),
             haptics: Arc::new(Mutex::new(HapticConverter::new())),
+            trigger_updates: [None; 2],
             feedback_sequence: 0,
             sensors: None,
         })
@@ -274,6 +280,18 @@ impl crate::VirtualDevice for CompositeDevice {
             .filter(|f| f.kind == OutputKind::Output && f.report_id == OUTPUT_REPORT_ID)
             .map(|f| f.data)
             .collect();
+        self.trigger_updates = [None; 2];
+        let layout = &self.profile.extended;
+        for data in &frames {
+            for (side, offset) in [layout.out_trigger_r, layout.out_trigger_l].into_iter().enumerate() {
+                if data.first().is_some_and(|flags| flags & (4 << side) != 0) {
+                    if let Some(block) = offset.and_then(|o| o.checked_sub(1))
+                        .and_then(|i| data.get(i..i + 11)).and_then(|b| b.try_into().ok()) {
+                        self.trigger_updates[side] = Some(block);
+                    }
+                }
+            }
+        }
         self.feedback_sequence = self.feedback_sequence.wrapping_add(frames.len() as u64);
         let mut out = self.sony.poll(&self.profile, &mut self.rumble, frames.iter().map(Vec::as_slice));
         let hd = self.haptics.lock().unwrap().params();

@@ -8,21 +8,48 @@ type Props={profile:Profile;device?:Device|null;status?:Status;layerMode?:boolea
 
 export function FeedbackSettings({profile,device,status,layerMode,update}:Props){
  const config=feedbackConfig(profile),runtime=status?.feedback;
- const set=<K extends keyof FeedbackConfig>(key:K,value:FeedbackConfig[K])=>update(p=>{p.feedback={...feedbackConfig(p),[key]:value};});
+ const native=profile.virtual_gamepad==='dualsense'&&!!(config.dualsense_bt_haptics||config.dualsense_triggers);
+ const set=<K extends keyof FeedbackConfig>(key:K,value:FeedbackConfig[K])=>update(p=>{const next={...feedbackConfig(p),[key]:value};
+  if(key==='audio_haptics_enabled'&&value){next.dualsense_triggers=false;next.dualsense_speaker=false;next.dualsense_bt_haptics=false;}
+  if(key==='dualsense_speaker'&&value)next.audio_haptics_enabled=false;
+  p.feedback=next;});
+ const setNative=(enabled:boolean)=>update(p=>{
+  const next=feedbackConfig(p);
+  next.dualsense_triggers=enabled;
+  next.dualsense_bt_haptics=enabled;
+  next.rumble_enabled=false;
+  if(enabled)next.audio_haptics_enabled=false;
+  p.feedback=next;
+  for(const layer of p.layers??[]){
+   const overrides=layer.settings.feedback;
+   if(overrides&&typeof overrides==='object'){
+    const feedback=overrides as Partial<FeedbackConfig>;
+    delete feedback.dualsense_triggers;
+    delete feedback.dualsense_bt_haptics;
+    if(enabled){delete feedback.rumble_enabled;delete feedback.audio_haptics_enabled;}
+   }
+  }
+ });
  return <div className={styles.group}>
   <p className={styles.hint}>把游戏发给虚拟手柄的震动／灯光交回当前所选实体手柄。Xbox 主要提供震动，DualShock 4 还可以提供灯光；实际能力取决于实体接口。</p>
   <div className={settingStyles.fieldGrid}>
+   {profile.virtual_gamepad==='dualsense'&&<div>
+    <Toggle label="DualSense 原生反馈" settingPath="feedback.dualsense_bt_haptics" disabled={layerMode} value={native} onChange={setNative}/>
+    <p className={styles.hint}>同时回传握把触觉和自适应扳机。开启后自动关闭普通震动。</p>
+    {native&&<Range label="音圈触觉强度" settingPath="feedback.audio_haptics_gain" value={config.audio_haptics_gain} min={0} max={2} step={0.05} unit="×" onChange={v=>set('audio_haptics_gain',v)}/>}
+   </div>}
    <div>
-    <Toggle label="回传普通游戏震动" settingPath="feedback.rumble_enabled" value={config.rumble_enabled} onChange={v=>set('rumble_enabled',v)}/>
-    {config.rumble_enabled&&<Range label="普通震动强度" settingPath="feedback.rumble_gain" value={config.rumble_gain} min={0} max={2} step={0.05} unit="×" onChange={v=>set('rumble_gain',v)}/>}
+    <Toggle label="回传普通游戏震动" settingPath="feedback.rumble_enabled" disabled={native} value={!native&&config.rumble_enabled} onChange={v=>set('rumble_enabled',v)}/>
+    {!native&&config.rumble_enabled&&<Range label="普通震动强度" settingPath="feedback.rumble_gain" value={config.rumble_gain} min={0} max={2} step={0.05} unit="×" onChange={v=>set('rumble_gain',v)}/>}
    </div>
    <Toggle label="回传游戏灯光" settingPath="feedback.lightbar_enabled" value={config.lightbar_enabled} onChange={v=>set('lightbar_enabled',v)}/>
   </div>
   {profile.virtual_gamepad==='dualsense'&&<>
+   <Toggle label="回传 DualSense 内置扬声器（USB）" settingPath="feedback.dualsense_speaker" disabled={layerMode} value={!!config.dualsense_speaker} onChange={v=>set('dualsense_speaker',v)}/>
    <Toggle label="APEX 6 Pro 音圈触觉（实验性）" settingPath="feedback.audio_haptics_enabled" disabled={layerMode} value={config.audio_haptics_enabled} onChange={v=>set('audio_haptics_enabled',v)}/>
    {layerMode&&<p className={styles.hint}>音圈输出开关在基础层设置，配置层可以调整触觉强度。</p>}
-   <p className={styles.hint}>转发游戏原生 DualSense 触觉到 APEX 6 Pro 握把。支持有线和接收器，启动时检查型号与音圈能力。自适应扳机效果尚未转发。</p>
-   <p className={styles.hint}>需要先安装 usbip-win2 虚拟 USB 主控制器。游戏声音请选择原有扬声器或耳机；虚拟手柄扬声器暂不转发。</p>
+   <p className={styles.hint}>转发游戏原生 DualSense 触觉到 APEX 6 Pro 握把。支持有线和接收器，启动时检查型号与音圈能力。</p>
+   <p className={styles.hint}>需要先安装 usbip-win2 虚拟 USB 主控制器。游戏声音请选择原有扬声器或耳机。</p>
    {config.audio_haptics_enabled&&<Range label="音圈触觉强度" settingPath="feedback.audio_haptics_gain" value={config.audio_haptics_gain} min={0} max={2} step={0.05} unit="×" onChange={v=>set('audio_haptics_gain',v)}/>}
    {runtime?.haptics&&<div role="status">
     <p>{runtime.haptics.error?'音圈输出异常':runtime.haptics.state==='streaming'?'音圈输出已建立':runtime.haptics.state==='starting'?'正在检查音圈接口':runtime.haptics.state==='paused'?'音圈输出已暂停':'音圈输出已停止'}</p>

@@ -2655,7 +2655,7 @@ fn fill_dualsense_common(dst: &mut [u8], out: &OutputState, lightbar_setup: bool
 /// CRC32 used by DualSense Bluetooth output reports.
 /// Equivalent to `~crc32_le(crc32_le(0xFFFFFFFF, &0xA2, 1), data, len)`
 /// from `drivers/hid/hid-playstation.c`. Polynomial 0xEDB88320 (reflected IEEE).
-fn dualsense_bt_crc32(data: &[u8]) -> u32 {
+pub fn dualsense_bt_crc32(data: &[u8]) -> u32 {
     const SEED: u8 = 0xA2;
     let mut crc = crc32_le_update(0xFFFFFFFF, &[SEED]);
     crc = crc32_le_update(crc, data);

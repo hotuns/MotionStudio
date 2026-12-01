@@ -50,12 +50,11 @@ export function ComponentSetup({plan,checking,error,rebootRequired,profileName,b
         <span data-ready={item.status==='running'}>{componentStateNames[item.status]??item.status}</span></div><p>{item.purpose}</p>
         {item.status==='stopped'&&<p>已安装但尚未运行。先重启 Windows，再重新检测；仍未就绪时到组件设置中检查。</p>}
         {item.kind!=='hidhide'&&['partial','incompatible'].includes(item.status)&&<p>可在组件管理中查看原因并卸载，或使用原安装程序修复。</p>}
-        {item.kind==='usbip'&&item.status!=='running'&&<p>此组件需要从官方项目安装。按官方说明完成后返回这里重新检测。</p>}
         {item.error&&<p className={styles.error}>{item.error}</p>}
       </div>
-      {item.kind==='usbip'?item.status!=='running'&&<button type="button" className="secondary-btn" disabled={busy} onClick={onUsbip}>打开官方安装说明</button>
-        :item.status==='missing'&&<button type="button" className="secondary-btn" disabled={locked||outputActive}
-          onClick={()=>onInstall(item.kind as InstallableComponent)}>{installing===item.kind?'正在安装…':t('安装 {0}').replace('{0}',componentNames[item.kind])}</button>}
+      {item.kind==='usbip'&&item.status!=='running'&&<button type="button" className="secondary-btn" disabled={busy} onClick={onUsbip}>打开官方安装说明</button>}
+      {item.status==='missing'&&<button type="button" className="secondary-btn" disabled={locked||outputActive}
+          onClick={()=>onInstall(item.kind)}>{installing===item.kind?'正在安装…':t('安装 {0}').replace('{0}',componentNames[item.kind])}</button>}
       {item.kind==='hidhide'&&!['running','missing','restart_required','unsupported'].includes(item.status)&&
         <button type="button" className="secondary-btn" disabled={locked||outputActive} onClick={onRepairHidHide}>
           {repairingHidHide?'正在修复 HidHide…':'一键修复 HidHide'}

@@ -41,4 +41,4 @@ for(const entry of Object.values(drivers.installers)){
   if(statSync(file).size!==entry.size||sha(file)!==entry.sha256)throw new Error('Driver installer integrity check failed: '+entry.file);
 }
 if(sha(resolve(root,'licenses/HIDMaestro-MIT.txt'))!==sha(resolve(vendorRoot,'crates/hidmaestro/driver/LICENSE')))throw new Error('HIDMaestro license is missing or changed');
-console.log('Verified '+manifest.files.length+' vendored files including HIDMaestro payloads, official SDL and 2 official installers.');
+console.log('Verified '+manifest.files.length+' vendored files including HIDMaestro payloads, official SDL and '+Object.keys(drivers.installers).length+' official installers.');

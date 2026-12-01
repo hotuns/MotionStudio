@@ -28,7 +28,7 @@ pub struct InstallResult {
     pub exit_code: u32,
 }
 fn installer(kind: &str) -> Result<Installer, String> {
-    if !["hidhide", "vigem"].contains(&kind) {
+    if !["hidhide", "vigem", "usbip"].contains(&kind) {
         return Err("Unknown driver installer".into());
     }
     let mut manifest: Manifest = serde_json::from_str(MANIFEST).map_err(|e| e.to_string())?;
@@ -149,10 +149,12 @@ pub fn install(app: &AppHandle, kind: &str) -> Result<InstallResult, String> {
     let _gate = super::components::GATE
         .lock()
         .map_err(|_| "Component control lock failed")?;
-    let component = if kind == "hidhide" {
-        super::component_removal::Component::HidHide
-    } else {
-        super::component_removal::Component::Vigem
+    use super::component_removal::Component;
+    let component = match kind {
+        "hidhide" => Component::HidHide,
+        "vigem" => Component::Vigem,
+        "usbip" => Component::Usbip,
+        _ => return Err("Unknown driver installer".into()),
     };
     let (status, _) = component.inspect();
     if status.status != "missing" {
@@ -164,7 +166,19 @@ pub fn install(app: &AppHandle, kind: &str) -> Result<InstallResult, String> {
     if let Some(parent) = log.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    launch(&path, &setup_parameters(&log), "runas")
+    let parameters = if kind == "usbip" {
+        // The upstream compact type includes the client and virtual host controller.
+        format!(r#"/SILENT /TYPE=compact /NORESTART /RESTARTEXITCODE=3010 /LOG="{}""#, log.display())
+    } else {
+        setup_parameters(&log)
+    };
+    launch(&path, &parameters, "runas").and_then(|code| {
+        if kind == "usbip" && matches!(code, 2 | 5) {
+            Ok(InstallResult { cancelled: true, reboot_required: false, exit_code: code })
+        } else {
+            result(code)
+        }
+    })
         .map_err(|error| format!("{error} 安装日志：{}", log.display()))
 }
 
@@ -182,7 +196,7 @@ pub(super) fn uninstall_product(id: uuid::Uuid) -> Result<InstallResult, String>
     let code = id.braced().to_string().to_ascii_uppercase();
     // Let Windows Installer resolve the registered product and request its own
     // privileges, just as it does from Installed apps.
-    launch(&exe, &format!("/x {code} /norestart"), "open")
+    launch(&exe, &format!("/x {code} /norestart"), "open").and_then(result)
 }
 #[cfg(not(windows))]
 pub(super) fn uninstall_product(_: uuid::Uuid) -> Result<InstallResult, String> {
@@ -195,7 +209,7 @@ fn setup_parameters(log: &Path) -> String {
     format!("/exenoui /qn /norestart /L*V \"{}\"", log.display())
 }
 #[cfg(windows)]
-fn launch(path: &Path, arguments: &str, verb: &str) -> Result<InstallResult, String> {
+fn launch(path: &Path, arguments: &str, verb: &str) -> Result<u32, String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::{
         Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED, WAIT_OBJECT_0},
@@ -229,7 +243,7 @@ fn launch(path: &Path, arguments: &str, verb: &str) -> Result<InstallResult, Str
         if ShellExecuteExW(&mut info) == 0 {
             let code = GetLastError();
             return if code == ERROR_CANCELLED {
-                result(code)
+                Ok(code)
             } else {
                 Err(format!(
                     "Could not launch driver installer: {}",
@@ -254,11 +268,11 @@ fn launch(path: &Path, arguments: &str, verb: &str) -> Result<InstallResult, Str
                 "Could not read the driver installer result: {error}"
             ));
         }
-        result(code)
+        Ok(code)
     }
 }
 #[cfg(not(windows))]
-fn launch(_: &Path, _: &str, _: &str) -> Result<InstallResult, String> {
+fn launch(_: &Path, _: &str, _: &str) -> Result<u32, String> {
     Err("Driver installation requires Windows".into())
 }
 
@@ -271,7 +285,7 @@ mod tests {
     }
     #[test]
     fn bundled_installers_match_the_pinned_manifest() {
-        for kind in ["hidhide", "vigem"] {
+        for kind in ["hidhide", "vigem", "usbip"] {
             let entry = installer(kind).unwrap();
             verify(
                 &PathBuf::from(env!("CARGO_MANIFEST_DIR"))

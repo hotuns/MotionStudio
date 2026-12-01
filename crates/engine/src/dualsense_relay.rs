@@ -1,0 +1,308 @@
+//! Return game-authored feedback to the selected physical Sony pad.
+use crate::sdl::{Device, InputOrigin};
+use anyhow::{anyhow, ensure, Context, Result};
+use flexinput_devices::{devnode, sdl_sys::gamepad};
+use std::{
+    collections::VecDeque,
+    ffi::c_void,
+    ptr, slice,
+    sync::{mpsc, Arc, Condvar, Mutex},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+extern "C" {
+    fn ms_speaker_open(
+        container: *const u8,
+        matches: extern "C" fn(*const u16, usize, *const u8) -> bool,
+        front: bool,
+        grips: bool,
+        out: *mut *mut c_void,
+    ) -> i32;
+    fn ms_speaker_write(stream: *mut c_void, pcm: *const u8, frames: u32, gain: f32, used: *mut u32) -> i32;
+    fn ms_speaker_reset(stream: *mut c_void) -> i32;
+    fn ms_speaker_close(stream: *mut c_void);
+}
+
+extern "C" fn matches_endpoint(id: *const u16, len: usize, container: *const u8) -> bool {
+    let id = String::from_utf16_lossy(unsafe { slice::from_raw_parts(id, len) });
+    devnode::container_of_instance(&format!(r"SWD\MMDEVAPI\{id}"))
+        .is_some_and(|value| value.as_slice() == unsafe { slice::from_raw_parts(container, 16) })
+}
+
+const MAX_BYTES: usize = 48 * 8 * 40;
+#[derive(Default)]
+struct Queue {
+    active: bool,
+    grip_gain: f32,
+    reset: bool,
+    closed: bool,
+    bytes: usize,
+    chunks: VecDeque<(Instant, Vec<u8>)>,
+    error: Option<i32>,
+}
+impl Queue {
+    fn clear(&mut self) {
+        self.chunks.clear();
+        self.bytes = 0;
+        self.reset = true;
+    }
+}
+type Bus = Arc<(Mutex<Queue>, Condvar)>;
+struct Speaker {
+    bus: Bus,
+    worker: Option<JoinHandle<()>>,
+}
+struct Stream(*mut c_void);
+impl Drop for Stream {
+    fn drop(&mut self) {
+        unsafe { ms_speaker_close(self.0) }
+    }
+}
+// Only queue bookkeeping runs under the mutex. A slow WASAPI call must not
+// delay sensor processing or the virtual USB callback.
+fn render_stream(stream: &Stream, bus: &Bus) {
+    let (lock, wake) = &**bus;
+    let mut q = lock.lock().unwrap();
+    let mut pending = None;
+    loop {
+        if q.closed {
+            return;
+        }
+        if q.reset {
+            q.reset = false;
+            pending = None;
+            drop(q);
+            let hr = unsafe { ms_speaker_reset(stream.0) };
+            q = lock.lock().unwrap();
+            if hr < 0 {
+                q.error = Some(hr);
+                return;
+            }
+            continue;
+        }
+        if pending.is_none() {
+            if let Some((at, bytes)) = q.chunks.pop_front() {
+                q.bytes -= bytes.len();
+                pending = Some((at, bytes, 0));
+            } else {
+                q = wake.wait(q).unwrap();
+                continue;
+            }
+        }
+        let (at, bytes, offset) = pending.take().unwrap();
+        if at.elapsed() > Duration::from_millis(40) {
+            continue;
+        }
+        let gain = q.grip_gain;
+        drop(q);
+        let data = &bytes[offset..];
+        let mut used = 0;
+        let hr = unsafe {
+            ms_speaker_write(stream.0, data.as_ptr(), (data.len() / 8) as u32, gain, &mut used)
+        };
+        q = lock.lock().unwrap();
+        if hr < 0 {
+            q.error = Some(hr);
+            return;
+        }
+        let next = offset + used as usize * 8;
+        if next < bytes.len() {
+            pending = Some((at, bytes, next));
+            if used == 0 && !q.reset && !q.closed {
+                q = wake.wait_timeout(q, Duration::from_millis(3)).unwrap().0;
+            }
+        }
+    }
+}
+impl Speaker {
+    fn open(path: &str, front: bool, grips: bool) -> Result<Self> {
+        let container =
+            devnode::container_of_interface(path).context("无法定位实体 DualSense USB 音频设备")?;
+        let bus = Bus::default();
+        let shared = bus.clone();
+        let (ready, result) = mpsc::sync_channel(1);
+        let worker = thread::Builder::new()
+            .name("dualsense-speaker".into())
+            .spawn(move || {
+                let mut raw = ptr::null_mut();
+                let hr = unsafe { ms_speaker_open(container.as_ptr(), matches_endpoint, front, grips, &mut raw) };
+                if hr < 0 {
+                    let _ = ready.send(hr);
+                    return;
+                }
+                let stream = Stream(raw);
+                if ready.send(hr).is_err() {
+                    return;
+                }
+                render_stream(&stream, &shared);
+            })?;
+        let hr = result.recv()?;
+        ensure!(hr >= 0, "未能打开所选 DualSense 的 USB 音频端点；原生握把触觉需要四声道 ({hr:#010x})");
+        Ok(Self {
+            bus,
+            worker: Some(worker),
+        })
+    }
+    fn sink(&self) -> flexinput_usbip::PcmSink {
+        let shared = self.bus.clone();
+        Box::new(move |pcm| {
+            let (lock, wake) = &*shared;
+            if pcm.is_empty() {
+                lock.lock().unwrap().clear();
+                wake.notify_one();
+                return;
+            }
+            if pcm.len() % 8 != 0 || pcm.len() > MAX_BYTES {
+                return;
+            }
+            let Ok(mut q) = lock.try_lock() else {
+                return;
+            };
+            if !q.active || q.closed || q.error.is_some() {
+                return;
+            }
+            while q.bytes + pcm.len() > MAX_BYTES {
+                let (_, old) = q.chunks.pop_front().unwrap();
+                q.bytes -= old.len();
+            }
+            q.bytes += pcm.len();
+            q.chunks.push_back((Instant::now(), pcm.to_vec()));
+            wake.notify_one();
+        })
+    }
+    fn activate(&self, active: bool, gain: f32) -> Result<()> {
+        let mut q = self.bus.0.lock().unwrap();
+        q.grip_gain = gain;
+        if q.active != active {
+            q.active = active;
+            if !active {
+                q.clear();
+            }
+            self.bus.1.notify_one();
+        }
+        if let Some(hr) = q.error {
+            return Err(anyhow!("DualSense 扬声器播放失败 ({hr:#010x})"));
+        }
+        Ok(())
+    }
+}
+impl Drop for Speaker {
+    fn drop(&mut self) {
+        self.bus.0.lock().unwrap().closed = true;
+        self.bus.1.notify_one();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+pub struct Relay {
+    id: u32,
+    triggers: bool,
+    owned: [bool; 2],
+    speaker: Option<Speaker>,
+    speaker_enabled: bool,
+    speaker_routed: bool,
+    pub bluetooth_grips: Option<crate::haptics::Session>,
+    enhanced: bool,
+}
+impl Relay {
+    pub fn open(device: &Device, native: bool, speaker: bool) -> Result<Self> {
+        ensure!(
+            device.gamepad
+                && device.origin != InputOrigin::Virtual
+                && device.vendor == 0x054c
+                && matches!(device.product, 0x0ce6 | 0x0df2),
+            "此反馈功能需要选择实体 PS5 DualSense 手柄"
+        );
+        let ancestors = devnode::interface_instance_id(&device.path)
+            .map(|id| devnode::ancestors(&id, 16))
+            .unwrap_or_default();
+        let usb = ancestors
+            .iter()
+            .any(|id| id.to_ascii_uppercase().starts_with(r"USB\VID_054C&"));
+        let bluetooth = ancestors
+            .iter()
+            .any(|id| id.to_ascii_uppercase().starts_with(r"BTHENUM\"));
+        ensure!(
+            device.origin == InputOrigin::Physical || bluetooth,
+            "此反馈功能需要选择实体 PS5 DualSense 手柄"
+        );
+        ensure!(!speaker || usb || (native && bluetooth), "DualSense 内置扬声器需要 USB 有线连接");
+        ensure!(usb || bluetooth, "无法识别所选 DualSense 的连接方式");
+        let speaker_enabled = usb && speaker;
+        let speaker = (usb && (speaker || native)).then(|| Speaker::open(&device.path, speaker_enabled, native)).transpose()?;
+        let bluetooth_grips = (native && bluetooth).then(|| crate::haptics::dualsense_bt::start(&device.path)).transpose()?;
+        Ok(Self {
+            id: device.id,
+            triggers: native,
+            owned: [false; 2],
+            speaker,
+            speaker_enabled,
+            speaker_routed: false,
+            bluetooth_grips,
+            enhanced: false,
+        })
+    }
+    pub fn pcm_sink(&self) -> Option<flexinput_usbip::PcmSink> {
+        self.bluetooth_grips.as_ref().map(|session| session.bus.pcm_sink())
+            .or_else(|| self.speaker.as_ref().map(Speaker::sink))
+    }
+    pub fn update(&mut self, active: bool, updates: [Option<[u8; 11]>; 2], gain: f32) -> Result<()> {
+        let mut report = [0u8; 47];
+        let mut owned = self.owned;
+        for (side, incoming) in updates.into_iter().enumerate() {
+            let effect = if active && self.triggers {
+                incoming
+            } else if self.owned[side] {
+                let mut off = [0; 11];
+                off[0] = 0x05;
+                Some(off)
+            } else {
+                None
+            };
+            if let Some(effect) = effect {
+                report[0] |= 4 << side;
+                let offset = 10 + 11 * side;
+                report[offset..offset + 11].copy_from_slice(&effect);
+                owned[side] = !matches!(effect[0], 0 | 5);
+            }
+        }
+        let routed = active && self.speaker_enabled;
+        if routed != self.speaker_routed {
+            report[0] |= 0xa0; // speaker volume and audio routing only
+            report[5] = if routed { 0x50 } else { 0 };
+            report[7] = if routed { 0x30 } else { 0 };
+        }
+        // Sending a neutral effect also enables enhanced Bluetooth reporting
+        // when the profile uses grip waveforms without adaptive triggers.
+        if report[0] != 0 || (active && self.bluetooth_grips.is_some() && !self.enhanced) {
+            let pad = unsafe {
+                gamepad::SDL_GetGamepadFromID(flexinput_devices::sdl_sys::joystick::SDL_JoystickID(
+                    self.id,
+                ))
+            };
+            ensure!(
+                !pad.is_null()
+                    && unsafe { gamepad::SDL_SendGamepadEffect(pad, report.as_ptr().cast(), 47) },
+                "DualSense 反馈写入失败，请检查实体手柄的 SDL HID 接口"
+            );
+            self.owned = owned;
+            self.speaker_routed = routed;
+            self.enhanced = true;
+        }
+        if let Some(speaker) = &self.speaker {
+            speaker.activate(active, gain)?;
+        }
+        if !active {
+            if let Some(grips) = &self.bluetooth_grips { grips.bus.suspend(); }
+        }
+        Ok(())
+    }
+}
+impl Drop for Relay {
+    fn drop(&mut self) {
+        let _ = self.update(false, [None; 2], 0.);
+    }
+}

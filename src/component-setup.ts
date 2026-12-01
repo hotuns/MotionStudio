@@ -1,7 +1,7 @@
 import type {ComponentKind, ComponentStatus, GamepadTarget, Settings} from './types';
 
 export type {ComponentKind} from './types';
-export type InstallableComponent = Exclude<ComponentKind, 'usbip'>;
+export type InstallableComponent = ComponentKind;
 export type ComponentResult = {message: string; error: boolean; awaitingWindows?: ComponentKind};
 export const componentNames = {hidmaestro:'HIDMaestro', hidhide:'HidHide', vigem:'ViGEmBus', usbip:'usbip-win2'};
 export const installedAppNames = {...componentNames, vigem:'ViGEm Bus Driver', usbip:'USBip'};
@@ -41,6 +41,6 @@ export function componentPlan(settings:Pick<Settings,'output_backend'|'gamepad_b
   // Unknown/stopped service states may be resolved by the native backend.
   // Do not turn a read-only status lookup failure into a new output blocker.
   const blocking=issues.filter(item=>['missing','partial','incompatible','unavailable','unsupported','configuration','permission_denied','control_unavailable','restart_required'].includes(item.status));
-  const installable=items.filter(item=>item.kind!=='usbip'&&item.status==='missing').map(item=>item.kind as InstallableComponent);
+  const installable=items.filter(item=>item.status==='missing').map(item=>item.kind);
   return {items,issues,blocking,installable,checked:components!==null,ready:issues.length===0};
 }

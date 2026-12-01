@@ -12,6 +12,9 @@ pub struct FeedbackConfig {
     /// Opt-in, capability-checked APEX 6 Pro native grip waveform output.
     pub audio_haptics_enabled: bool,
     pub audio_haptics_gain: f32,
+    pub dualsense_triggers: bool,
+    pub dualsense_speaker: bool,
+    pub dualsense_bt_haptics: bool,
 }
 impl Default for FeedbackConfig {
     fn default() -> Self {
@@ -21,11 +24,20 @@ impl Default for FeedbackConfig {
             lightbar_enabled: true,
             audio_haptics_enabled: false,
             audio_haptics_gain: 1.,
+            dualsense_triggers: false,
+            dualsense_speaker: false,
+            dualsense_bt_haptics: false,
         }
     }
 }
 impl FeedbackConfig {
+    // Profiles shared by older Studio builds store the two parts separately.
+    pub fn dualsense_native(&self) -> bool {
+        self.dualsense_bt_haptics || self.dualsense_triggers
+    }
+
     pub fn validate(&self) -> Result<()> {
+        ensure!(!(self.audio_haptics_enabled && (self.dualsense_speaker || self.dualsense_triggers || self.dualsense_bt_haptics)), "请选择与实体手柄型号匹配的反馈模式");
         ensure!(self.audio_haptics_gain.is_finite() && (0.0..=2.).contains(&self.audio_haptics_gain), "Audio haptics gain must be between 0 and 2");
         ensure!(
             self.rumble_gain.is_finite() && (0.0..=2.).contains(&self.rumble_gain),
@@ -37,6 +49,7 @@ impl FeedbackConfig {
 
 #[derive(Clone, Debug, Default)]
 pub struct FeedbackFrame {
+    pub trigger_updates: [Option<[u8; 11]>; 2],
     pub sequence: u64,
     pub rumble: [f32; 2],
     pub lightbar: Option<[f32; 3]>,
@@ -52,6 +65,7 @@ impl FeedbackFrame {
                 .map(|v| v.clamp(0., 1.))
         };
         Self {
+            trigger_updates: [None; 2],
             sequence: device.feedback_sequence(),
             rumble: [
                 get("rumble_strong").unwrap_or(0.),
@@ -134,6 +148,7 @@ impl FeedbackRouter {
         cfg: &FeedbackConfig,
         active: bool,
         now_ms: u64,
+        grip_pcm: [f32; 2],
     ) -> FeedbackPlan {
         let mut plan = FeedbackPlan::default();
         let reenabled = (!self.last_config.rumble_enabled && cfg.rumble_enabled)
@@ -146,13 +161,12 @@ impl FeedbackRouter {
             self.blocked = false;
         }
         let open = active && !self.blocked;
-        let rumble = if open && cfg.rumble_enabled {
-            frame.rumble.map(|v| {
-                if v.is_finite() {
-                    (v * cfg.rumble_gain).clamp(0., 1.)
-                } else {
-                    0.
-                }
+        let rumble = if active && cfg.rumble_enabled {
+            // HID and audio have independent clocks. PCM must neither require a
+            // fresh HID command nor unblock suspended HID rumble or lights.
+            std::array::from_fn(|side| {
+                let hid = if open { frame.rumble[side] } else { 0. };
+                (hid.max(grip_pcm[side]) * cfg.rumble_gain).clamp(0., 1.)
             })
         } else {
             [0.; 2]
@@ -176,7 +190,7 @@ impl FeedbackRouter {
             self.status.forwarded = self.status.forwarded.saturating_add(1);
         }
         self.status.active = active && (cfg.rumble_enabled || cfg.lightbar_enabled);
-        self.status.awaiting_new_command = self.blocked;
+        self.status.awaiting_new_command = self.blocked && grip_pcm == [0.; 2];
         self.status.rumble = rumble;
         self.status.lightbar = colour;
         self.last_config = cfg.clone();
@@ -188,37 +202,55 @@ impl FeedbackRouter {
 mod tests {
     use super::*;
     #[test]
+    fn grip_audio_can_start_and_stop_while_previous_hid_feedback_is_suspended() {
+        let mut router = FeedbackRouter::default();
+        let cfg = FeedbackConfig::default();
+        let frame = FeedbackFrame {
+            sequence: 9,
+            rumble: [1., 0.],
+            lightbar: Some([1.; 3]),
+            ..Default::default()
+        };
+        router.suspend(frame.sequence, &cfg);
+        let plan = router.tick(&frame, &cfg, true, 8, [0., 0.6]);
+        assert_eq!(plan.rumble, Some([0., 0.6]));
+        assert_eq!(plan.lightbar, None);
+        assert_eq!(router.tick(&frame, &cfg, true, 16, [0.; 2]).rumble, Some([0.; 2]));
+    }
+    #[test]
     fn native_commands_at_the_same_level_resume_after_capture_but_old_levels_do_not() {
         let mut router = FeedbackRouter::default();
         let cfg = FeedbackConfig::default();
         let mut frame = FeedbackFrame {
+            trigger_updates: [None; 2],
             sequence: 1,
             rumble: [0.5, 1.],
             lightbar: Some([1., 0., 0.]),
         };
-        assert_eq!(router.tick(&frame, &cfg, true, 10).rumble, Some([0.5, 1.]));
+        assert_eq!(router.tick(&frame, &cfg, true, 10, [0.; 2]).rumble, Some([0.5, 1.]));
         router.suspend(1, &cfg);
-        assert_eq!(router.tick(&frame, &cfg, true, 20).rumble, None);
+        assert_eq!(router.tick(&frame, &cfg, true, 20, [0.; 2]).rumble, None);
         frame.sequence = 2;
-        assert_eq!(router.tick(&frame, &cfg, true, 30).rumble, Some([0.5, 1.]));
+        assert_eq!(router.tick(&frame, &cfg, true, 30, [0.; 2]).rumble, Some([0.5, 1.]));
     }
     #[test]
     fn disable_releases_motors_and_pending_led_without_replaying_on_enable() {
         let mut r = FeedbackRouter::default();
         let mut c = FeedbackConfig::default();
         let f = FeedbackFrame {
+            trigger_updates: [None; 2],
             sequence: 7,
             rumble: [1., 0.5],
             lightbar: Some([0., 1., 0.]),
         };
-        r.tick(&f, &c, true, 0);
+        r.tick(&f, &c, true, 0, [0.; 2]);
         c.rumble_enabled = false;
         c.lightbar_enabled = false;
-        let plan = r.tick(&f, &c, true, 10);
+        let plan = r.tick(&f, &c, true, 10, [0.; 2]);
         assert_eq!(plan.rumble, Some([0.; 2]));
         assert!(plan.clear_lightbar);
         c.rumble_enabled = true;
-        assert_eq!(r.tick(&f, &c, true, 20).rumble, None);
+        assert_eq!(r.tick(&f, &c, true, 20, [0.; 2]).rumble, None);
         assert!(r.status.awaiting_new_command);
     }
     #[test]
@@ -226,20 +258,21 @@ mod tests {
         let mut r = FeedbackRouter::default();
         let c = FeedbackConfig::default();
         let mut f = FeedbackFrame {
+            trigger_updates: [None; 2],
             sequence: 1,
             rumble: [1., 1.],
             lightbar: None,
         };
-        assert!(r.tick(&f, &c, true, 0).rumble.is_some());
+        assert!(r.tick(&f, &c, true, 0, [0.; 2]).rumble.is_some());
         for ms in 1..250 {
-            assert!(r.tick(&f, &c, true, ms).rumble.is_none());
+            assert!(r.tick(&f, &c, true, ms, [0.; 2]).rumble.is_none());
         }
-        assert!(r.tick(&f, &c, true, 250).rumble.is_some());
+        assert!(r.tick(&f, &c, true, 250, [0.; 2]).rumble.is_some());
         f.sequence += 1;
         f.rumble = [0.; 2];
-        assert_eq!(r.tick(&f, &c, true, 251).rumble, Some([0.; 2]));
+        assert_eq!(r.tick(&f, &c, true, 251, [0.; 2]).rumble, Some([0.; 2]));
         for ms in 252..1000 {
-            assert!(r.tick(&f, &c, true, ms).rumble.is_none());
+            assert!(r.tick(&f, &c, true, ms, [0.; 2]).rumble.is_none());
         }
     }
     #[test]
@@ -250,13 +283,14 @@ mod tests {
             ..Default::default()
         };
         let mut f = FeedbackFrame {
+            trigger_updates: [None; 2],
             sequence: 2,
             rumble: [0.75, 0.2],
             lightbar: None,
         };
-        assert!(r.tick(&f, &c, false, 0).rumble.is_none());
-        assert!(r.tick(&f, &c, true, 10).rumble.is_none());
+        assert!(r.tick(&f, &c, false, 0, [0.; 2]).rumble.is_none());
+        assert!(r.tick(&f, &c, true, 10, [0.; 2]).rumble.is_none());
         f.sequence = 3;
-        assert_eq!(r.tick(&f, &c, true, 20).rumble, Some([1., 0.4]));
+        assert_eq!(r.tick(&f, &c, true, 20, [0.; 2]).rumble, Some([1., 0.4]));
     }
 }

@@ -23,3 +23,29 @@ Cargo.lock and package-lock.json pin application dependencies including Tauri, R
 The software updater uses tauri-plugin-updater 2.14.1, rustls 0.23.46, ring 0.17.14, minisign-verify 0.3.0 and zip 4.6.1. Their original license files are retained under licenses/software-updater, including ring's BoringSSL and other third-party notices.
 
 From 0.6.1, the pure curve, One Euro, decay and brake algorithms are compiled directly from the pinned FlexInput crates/engine/src/eval/modules/jsm/cc.rs (original SHA-256 77a0e23fe3be21d06b1a74880fbb409ecc9160fc32c1e0407137c8f5a0981a08), under the same MIT license. crates/engine/src/motion_curves.rs is a compatibility re-export. Motion Studio uses the pinned FlexInput JSM Config parser for import and the JSM analog state machine for two-stage triggers at runtime. FlexInput credits JoyShockMapper by Julian “Jibb” Smart and Nicolas Lessard for the configuration language and rules, and the JSM Custom Curve fork by evan1mclean for its gyro additions. Motion Studio's time-weighted trackball and bounded turn scheduling adapt the pinned aim.rs and rws.rs algorithms. HID mouse streaming and pacing follow keymouse_hm.rs and the upstream I/O loop and reuse the original HrWaiter. The vendor manifest records the two original reference files. Studio adds timestamped-sample, ordered transition and cancellation adapters.
+
+## DS5Dongle
+
+Bluetooth grip report layout from [DS5Dongle](https://github.com/awalol/DS5Dongle/tree/37fe79b66acab55327a773b5bc751170ad218830).
+
+MIT License
+
+Copyright (c) 2026 awalol
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

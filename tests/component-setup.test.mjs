@@ -41,6 +41,8 @@ test('one-click installation includes only required and definitely missing bundl
   assert.deepEqual(componentPlan(settings,'none',c).installable,['hidhide']);
   assert.deepEqual(componentPlan(settings,'xbox_360',c).installable,['hidhide','vigem']);
   assert.deepEqual(componentPlan(settings,'dualsense',c).installable,['hidhide']);
+  c.usbip.status='missing';
+  assert.deepEqual(componentPlan(settings,'dualsense',c).installable,['hidhide','usbip']);
   for(const status of ['busy','pending','unknown','stopped','control_unavailable','permission_denied']) {
     c.hidhide.status=status;
     assert.deepEqual(componentPlan(settings,'none',c).installable,[]);

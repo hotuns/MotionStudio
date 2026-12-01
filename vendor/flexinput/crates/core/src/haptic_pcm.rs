@@ -318,6 +318,11 @@ impl HapticConverter {
         }
     }
 
+    /// Per-side envelopes for sinks that only accept rumble magnitudes.
+    pub fn amplitudes(&self) -> [f32; 2] {
+        [self.left.amplitude(), self.right.amplitude()]
+    }
+
     /// Latest parametric haptics: per-side amplitude (`0..1`) and normalized
     /// frequency (`0..1` over 80–500 Hz). Cheap; recomputes from the live windows.
     pub fn params(&mut self) -> HapticParams {

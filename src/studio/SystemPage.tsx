@@ -145,7 +145,7 @@ export function SystemPage(props: Props) {
               disabled={maintenanceBlocked||pendingRestart||!!visibility?.requested} onClick={props.onRepairHidHide}>
               {props.repairingHidHide?'正在修复 HidHide…':'一键修复 HidHide'}
             </button>}
-            {kind!=='usbip'&&!hidhide&&state?.status === 'missing' && <button type="button" className="primary-btn" disabled={maintenanceBlocked||pendingRestart} onClick={() => props.onInstall(kind)}>安装内置组件</button>}
+            {!hidhide&&state?.status === 'missing' && <button type="button" className="primary-btn" disabled={maintenanceBlocked||pendingRestart} onClick={() => props.onInstall(kind)}>安装内置组件</button>}
             {!hidhide&&<button type="button" className="secondary-btn" onClick={() => kind==='usbip'?props.onOpen('usbip'):setShowOutput(true)}>
               {kind==='usbip'?'打开官方安装说明':'检查虚拟手柄'}
             </button>}

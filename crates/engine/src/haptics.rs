@@ -2,6 +2,8 @@
 //! isolated from SDL's timestamped event loop and the USB/IP pacing callback.
 mod apex;
 mod dsp;
+#[cfg(windows)]
+pub(crate) mod dualsense_bt;
 mod protocol;
 pub mod transport;
 use anyhow::{Context, Result};
@@ -140,23 +142,27 @@ impl Bus {
     }
 }
 
-struct Renderer {
-    filter: dsp::Resampler,
+#[cfg(test)]
+type Renderer = WaveRenderer<{ dsp::RATE }, 769, { dsp::BLOCK }>;
+struct WaveRenderer<const RATE: usize, const TAPS: usize, const BLOCK: usize> {
+    filter: dsp::StereoResampler<RATE, TAPS>,
     samples: VecDeque<(Instant, [f32; 2])>,
     last_feed: Option<Instant>,
     sample_clock: u64,
 }
-impl Default for Renderer {
+impl<const RATE: usize, const TAPS: usize, const BLOCK: usize> Default
+    for WaveRenderer<RATE, TAPS, BLOCK>
+{
     fn default() -> Self {
         Self {
             filter: Default::default(),
-            samples: VecDeque::with_capacity(40),
+            samples: VecDeque::with_capacity(RATE * 40 / 1000),
             last_feed: None,
             sample_clock: 0,
         }
     }
 }
-impl Renderer {
+impl<const RATE: usize, const TAPS: usize, const BLOCK: usize> WaveRenderer<RATE, TAPS, BLOCK> {
     fn reset(&mut self) {
         self.filter.reset();
         self.samples.clear();
@@ -177,9 +183,9 @@ impl Renderer {
         self.last_feed = Some(chunk.at);
         self.filter
             .feed(&chunk.pcm, |s| self.samples.push_back((chunk.at, s)));
-        let excess = self.samples.len().saturating_sub(40);
+        let excess = self.samples.len().saturating_sub(RATE * 40 / 1000);
         self.samples.drain(..excess);
-        excess as u64 * 48
+        excess as u64 * (48000 / RATE) as u64
     }
     fn render(
         &mut self,
@@ -187,10 +193,10 @@ impl Renderer {
         enabled: bool,
         gain: f32,
         rumble: [f32; 2],
-    ) -> ([[f32; 2]; dsp::BLOCK], u64, u64) {
+    ) -> ([[f32; 2]; BLOCK], u64, u64) {
         if !enabled {
             self.reset();
-            return ([[0.; 2]; dsp::BLOCK], 0, 0);
+            return ([[0.; 2]; BLOCK], 0, 0);
         }
         while self
             .samples
@@ -199,7 +205,7 @@ impl Renderer {
         {
             self.samples.pop_front();
         }
-        let mut output = [[0.; 2]; dsp::BLOCK];
+        let mut output = [[0.; 2]; BLOCK];
         let mut underrun = 0;
         let mut clipped = 0;
         for pair in &mut output {
@@ -210,7 +216,7 @@ impl Renderer {
             for side in 0..2 {
                 // OpenFlydigi ds5_apex6.py's ordinary rumble approximation,
                 // mixed by the one motor owner while stream mode is active.
-                let phase = self.sample_clock as f64 / dsp::RATE as f64
+                let phase = self.sample_clock as f64 / RATE as f64
                     * [80., 160.][side]
                     * std::f64::consts::TAU;
                 let value = sample[side] * gain + 0.35 * rumble[side] * phase.sin() as f32;
@@ -221,6 +227,71 @@ impl Renderer {
         }
         (output, underrun, clipped)
     }
+}
+
+fn stream_waveforms<const RATE: usize, const TAPS: usize, const BLOCK: usize>(
+    bus: &Bus,
+    cancel: &AtomicBool,
+    period: Duration,
+    mut write: impl FnMut([[f32; 2]; BLOCK]) -> Result<bool>,
+) -> Result<()> {
+    let waiter = flexinput_engine::HrWaiter::new();
+    let mut renderer = WaveRenderer::<RATE, TAPS, BLOCK>::default();
+    let mut epoch = bus.epoch.load(Ordering::Acquire);
+    let mut next = Instant::now();
+
+    while !cancel.load(Ordering::Acquire) {
+        let now = Instant::now();
+        let (chunks, active, gain, rumble, current) = {
+            let mut i = bus.inbox.lock().unwrap();
+            let chunks = std::mem::take(&mut i.chunks);
+            i.bytes = 0;
+            (
+                chunks,
+                i.enabled
+                    && now.saturating_duration_since(i.heartbeat) < Duration::from_millis(100),
+                i.gain,
+                i.rumble,
+                bus.epoch.load(Ordering::Acquire),
+            )
+        };
+        if current != epoch || now.saturating_duration_since(next) > MAX_AGE {
+            renderer.reset();
+            epoch = current;
+        }
+        let mut dropped = 0;
+        for chunk in chunks {
+            if chunk.epoch == current {
+                dropped += renderer.feed(chunk, now);
+            } else {
+                dropped += (chunk.pcm.len() / 8) as u64;
+            }
+        }
+        let (packet, underrun, clipped) = renderer.render(now, active, gain, rumble);
+        // Recheck transitions after DSP, before emitting the packet.
+        let packet = if cancel.load(Ordering::Acquire) || epoch != bus.epoch.load(Ordering::Acquire)
+        {
+            [[0.; 2]; BLOCK]
+        } else {
+            packet
+        };
+        let sent = write(packet)?;
+        {
+            let mut i = bus.inbox.lock().unwrap();
+            i.status.state = if active { "streaming" } else { "paused" }.into();
+            i.status.sent_packets += u64::from(sent);
+            i.status.dropped_frames += dropped;
+            i.status.underrun_samples += underrun;
+            i.status.clipped_samples += clipped;
+            i.status.queued_ms = renderer.samples.len() * 1000 / RATE + i.bytes / (48 * 8);
+        }
+        next += period;
+        if next <= Instant::now() {
+            next = Instant::now() + period;
+        }
+        waiter.wait(next.saturating_duration_since(Instant::now()));
+    }
+    Ok(())
 }
 
 pub struct Session {
@@ -245,67 +316,15 @@ impl Session {
                         inbox.chunks.clear();
                         inbox.bytes = 0;
                     }
-                    let waiter = flexinput_engine::HrWaiter::new();
-                    let mut renderer = Renderer::default();
-                    let mut epoch = worker_bus.epoch.load(Ordering::Acquire);
-                    let mut next = Instant::now();
-                    let result = (|| -> Result<()> {
-                        while !worker_cancel.load(Ordering::Acquire) {
-                            let now = Instant::now();
-                            let (chunks, active, gain, rumble, current) = {
-                                let mut i = worker_bus.inbox.lock().unwrap();
-                                let chunks = std::mem::take(&mut i.chunks);
-                                i.bytes = 0;
-                                (
-                                    chunks,
-                                    i.enabled
-                                        && now.saturating_duration_since(i.heartbeat)
-                                            < Duration::from_millis(100),
-                                    i.gain,
-                                    i.rumble,
-                                    worker_bus.epoch.load(Ordering::Acquire),
-                                )
-                            };
-                            if current != epoch || now.saturating_duration_since(next) > MAX_AGE {
-                                renderer.reset();
-                                epoch = current;
-                            }
-                            let mut dropped = 0;
-                            for chunk in chunks {
-                                if chunk.epoch == current {
-                                    dropped += renderer.feed(chunk, now);
-                                } else {
-                                    dropped += (chunk.pcm.len() / 8) as u64;
-                                }
-                            }
-                            let (packet, underrun, clipped) =
-                                renderer.render(now, active, gain, rumble);
-                            // Recheck transitions after DSP, before emitting the packet.
-                            let packet = if worker_cancel.load(Ordering::Acquire)
-                                || epoch != worker_bus.epoch.load(Ordering::Acquire)
-                            {
-                                [[0.; 2]; 8]
-                            } else {
-                                packet
-                            };
+                    let result = stream_waveforms::<{ dsp::RATE }, 769, { dsp::BLOCK }>(
+                        &worker_bus,
+                        &worker_cancel,
+                        PERIOD,
+                        |packet| {
                             device.write(packet)?;
-                            {
-                                let mut i = worker_bus.inbox.lock().unwrap();
-                                i.status.state = if active { "streaming" } else { "paused" }.into();
-                                i.status.sent_packets += 1;
-                                i.status.dropped_frames += dropped;
-                                i.status.underrun_samples += underrun;
-                                i.status.clipped_samples += clipped;
-                                i.status.queued_ms = renderer.samples.len() + i.bytes / (48 * 8);
-                            }
-                            next += PERIOD;
-                            if next <= Instant::now() {
-                                next = Instant::now() + PERIOD;
-                            }
-                            waiter.wait(next.saturating_duration_since(Instant::now()));
-                        }
-                        Ok(())
-                    })();
+                            Ok(true)
+                        },
+                    );
                     let stop = device.stop();
                     match (result, stop) {
                         (Err(e), Err(cleanup)) => {

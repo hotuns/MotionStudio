@@ -196,6 +196,11 @@ pub fn validate(base: &Profile) -> Result<()> {
     let mut ids = std::collections::HashSet::new();
     for layer in &base.layers {
         ensure!(layer.exit_input.as_ref().is_none_or(|input| crate::bindings::input_chord(input).is_some()), "关闭配置层输入无效");
+        for (key, enabled) in [("dualsense_triggers", base.feedback.dualsense_triggers), ("dualsense_speaker", base.feedback.dualsense_speaker), ("dualsense_bt_haptics", base.feedback.dualsense_bt_haptics)] {
+            if let Some(value) = layer.settings.get("feedback").and_then(|v| v.get(key)) {
+                ensure!(value.as_bool() == Some(enabled), "DualSense feedback routing is a base-profile setting");
+            }
+        }
         if let Some(enabled) = layer.settings.get("feedback").and_then(|v| v.get("audio_haptics_enabled")) {
             ensure!(enabled.as_bool() == Some(base.feedback.audio_haptics_enabled), "Audio haptics mode is a base-profile device setting; layers may change its gain");
         }

@@ -13,6 +13,8 @@ pub mod haptics;
 #[cfg(windows)]
 pub mod dualsense;
 #[cfg(windows)]
+pub mod dualsense_relay;
+#[cfg(windows)]
 pub mod hidmaestro;
 pub mod jsm_import;
 pub mod keyboard;

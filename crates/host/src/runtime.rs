@@ -199,6 +199,8 @@ pub struct Runtime {
     consumed_calibration_buttons: BTreeSet<u8>,
     pad_shortcut_edges: Vec<PadShortcutEdges>,
     feedback: motion_core::feedback::FeedbackRouter,
+    grip_rumble: Option<motion_core::dualsense::GripRumble>,
+    sony_relay: Option<motion_core::dualsense_relay::Relay>,
     haptics: Option<motion_core::haptics::Session>,
     haptic_identity: Option<(String, Vec<u8>)>,
     last_feedback: Instant,
@@ -274,6 +276,8 @@ impl Runtime {
             consumed_calibration_buttons: BTreeSet::new(),
             pad_shortcut_edges: vec![],
             feedback: Default::default(),
+            grip_rumble: None,
+            sony_relay: None,
             haptics: None,
             haptic_identity: None,
             last_feedback: Instant::now(),
@@ -284,14 +288,14 @@ impl Runtime {
         if let Some(engine) = &mut self.engine {
             engine.set_handoff_blocked(BTreeSet::new());
         }
-        self.reset_feedback();
+        let feedback_release = self.reset_feedback();
         if let Some(output) = &mut self.output {
             output.reset()?;
         }
         if let Some(guard) = &mut self.guard {
             guard.after(&BTreeSet::new())?;
         }
-        Ok(())
+        feedback_release
     }
     fn clear_outputs_or_fault(&mut self) -> Result<()> {
         if let Err(error) = self.clear_outputs() {
@@ -300,7 +304,8 @@ impl Runtime {
         }
         Ok(())
     }
-    fn reset_feedback(&mut self) {
+    fn reset_feedback(&mut self) -> Result<()> {
+        if let Some(grip) = &self.grip_rumble { grip.levels(false); }
         if let Some(session) = &self.haptics {
             session.bus.suspend();
         }
@@ -328,6 +333,8 @@ impl Runtime {
                 sdl.stop_feedback();
             }
         }
+        if let Some(relay) = &mut self.sony_relay { relay.update(false, [None; 2], 0.)?; }
+        Ok(())
     }
     fn output_paused(&self) -> bool {
         self.calibration.is_some()
@@ -342,13 +349,31 @@ impl Runtime {
             && !self.output_paused()
             && !self.status.ui_navigation;
         if let Some(frame) = self.output.as_mut().and_then(|output| output.feedback()) {
-            let cfg = self
+            let mut cfg = self
                 .engine
                 .as_ref()
                 .map(|engine| engine.profile.feedback.clone())
                 .unwrap_or_default();
             let now = self.sdl.as_ref().map_or(0, |sdl| sdl.now_ns() / 1_000_000);
-            let mut plan = self.feedback.tick(&frame, &cfg, active, now);
+            if let Some(relay) = &mut self.sony_relay {
+                // Also apply exclusivity to imported profiles and layer overrides.
+                if cfg.dualsense_native() { cfg.rumble_enabled = false; }
+                if let Err(error) = relay.update(active, frame.trigger_updates, cfg.audio_haptics_gain) {
+                    self.fault(error.to_string());
+                    return;
+                }
+            }
+            let grips = self.grip_rumble.as_ref().map_or([0.; 2], |bus| bus.levels(active && cfg.rumble_enabled));
+            let mut plan = self.feedback.tick(&frame, &cfg, active, now, grips);
+            if let Some(grips) = self.sony_relay.as_ref().and_then(|relay| relay.bluetooth_grips.as_ref()) {
+                grips.bus.update(active, cfg.audio_haptics_gain, [0.; 2]);
+                let status = grips.bus.status();
+                self.feedback.status.haptics = Some(status.clone());
+                if let Some(error) = status.error {
+                    self.fault(error);
+                    return;
+                }
+            }
             if let Some(session) = &self.haptics {
                 session.bus.update(
                     active && cfg.audio_haptics_enabled,
@@ -374,6 +399,9 @@ impl Runtime {
     }
     fn close_output_impl(&mut self, disconnected: bool) -> Result<()> {
         self.io_clock.set_enabled(false);
+        if disconnected && self.sony_relay.take().is_some() {
+            self.feedback.status.haptics = None;
+        }
         let mut result = self.clear_outputs();
         if let Err(error) = self.stop_haptics() {
             // A removed HID link cannot acknowledge restoration. Keep its
@@ -395,6 +423,14 @@ impl Runtime {
         result
     }
     fn stop_haptics(&mut self) -> Result<()> {
+        self.grip_rumble.take();
+        if let Some(mut relay) = self.sony_relay.take() {
+            if let Some(mut grips) = relay.bluetooth_grips.take() {
+                let stopped = grips.stop();
+                self.feedback.status.haptics = Some(grips.bus.status());
+                stopped?;
+            }
+        }
         if let Some(mut session) = self.haptics.take() {
             if let (Some(device), Some(uid)) = (&self.status.device, session.bus.identity()) {
                 self.haptic_identity = Some((device.path.clone(), uid));
@@ -646,9 +682,30 @@ impl Runtime {
                     self.haptics = Some(motion_core::haptics::Session::start(factory, expected)?);
                 }
                 let sink: Box<dyn Sink + Send> = if target == GamepadTarget::DualSense {
-                    let pad = motion_core::dualsense::DualSenseSink::new(
-                        self.haptics.as_ref().map(|s| s.bus.pcm_sink()),
-                    )?;
+                    let feedback = &config.profile.feedback;
+                    if feedback.dualsense_native() || feedback.dualsense_speaker {
+                        let device = self.status.device.as_ref().context("Selected controller unavailable")?;
+                        self.sony_relay = Some(motion_core::dualsense_relay::Relay::open(
+                            device, feedback.dualsense_native(), feedback.dualsense_speaker,
+                        )?);
+                    }
+                    let pcm = if let Some(apex) = &self.haptics {
+                        Some(apex.bus.pcm_sink())
+                    } else if feedback.dualsense_native() {
+                        self.sony_relay.as_ref().and_then(|relay| relay.pcm_sink())
+                    } else {
+                        let speaker = self.sony_relay.as_ref().and_then(|r| r.pcm_sink());
+                        if self.status.device.as_ref().is_some_and(|d| d.gamepad && d.origin != InputOrigin::Virtual
+                            && d.vendor == 0x054c && matches!(d.product, 0x0ce6 | 0x0df2)) {
+                            let grip = motion_core::dualsense::GripRumble::default();
+                            let sink = grip.pcm_sink(speaker);
+                            self.grip_rumble = Some(grip);
+                            Some(sink)
+                        } else {
+                            speaker
+                        }
+                    };
+                    let pad = motion_core::dualsense::DualSenseSink::new(pcm)?;
                     let keys: Box<dyn Sink + Send> = match config.output_backend {
                         OutputBackend::HidMaestro => Box::new(
                             motion_core::hidmaestro::HidMaestroSink::new(GamepadTarget::None)?,
@@ -706,7 +763,7 @@ impl Runtime {
             )?;
         }
         self.status.emitting = config.emit;
-        self.reset_feedback();
+        self.reset_feedback()?;
         self.status.output_backend = config.emit.then_some(config.output_backend);
         self.status.state = if config.emit { "running" } else { "observing" }.into();
         self.status.message = if config.emit {
@@ -932,7 +989,10 @@ impl Runtime {
         let recreate = (config.emit
             && (config.profile.feedback.audio_haptics_enabled
                 != profile.feedback.audio_haptics_enabled
-                || (self.haptics.is_some()
+                || config.profile.feedback.dualsense_speaker != profile.feedback.dualsense_speaker
+                || config.profile.feedback.dualsense_triggers != profile.feedback.dualsense_triggers
+                || config.profile.feedback.dualsense_bt_haptics != profile.feedback.dualsense_bt_haptics
+                || ((self.sony_relay.is_some() || self.haptics.is_some())
                     && profile.virtual_gamepad != GamepadTarget::DualSense)))
             || if config.emit {
                 match self.output.as_ref().and_then(Dispatcher::gamepad_status) {
@@ -1043,7 +1103,7 @@ impl Runtime {
         self.layer_activation = Default::default();
         self.active_layers.clear();
         self.status.active_layers.clear();
-        self.reset_feedback();
+        self.reset_feedback()?;
         if let Some(output) = &mut self.output {
             output.discard_pending_motion();
         }
@@ -1892,7 +1952,7 @@ impl Runtime {
             .collect();
         self.active_layers = active;
         if feedback_changed {
-            self.reset_feedback();
+            self.reset_feedback()?;
         }
         // Dispatcher diffs desired state: a shared ADS key remains held.
         self.publish_status();
@@ -3471,6 +3531,7 @@ mod tests {
         }
         let (mut runtime, _held, _rx) = fixture();
         let frame = Arc::new(Mutex::new(motion_core::feedback::FeedbackFrame {
+            trigger_updates: [None; 2],
             sequence: 1,
             rumble: [0.5, 0.25],
             lightbar: None,
@@ -3677,6 +3738,7 @@ mod tests {
             fn feedback(&mut self) -> Option<motion_core::feedback::FeedbackFrame> {
                 self.feedback_sequence += 1;
                 Some(motion_core::feedback::FeedbackFrame {
+                    trigger_updates: [None; 2],
                     sequence: self.feedback_sequence,
                     rumble: [0.5, 0.25],
                     lightbar: None,

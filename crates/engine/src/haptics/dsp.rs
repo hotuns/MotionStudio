@@ -6,27 +6,30 @@ use std::f64::consts::PI;
 
 pub const RATE: usize = 1000;
 pub const BLOCK: usize = 8;
-const TAPS: usize = 769;
+#[cfg(test)]
+pub type Resampler = StereoResampler<RATE, 769>;
 
-pub struct Resampler {
+pub struct StereoResampler<const OUTPUT_RATE: usize, const TAPS: usize> {
     taps: [f32; TAPS],
     history: [[f32; 2]; TAPS],
     cursor: usize,
     phase: usize,
     pending: Vec<u8>,
 }
-impl Default for Resampler {
+impl<const OUTPUT_RATE: usize, const TAPS: usize> Default for StereoResampler<OUTPUT_RATE, TAPS> {
     fn default() -> Self {
+        let cutoff = OUTPUT_RATE as f64 * 0.35;
+        let span = (TAPS - 1) as f64;
         let mut taps = [0.; TAPS];
         for (i, tap) in taps.iter_mut().enumerate() {
-            let x = i as f64 - 384.;
+            let x = i as f64 - span / 2.;
             let sinc = if x == 0. {
-                700. / 48000.
+                2. * cutoff / 48000.
             } else {
-                (2. * PI * 350. * x / 48000.).sin() / (PI * x)
+                (2. * PI * cutoff * x / 48000.).sin() / (PI * x)
             };
-            let window = 0.42 - 0.5 * (2. * PI * i as f64 / 768.).cos()
-                + 0.08 * (4. * PI * i as f64 / 768.).cos();
+            let window = 0.42 - 0.5 * (2. * PI * i as f64 / span).cos()
+                + 0.08 * (4. * PI * i as f64 / span).cos();
             *tap = (sinc * window) as f32;
         }
         let sum: f32 = taps.iter().sum();
@@ -42,7 +45,7 @@ impl Default for Resampler {
         }
     }
 }
-impl Resampler {
+impl<const OUTPUT_RATE: usize, const TAPS: usize> StereoResampler<OUTPUT_RATE, TAPS> {
     pub fn reset(&mut self) {
         self.history.fill([0.; 2]);
         self.cursor = 0;
@@ -62,7 +65,7 @@ impl Resampler {
             self.pending.clear();
             self.cursor = (self.cursor + 1) % TAPS;
             self.phase += 1;
-            if self.phase == 48 {
+            if self.phase == 48000 / OUTPUT_RATE {
                 self.phase = 0;
                 let mut sample = [0.; 2];
                 for (i, t) in self.taps.iter().enumerate() {

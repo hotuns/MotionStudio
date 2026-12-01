@@ -64,6 +64,7 @@ const manifest=JSON.stringify({
   triggerStages:{entry:'jsm/analog.rs',calibratedTravel:true},
   gamepadOutputs:{crate:'flexinput-virtual',devices:['VirtualXInput','VirtualDS4','HidMaestroDevice','CompositeDevice'],defaultBackend:'vigem',checkedReadiness:true},
   audioHaptics:{virtualTarget:'DualSense USB/IP',physicalTargets:['APEX 6 Pro','APEX 6 Pro Phantom Blade Zero'],experimental:true,pcm:'48000 Hz s16 4ch -> 1000 Hz stereo',packetMs:8,queueMs:40,transport:'verified shared SDL HID API',adaptiveTriggers:false,speakerForwarding:false},
+  dualsenseFeedback:{adaptiveTriggers:'raw 11-byte effects to selected SDL gamepad',speaker:'front USB PCM channels to matching physical WASAPI endpoint',usbGripWaveform:'rear USB PCM channels to matching physical four-channel WASAPI endpoint',bluetoothGripWaveform:'3 kHz signed stereo to selected DualSense via HID report 0x32',gripRumble:'rear USB PCM channel amplitudes to selected DualSense via SDL rumble'},
   peripheralRouting:{feedback:'native poll_outputs -> selected SDL DeviceBackend::send',touchpad:'native eval_graph_tick / route_touchpad'},
   hidmaestro:{sdkVersion:'2.0.1',driverVersion:'2.0.0.2201',client:'FlexInput c69f53ad',payloads:JSON.parse(readFileSync(resolve(root,'vendor/flexinput/manifest.json'),'utf8')).files.filter(f=>/^crates\/hidmaestro\/driver\/.*\.(dll|inf)$/.test(f.path)).map(f=>({name:f.path.split('/').at(-1),sha256:f.vendoredSha256}))},
   sdlVersion:sdlManifest.version,sdlPatch:null,
