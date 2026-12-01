@@ -1,8 +1,8 @@
-name: Publish website
+name: Publish Sealos website and redirect GitHub Pages
 on:
   push:
     branches: [main]
-    paths: ['website/**', '.github/workflows/pages.yml']
+    paths: ['website/**', 'scripts/publish-website.mjs', '.github/pages-redirect/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,10 +19,25 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Publish or verify the Sealos website
+        env:
+          SEALOS_ACCESS_KEY_ID: ${{ secrets.SEALOS_WEBSITE_ACCESS_KEY_ID }}
+          SEALOS_SECRET_ACCESS_KEY: ${{ secrets.SEALOS_WEBSITE_SECRET_ACCESS_KEY }}
+        run: |
+          if [[ -z "$SEALOS_ACCESS_KEY_ID" && -z "$SEALOS_SECRET_ACCESS_KEY" ]]; then
+            npm run website:publish -- --check
+          else
+            npm run website:publish
+          fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: website
+          path: .github/pages-redirect
       - name: Deploy website
         id: deployment
         uses: actions/deploy-pages@v4

@@ -8,15 +8,15 @@ buttons.forEach(button => button.addEventListener('click', () => {
   document.querySelector('#turn-arc').setAttribute('d', `M200 35 A165 165 0 0 ${angle > 0 ? 1 : 0} ${200 + 165 * Math.sin(radians)} ${200 - 165 * Math.cos(radians)}`);
 }));
 
-// Keep the release page as a usable fallback if GitHub's API is unavailable.
-fetch('https://api.github.com/repos/hotuns/MotionStudio/releases/latest', {signal:AbortSignal.timeout(6000)})
+// The updater publishes this manifest only after the mirrored installer has been verified.
+const releases = new URL('https://objectstorageapi.bja.sealos.run/xxnaqnbp-motionstudio/releases/');
+fetch(new URL('latest.json', releases), {signal:AbortSignal.timeout(6000)})
   .then(response => {if(!response.ok) throw new Error('Release unavailable'); return response.json();})
   .then(release => {
-    if(release.draft || release.prerelease || !/^v\d+\.\d+\.\d+$/.test(release.tag_name)) return;
-    const asset = release.assets?.find(item => /^MotionStudio-\d+\.\d+\.\d+-x64-setup\.exe$/.test(item.name));
-    if(!asset) return;
-    const url = new URL(asset.browser_download_url);
-    if(url.origin !== 'https://github.com' || !url.pathname.startsWith('/hotuns/MotionStudio/releases/download/')) return;
+    if(typeof release.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(release.version)) return;
+    const version = release.version;
+    const url = new URL(`v${version}/MotionStudio-${version}-x64-setup.exe`, releases);
+    if(release.platforms?.['windows-x86_64-nsis']?.url !== url.href) return;
     document.querySelector('#download-link').href = url.href;
-    document.querySelector('#release-info').textContent = `${release.tag_name} · Windows x64 · ${(asset.size / 1024 / 1024).toFixed(1)} MB`;
+    document.querySelector('#release-info').textContent = `v${version} · Windows x64 · Sealos 下载`;
   }).catch(() => {});

@@ -12,6 +12,7 @@
     "package:update": "node scripts/package-update.mjs",
     "release:local": "node scripts/release-local.mjs",
     "release:both": "node scripts/release-local.mjs --sealos",
+    "website:publish": "node scripts/publish-website.mjs",
     "test:release": "node --test tests/release.test.mjs tests/mapping-checks.test.mjs",
     "test:mapping": "node scripts/check-mapping.mjs",
     "test:controller-preview": "node --test tests/controller-preview.test.mjs",

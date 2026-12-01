@@ -6,7 +6,7 @@ Motion Studio is the successor to JSM Studio. It is a Windows controller mapper 
 
 ## 下载与迁移
 
-在 [GitHub Releases](https://github.com/hotuns/MotionStudio/releases) 下载 Windows x64 安装包。发行页附 SHA-256 校验值和版本说明。
+从 [Motion Studio 官网](https://objectstorageapi.bja.sealos.run/xxnaqnbp-motionstudio/index.html#download) 下载最新 Windows x64 安装包。[GitHub Releases](https://github.com/hotuns/MotionStudio/releases) 提供备用下载、SHA-256 校验值和版本说明。
 
 安装版可在「设置与组件 → 软件更新」检查、下载并原位升级。从旧免安装版或 0.15.2 及更早版本升级时，请退出正在运行的程序，再手动下载安装包。已有配置和本机设置继续使用原来的应用数据目录。详见[软件更新与发布](docs/software-updates.md)。
 
