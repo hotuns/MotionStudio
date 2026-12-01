@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#10130f">
-  <title>Motion Studio · Windows 手柄映射、体感瞄准与无线触觉</title>
-  <meta name="description" content="用 Motion Studio 在 Windows 上设置手柄映射、体感瞄准和 Flick Stick，回传 DualSense 蓝牙原生反馈或八爪鱼 6 Pro 接收器握把触觉，并把整套游戏配置分享给朋友。">
+  <title>Motion Studio · Windows 手柄体感瞄准与按键映射</title>
+  <meta name="description" content="用手腕微调准星，用 Flick Stick 拨杆转身。Motion Studio 可将体感映射为鼠标或右摇杆，将手柄按键、组合键和双段扳机绑定到游戏动作，并按游戏管理和分享配置。">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./style.css">
   <script src="./site.js" defer></script>
@@ -14,23 +14,23 @@
   <a class="skip" href="#main">跳到正文</a>
   <header class="wrap">
     <a class="brand" href="#main" aria-label="Motion Studio 首页"><img src="./icon.svg" width="30" height="30" alt="">Motion Studio</a>
-    <nav aria-label="主导航"><a href="#feedback">无线反馈</a><a href="#features">体感与映射</a><a href="#start">开始使用</a></nav>
+    <nav aria-label="主导航"><a href="#gyro">体感瞄准</a><a href="#mapping">按键映射</a><a href="#start">开始使用</a></nav>
     <a class="header-download" href="#download">下载</a>
   </header>
   <main id="main">
     <section class="hero wrap">
       <div>
-        <p class="kicker">Windows 手柄映射工具</p>
-        <h1>让手柄<br>跟上你的<span>直觉。</span></h1>
-        <p class="lead">拨动摇杆转身，转动手腕微调准星。玩支持 DualSense 的游戏时，还能通过蓝牙感受握把触觉和自适应扳机。</p>
+        <p class="kicker">Motion Studio · Windows 手柄工具</p>
+        <h1>体感瞄准<br><span>与按键映射</span></h1>
+        <p class="lead">用手腕微调准星，拨动摇杆转身。把同一个键设成短按换弹、长按互动，按住肩键开镜时自动切换到更低的体感灵敏度。</p>
         <div class="actions">
           <a class="button" data-download href="https://github.com/hotuns/MotionStudio/releases/latest">下载 Windows 版</a>
-          <a class="text-link" href="#feedback">查看我的手柄支持什么</a>
+          <a class="text-link" href="#features">了解体感与映射</a>
         </div>
         <p class="meta">Windows x64 · 免费开源 · 简体中文 / English</p>
       </div>
       <div class="demo" id="experience">
-          <div class="demo-heading"><span>Flick Stick</span><span>交互示意</span></div>
+          <div class="demo-heading"><span>快速转向 · Flick Stick</span><span>交互示意</span></div>
           <div class="radar">
             <svg viewBox="0 0 400 400" aria-hidden="true">
               <circle class="rim" cx="200" cy="200" r="165" />
@@ -47,42 +47,38 @@
             <button type="button" data-angle="180" aria-pressed="false">转身</button>
             <button type="button" data-angle="90" aria-pressed="true">右转</button>
           </div>
+          <div class="binding-demo" role="group" aria-label="同一个手柄键的映射示例">
+            <span class="keycap">X</span>
+            <div><small>短按</small><span>换弹 <kbd>R</kbd></span></div>
+            <div><small>长按</small><span>互动 <kbd>E</kbd></span></div>
+          </div>
         </div>
     </section>
     <div class="outputs wrap" aria-label="支持的输出"><span>映射输出</span><b>键盘和鼠标</b><b>Xbox 360</b><b>DualShock 4</b><b>DualSense</b></div>
-    <section class="section wrap" id="feedback">
-      <div class="section-head"><h2>无线连接，也能感受游戏反馈</h2>
-        <p>在「游戏配置」把虚拟手柄设为 DualSense，再到「游戏震动与灯光」开启与你的实体手柄对应的选项。游戏本身需要支持 DualSense 反馈。</p>
-      </div>
-      <div class="devices">
-        <article class="device">
-          <p class="kicker">蓝牙直连 · USB 有线</p>
-          <h3>DualSense <span>/ Edge</span></h3>
-          <p>打开「DualSense 原生反馈」，游戏的左右握把触觉和自适应扳机会一起回传。蓝牙直连电脑即可使用，无需另购接收器。</p>
-          <p class="detail">需要手柄扬声器时，使用 USB 连接并单独开启扬声器转发。</p>
-        </article>
-        <article class="device">
-          <p class="kicker">原装接收器 · USB 有线</p>
-          <h3>飞智八爪鱼 6 Pro</h3>
-          <p>用手柄自带的接收器无线连接电脑，打开「APEX 6 Pro 音圈触觉（实验性）」，把游戏的左右握把触觉转给手柄的音圈马达。</p>
-          <p class="detail">也支持 USB 连接。该选项仅转发握把触觉，效果取决于手柄模式和固件。</p>
-        </article>
-      </div>
-      <p class="below">首次使用虚拟 DualSense，可在「设置与组件」安装内置的 usbip-win2。 <a href="https://github.com/hotuns/MotionStudio/blob/main/docs/peripheral-feedback-and-touch.md">查看反馈设置说明</a></p>
-    </section>
     <section class="section wrap" id="features">
-      <div class="section-head"><h2>从体感瞄准到一整套键位</h2></div>
+      <div class="core-features">
+        <article class="core-feature" id="gyro">
+          <h2>体感瞄准</h2>
+          <p>把陀螺仪输出为鼠标或虚拟右摇杆。在简易模式调好灵敏度和防抖，就能用手腕跟住移动目标；也可以设为手指接触触摸板时才启用体感。</p>
+          <h3>大幅转身交给摇杆</h3>
+          <p>Flick Stick 支持拨动、沿外圈转动和角度吸附。进阶模式还可以按握持习惯选择玩家空间或世界空间。</p>
+          <a href="https://github.com/hotuns/MotionStudio/blob/main/docs/motion.md">查看体感调校说明</a>
+        </article>
+        <article class="core-feature" id="mapping">
+          <h2>按键映射</h2>
+          <p>把手柄输入绑定到游戏里的键盘、鼠标或虚拟手柄。一个键可以按短按、长按和双击分配动作，扳机轻拉与全拉也可以单独绑定。</p>
+          <h3>用组合键和配置层扩展键位</h3>
+          <p>左摇杆推到外圈即可触发 Shift 奔跑。按住肩键进入开镜层时，同一套操作可以换用另一组键位和体感灵敏度，松开就回到基础层。</p>
+          <a href="https://github.com/hotuns/MotionStudio/blob/main/docs/bindings.md">查看动作映射说明</a>
+        </article>
+      </div>
       <div class="feature-list">
-        <article><h3>体感与快速转向</h3><div>
-          <p>在简易模式选鼠标或虚拟右摇杆，调灵敏度和防抖。想用摇杆快速转身，可以选「仅拨动」，也可以沿外圈转动。进阶模式支持拨动角度吸附、玩家空间和世界空间。</p>
-          <a href="#experience">试试转向示意</a>
-        </div></article>
         <article><h3>游戏内曲线补偿</h3><div>
           <p>游戏的推杆量与转速不成比例时，可在校准悬浮窗用手柄按键分档测量；灵敏度高时可以按多圈计时。已知游戏曲线也能直接画成分段或贝塞尔曲线，用于体感转右摇杆，或单独矫正实体右摇杆。</p>
           <a href="https://github.com/hotuns/MotionStudio/blob/main/docs/releases/v0.19.7.md">查看测量方法</a>
         </div></article>
-        <article><h3>动作映射与配置层</h3><div>
-          <p>让同一按键短按换弹、长按互动，或把扳机轻拉和全拉分开绑定。一个游戏可以保存步兵、载具等多份配置；在步兵配置里，按住肩键进入低灵敏度开镜层，松开回到基础层。</p>
+        <article><h3>按游戏管理和分享配置</h3><div>
+          <p>同一个游戏可以分别保存步兵、载具配置，各自使用独立键位和配置层。在配置库复制单份或整组配置码，朋友粘贴后就能预览并导入。</p>
         </div></article>
         <article><h3>输出预览与 OBS 录制</h3><div>
           <p>在「设备与输入 → 悬浮显示与录制」查看实际输出的键鼠按键、滚轮和鼠标轨迹。选「仅 OBS」，再把地址添加为浏览器来源，观众就能看到操作，而你的游戏画面保持干净。</p>
@@ -101,6 +97,10 @@
     <section class="section wrap faq" aria-labelledby="faq-title">
       <h2 id="faq-title">常见问题</h2>
       <div>
+        <details id="feedback"><summary>哪些手柄支持无线触觉反馈？</summary>
+          <p>游戏支持 DualSense 反馈时，将虚拟输出选为 DualSense。在「游戏震动与灯光」开启「DualSense 原生反馈」，实体 DualSense / Edge 即可通过蓝牙接收握把触觉和自适应扳机。手柄扬声器需要 USB 连接。</p>
+          <p>飞智八爪鱼 6 Pro 可用自带接收器或 USB 连接，开启「APEX 6 Pro 音圈触觉（实验性）」来转发握把触觉。首次使用虚拟 DualSense，可在「设置与组件」安装 usbip-win2。 <a href="https://github.com/hotuns/MotionStudio/blob/main/docs/peripheral-feedback-and-touch.md">查看手柄反馈设置</a></p>
+        </details>
         <details><summary>怎样把一个游戏的全部配置发给朋友？</summary><p>在「配置库 → 本地配置」选中游戏，点「复制整组配置码」。把这段以 MSG1. 开头的文字发给朋友，配置、层、默认配置和游戏专用切换规则都在里面。只分享一份时，用该配置的「更多操作 → 复制配置码」即可。</p></details>
         <details><summary>游戏自己支持体感，还需要转成鼠标吗？</summary><p>实体手柄同时提供陀螺仪和加速度计时，可输出虚拟 DS4 或 DualSense，在体感输出里选择传感器直通，由支持该虚拟手柄体感的游戏处理瞄准。</p></details>
         <details><summary>已有配置可以继续用吗？</summary><p>安装版可在「设置与组件 → 软件更新」选择 Sealos 或 GitHub 更新源。升级沿用本机游戏配置和设置。旧 JSM 文本导入后可以查看转换报告，再补齐需要调整的绑定。</p></details>
