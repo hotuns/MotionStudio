@@ -22,6 +22,7 @@
 .statusLayout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(260px, 1fr); gap: var(--section-gap); }
 .previewPanel, .panel { min-width: 0; border: 1px solid var(--panel-border); border-radius: var(--section-radius); background: var(--bg-2); }
 .previewPanel { overflow: hidden; }
+.previewControls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .previewStage {
   display: grid;
   place-items: center;
@@ -30,6 +31,8 @@
   background: color-mix(in srgb, var(--bg-0) 68%, var(--bg-2));
 }
 .previewStage > :not(.modelViewport) { width: min(82%, 420px); max-height: 100%; }
+.previewStage > :not(.modelViewport) { display: flex; flex-direction: column; align-items: center; min-height: 0; padding-block: 4px; box-sizing: border-box; }
+.previewStage > div > svg { min-height: 0; }
 .modelViewport { position: absolute; inset: 0; }
 .modelViewport canvas { display: block; width: 100%; height: 100%; }
 .modelLoading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-muted); }
@@ -56,7 +59,7 @@
 .page .diagnosticHeading { margin-top: 20px; font-size: 13px; font-weight: 600; }
 .buttonList { display: flex; flex-wrap: wrap; gap: 5px; }
 .buttonChip { padding: 4px 7px; border-radius: var(--control-radius); border: 1px solid var(--panel-border); background: var(--bg-input); color: var(--text-mid); font-size: 11px; line-height: 1.2; }
-.buttonChip[data-pressed='true'] { border-color: color-mix(in srgb, var(--accent) 30%, var(--border-1)); color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--bg-2)); }
+.buttonChip[data-pressed='true'] { border-color: color-mix(in srgb, var(--live-input) 30%, var(--border-1)); color: var(--live-input); background: color-mix(in srgb, var(--live-input) 8%, var(--bg-2)); }
 .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 16px; margin: 0; }
 .metrics dd { font-variant-numeric: tabular-nums; font-weight: 500; margin: 5px 0 0; overflow-wrap: anywhere; }
 @container (max-width: 590px) {

@@ -1,3 +1,4 @@
+import {controllerInputLabel, type ControllerLayout} from './controller-layout';
 import {keyboardKeys} from '../keyboard';
 import {inputs, mouseOutputs, outputLabel, wheelOutputs} from '../types';
 import type {PickerGroup} from './OptionPicker';
@@ -5,10 +6,10 @@ import type {PickerGroup} from './OptionPicker';
 import {controllerGroups, padInputLabel, motionPadOutputs} from './controller-catalog';
 export {padInputLabel} from './controller-catalog';
 
-export function padChoices(allowed = inputs, blocked: string[] = [], split = false): PickerGroup[] {
+export function padChoices(allowed = inputs, blocked: string[] = [], split = false, layout?: ControllerLayout): PickerGroup[] {
   const aliases: Record<string, string> = {left_stick_outer:'左外圈 LS outer ring', right_stick_outer:'右外圈 RS outer ring'};
   return controllerGroups(allowed, split).map(({label, values}) => ({label,
-    options:values.map(value => ({value, label:padInputLabel(value, split),
+    options:values.map(value => ({value, label:layout ? controllerInputLabel(value,layout,split) : padInputLabel(value, split),
       search:aliases[value], disabled:blocked.includes(value)})),
   }));
 }

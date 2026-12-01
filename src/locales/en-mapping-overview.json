@@ -1,4 +1,6 @@
 {
+  "跟随设备": "Match device",
+  "按键布局": "Button layout",
   "数字表示当前编辑层的映射数量。打开详图可查看动作名称、输出按键、触发方式与继承映射。": "Counts show mappings in the layer you are editing. Open the detailed view to see action names, output keys, triggers, and inherited mappings.",
   "查看具体映射": "View mapping details",
   "左肩键与扳机": "Left bumper and trigger",

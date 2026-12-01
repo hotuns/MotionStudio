@@ -1,3 +1,4 @@
+import {dualShockLabels, controllerInputLabel, type ControllerLayout} from './controller-layout';
 import {useState} from 'react';
 import {t} from '../i18n';
 import {chordParts, inputs, type GamepadBinding, type GamepadTarget, type Profile} from '../types';
@@ -19,12 +20,6 @@ export function virtualGamepadControls(target: GamepadTarget) {
     ...(target === 'dualshock_4' || target === 'dualsense' ? layout.dualshock_4 : []),
   ];
 }
-
-const dualShockLabels: Record<string, string> = {
-  south: '×', east: '○', west: '□', north: '△', back: 'Share', start: 'Options',
-  guide: 'PS', left_shoulder: 'L1', right_shoulder: 'R1', left_trigger: 'L2',
-  right_trigger: 'R2', left_stick_click: 'L3', right_stick_click: 'R3',
-};
 
 export function gamepadControlLabel(control: string, target?: GamepadTarget) {
   if ((target === 'dualshock_4' || target === 'dualsense') && dualShockLabels[control]) return dualShockLabels[control];
@@ -56,6 +51,7 @@ type Props = {
   profile: Profile;
   target: GamepadTarget;
   split: boolean;
+  inputLayout: ControllerLayout;
   locked: boolean;
   recording?: GamepadBindingRecording;
   canRecord: boolean;
@@ -65,7 +61,7 @@ type Props = {
   onSave: (binding: GamepadBinding) => void;
 };
 
-export function GamepadBindingEditor({value, index, bindings, profile, target, split, locked, recording, canRecord,
+export function GamepadBindingEditor({value, index, bindings, profile, target, split, inputLayout, locked, recording, canRecord,
   onRecord, onCancelRecording, onClose, onSave}: Props) {
   const [draft, setDraft] = useState(value);
   const [inputCombo, setInputCombo] = useState(() => chordParts(value.input).length > 1);
@@ -99,7 +95,7 @@ export function GamepadBindingEditor({value, index, bindings, profile, target, s
     if (chordParts(input).length > 1) setInputCombo(true);
     chooseInput(input);
   }, outerRing);
-  const inputName = (input: string) => layout.sticks.includes(input) ? gamepadControlLabel(input) : t(padInputLabel(input, split));
+  const inputName = (input: string) => controllerInputLabel(input,inputLayout,split);
   const preview = recording?.preview?.length ? recording.preview : parts;
   const outputGroups = controllerGroups(available).map(({label,values}) => ({label,controls:values}));
   return <Dialog
@@ -132,7 +128,7 @@ export function GamepadBindingEditor({value, index, bindings, profile, target, s
             })}
           </div>}
           <Toggle label="组合输入" value={inputCombo} onChange={setInputCombo}/>
-          <ControllerInputChoices value={draft.input} combo={inputCombo} split={split}
+          <ControllerInputChoices layout={inputLayout} value={draft.input} combo={inputCombo} split={split}
             allowed={[...inputs,...layout.sticks]} exclusive={layout.sticks} onChange={chooseInput}
             onRecordOuter={!stickOutput && canRecord ? () => record(false, true) : undefined}/>
           {!wholeStick && <button type="button" className="secondary-btn" disabled={!canRecord}

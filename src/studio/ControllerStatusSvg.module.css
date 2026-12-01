@@ -64,7 +64,7 @@
 }
 
 .triggerFill {
-  fill: color-mix(in srgb, var(--telemetry-green) 82%, var(--accent));
+  fill: var(--live-input);
 }
 
 .triggerLabel,
@@ -206,12 +206,14 @@
 .controlTextCompact { font-size: 30px; }
 .triggerLabel { font-size: 19px; font-weight: 500; }
 .paddleText { font-size: 18px; }
-.controlBound, .triggerTrackBound, .stickBaseBound, .stickRingBound { stroke: var(--telemetry-green); }
+.controlBound, .triggerTrackBound, .stickBaseBound, .stickRingBound { fill:var(--bg-1-5); stroke:var(--border-strong); }
 .controlSelected, .controlPressed, .triggerTrackSelected, .stickBaseSelected, .stickKnobSelected, .stickKnobPressed {
   fill: color-mix(in srgb, var(--accent) 20%, var(--bg-input));
   stroke: var(--accent);
 }
-.controlTextSelected, .controlTextPressed { fill: var(--accent); }
+.controlTextSelected { fill: var(--accent); }
+.controlPressed, .stickKnobPressed { fill:color-mix(in srgb,var(--live-input) 28%,var(--bg-input)); stroke:var(--live-input); }
+.controlTextPressed { fill: var(--live-input); }
 
 .buttonIcon { fill: var(--bg-panel, var(--bg-input)); stroke: var(--text-strong); stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: none; }
 .buttonIconActive { stroke: var(--accent); }
@@ -224,3 +226,10 @@
   text-anchor: middle; dominant-baseline: central; user-select: none; pointer-events: none;
 }
 .bindingCountInteractive:hover rect, .bindingCount[data-selected='true'] rect { stroke: var(--text-strong); }
+
+.layoutPicker { display: inline-flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; }
+.layoutPicker select { width: auto; min-height: 30px; padding: 3px 8px; border: 1px solid var(--panel-border); border-radius: var(--control-radius); background: var(--bg-2); color: var(--text-strong); font: inherit; }
+.extensions { display: flex; justify-content: safe center; max-width: 100%; gap: 4px; overflow-x: auto; }
+.extensions > * { flex: none; padding: 3px 6px; border: 1px solid var(--panel-border); border-radius: 5px; background: var(--bg-2); color: var(--text-mid); font: 600 11px/1.4 system-ui, sans-serif; }
+.extensions [data-pressed='true'] { border-color: var(--live-input); background: var(--live-input); color: var(--live-label); }
+.interactive:focus-visible { outline: 2px solid var(--accent); }

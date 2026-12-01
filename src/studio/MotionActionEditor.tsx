@@ -1,3 +1,4 @@
+import type {ControllerLayout} from './controller-layout';
 import {useContext,useState} from 'react';
 import {t} from '../i18n';
 import {inputLabel, outputLabel, type MotionBinding, type TurnBinding} from '../types';
@@ -78,10 +79,10 @@ function MotionFields({action, onChange}: {action: MotionBinding; onChange: (pat
   </>;
 }
 
-function TurnFields({action, onChange}: {action: TurnBinding; onChange: (patch: Partial<TurnBinding>)=>void}) {
+function TurnFields({action, onChange,inputLayout}: {inputLayout:ControllerLayout; action: TurnBinding; onChange: (patch: Partial<TurnBinding>)=>void}) {
   return <>
     <div className="studio-field">转身按键
-      <PadInputPicker label="转身按键" value={action.input} groups={padChoices()} onChange={input=>onChange({input})}/>
+      <PadInputPicker label="转身按键" value={action.input} groups={padChoices(undefined,[],false,inputLayout)} onChange={input=>onChange({input})}/>
     </div>
     <div className="studio-field">转身输出
       <OptionPicker label="转身输出" value={action.output} groups={[{options:turnOutputs}]}
@@ -94,7 +95,8 @@ function TurnFields({action, onChange}: {action: TurnBinding; onChange: (patch: 
   </>;
 }
 
-export function MotionActionEditor({action, onClose, onSave, blocked}: {
+export function MotionActionEditor({action, onClose, onSave, blocked,inputLayout}: {
+  inputLayout:ControllerLayout;
   action: MotionAction;
   onClose: () => void;
   onSave: (action: MotionAction) => void;
@@ -128,7 +130,7 @@ export function MotionActionEditor({action, onClose, onSave, blocked}: {
       <div className={styles.panel}>
         {draft.kind==='motion'
           ? <MotionFields action={draft.value} onChange={patch=>setDraft({kind:'motion',value:{...draft.value,...patch}})}/>
-          : <TurnFields action={draft.value} onChange={patch=>setDraft({kind:'turn',value:{...draft.value,...patch}})}/>}
+          : <TurnFields inputLayout={inputLayout} action={draft.value} onChange={patch=>setDraft({kind:'turn',value:{...draft.value,...patch}})}/>}
       </div>
     </fieldset>
   </Dialog>;

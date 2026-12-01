@@ -74,7 +74,7 @@
 .gameOutput .outputSelect { width: 184px; max-width: 100%; min-height: 32px; padding: 6px 9px; border-radius: var(--control-radius); }
 .progress { margin-left: auto; display: grid; gap: 5px; text-align: right; } .progress strong { font-size: 24px; } .progress small, .progress span { color: var(--text-muted); font-size: 12px; font-weight: 400; }
 .empty { padding: 22px; max-width: 780px; } .empty h2 { margin-top: 10px; } .empty p { max-width: 620px; line-height: 1.6; }
-.actionLayout { display: grid; grid-template-areas: "actions overview"; grid-template-columns: minmax(0, 1fr) clamp(250px, 26vw, 340px); gap: var(--section-gap); align-items: start; }
+.actionLayout { display: grid; grid-template-areas: "overview" "actions"; grid-template-columns: minmax(0, 1fr); gap: var(--section-gap); align-items: start; }
 .tableCard { grid-area: actions; min-width: 0; padding: 0; overflow: hidden; scroll-margin-block-start: var(--profile-navigation-offset); } .tableScroll { overflow-x: auto; }
 .filters { padding: 12px 14px; border-bottom: 1px solid var(--panel-border); } .filters input { min-width: 120px; flex: 1; }
 .page input, .page select, .wizard input, .wizard select, .dialog input, .dialog select { border: 1px solid var(--border-1); border-radius: var(--control-radius); background: var(--bg-input); color: var(--text-strong); padding: 6px 8px; font: inherit; min-width: 0; }
@@ -99,8 +99,10 @@
 .page td kbd, .wizard td kbd { font-size: 11px; opacity: 1; color: var(--text-mid); }
 .verified, .unverified { font-size: 10px; white-space: nowrap; padding: 4px 7px; border-radius: 5px; background: var(--bg-1-5); color: var(--text-muted); }
 .verified { color: var(--accent); } .unverified { color: #a7752f; }
-.preview { grid-area: overview; position: sticky; top: var(--profile-navigation-offset); min-width: 0; padding: 16px; }
-.preview h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.preview { grid-area: overview; min-width: 0; padding: 16px; }
+.overviewHeading { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; }
+.tableIndex { padding:12px 16px; border-bottom:1px solid var(--panel-border); }
+.overviewHeading h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .overviewHint { margin: 6px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
 .overviewButton { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; margin: 12px 0 6px; padding: 8px 10px; border: 1px solid color-mix(in srgb,var(--accent) 40%,var(--panel-border)); border-radius: var(--control-radius); background: color-mix(in srgb,var(--accent) 7%,var(--bg-1)); color: var(--accent); font-weight: 600; cursor: pointer; }
 .overviewButton:hover:not(:disabled) { background: color-mix(in srgb,var(--accent) 13%,var(--bg-1)); }
@@ -108,7 +110,7 @@
 .overviewButton:disabled { opacity: .5; cursor: default; }
 .overviewBody { display: grid; gap: 4px 16px; align-items: center; min-width: 0; }
 .controlIndex { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; padding: 2px; min-width: 0; max-height: 168px; overflow-y: auto; }
-.preview .controlChip {
+.tableIndex .controlChip {
   display: inline-flex; gap: 6px; align-items: center; min-height: 28px; padding: 4px 7px;
   border: 1px solid var(--border-1); border-radius: var(--control-radius); background: var(--bg-1); color: var(--text-mid); cursor: pointer;
 }

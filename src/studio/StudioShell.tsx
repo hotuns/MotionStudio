@@ -283,7 +283,7 @@ export function StudioShell(props: Props) {
       {props.support.isOpen && <Dialog title="支持开发" onClose={props.support.close}
         actions={<button type="button" className="secondary-btn" onClick={props.support.close}>关闭</button>}>
         <div className={styles.supportBody}>
-          <p>如果 Motion Studio 让你的手柄更好用，欢迎请我喝杯咖啡，支持后续开发。</p>
+          <p>如果 Motion Studio 让你的手柄玩起来更顺手，欢迎请我喝杯咖啡。你的支持会帮助我购置测试手柄、验证不同固件，并继续维护新功能。</p>
           <div className={styles.supportCodes}>
             <figure>
               <figcaption>微信支付</figcaption>

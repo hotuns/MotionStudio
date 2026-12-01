@@ -1,6 +1,8 @@
 {
+  "跟随设备": "Match device",
+  "按键布局": "Button layout",
   "支持开发": "Support development",
-  "如果 Motion Studio 让你的手柄更好用，欢迎请我喝杯咖啡，支持后续开发。": "If Motion Studio makes your controller more fun to use, you can buy me a coffee to support its development.",
+  "如果 Motion Studio 让你的手柄玩起来更顺手，欢迎请我喝杯咖啡。你的支持会帮助我购置测试手柄、验证不同固件，并继续维护新功能。": "If Motion Studio makes your controller feel better to play with, you're welcome to buy me a coffee. Your support helps me buy controllers for testing, check compatibility across firmware versions, and keep new features working.",
   "微信支付": "WeChat Pay",
   "支付宝": "Alipay",
   "微信收款码": "WeChat Pay QR code",

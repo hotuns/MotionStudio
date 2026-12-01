@@ -1,3 +1,5 @@
+import {useControllerLayout} from './ControllerLayoutPicker';
+import {controllerInputLabel, type ControllerIdentity} from './controller-layout';
 import {useEffect,useRef,useState} from 'react';
 import {chordParts,outputLabel,mouseOutputs,wheelOutputs,type Action,type Profile} from '../types';
 import {triggerPeers} from '../mapping-triggers';
@@ -5,7 +7,7 @@ import type {Capture,CaptureKind} from './ActionMappings';
 import {ActionTriggerFields,InputCaptureButton,ControllerInputChoices} from './BindingFields';
 import {OptionPicker} from './OptionPicker';
 import {t} from '../i18n';
-import {outputChoices,padInputLabel} from './binding-choices';
+import {outputChoices} from './binding-choices';
 import {Dialog,Range,Toggle} from './Controls';
 import styles from './ActionEditor.module.css';
 import {keyboardKeys,modifierOutputs as modifiers} from '../keyboard';
@@ -19,7 +21,8 @@ const sectionForOutput=(value:string):KeyboardSection=>{
   return key?.group==='numpad'?'numpad':key?.group==='navigation'||key?.group==='modifier'&&!primaryModifiers.includes('key:'+key.name)||key?.group==='function'&&Number(key.name.slice(1))>12?'extended':'main';
 };
 
-export function ActionEditor({action,isNew,profile,index,onChange,onClose,onSubmit,capture,onCapture,onCancelCapture,onAssignEscape,busy,error,layerName,navigation=false,split=false}:{action:Action;isNew:boolean;profile?:Profile;index:number|null;onChange:(patch:Partial<Action>)=>void;onClose:()=>void;onSubmit:()=>void;capture:Capture|null;onCapture:(kind:CaptureKind,outerRing?:boolean)=>void;onCancelCapture:()=>void;onAssignEscape:()=>void;busy:boolean;error?:string;layerName?:string;navigation?:boolean;split?:boolean}) {
+export function ActionEditor({action,isNew,profile,index,onChange,onClose,onSubmit,capture,onCapture,onCancelCapture,onAssignEscape,busy,error,layerName,navigation=false,split=false,device}:{action:Action;isNew:boolean;profile?:Profile;index:number|null;onChange:(patch:Partial<Action>)=>void;onClose:()=>void;onSubmit:()=>void;capture:Capture|null;onCapture:(kind:CaptureKind,outerRing?:boolean)=>void;onCancelCapture:()=>void;onAssignEscape:()=>void;busy:boolean;error?:string;layerName?:string;navigation?:boolean;split?:boolean;device?:ControllerIdentity|null}) {
+  const layout=useControllerLayout(device);
   const [inputCombo,setInputCombo]=useState(chordParts(action.input).length>1);
   const [outputCombo,setOutputCombo]=useState(chordParts(action.output).filter(value=>!modifiers.includes(value)).length>1);
   useEffect(()=>{if(chordParts(action.input).length>1)setInputCombo(true);},[action.input]);
@@ -47,7 +50,7 @@ export function ActionEditor({action,isNew,profile,index,onChange,onClose,onSubm
     return [...output.filter(part=>!wheelOutputs.includes(value)||!wheelOutputs.includes(part)),value];
   };
   const chooseOutput=(value:string)=>{const values=nextOutput(value);if(values.length>4)return;onChange({output:values.join('+'),repeat_ms:values.some(value=>wheelOutputs.includes(value))?action.repeat_ms??null:null});};
-  const inputName=(value:string)=>chordParts(value).map(part=>t(padInputLabel(part,split))).join(' + ');
+  const inputName=(value:string)=>chordParts(value).map(part=>controllerInputLabel(part,layout,split)).join(' + ');
   const inputPreview=capture?.kind==='pad'&&capture.preview?.length?capture.preview.join('+'):action.input;
   const outputPreview=capture?.kind==='key'&&capture.preview?.length?capture.preview.join('+'):action.output;
   const record=(kind:CaptureKind)=>capture?.kind===kind?onCancelCapture():onCapture(kind);
@@ -65,7 +68,7 @@ export function ActionEditor({action,isNew,profile,index,onChange,onClose,onSubm
           <div className={styles.parts} aria-label="已选手柄输入">{input.map(value=><button type="button" key={value} aria-label={'移除输入 '+inputName(value)} onClick={()=>onChange({input:input.filter(part=>part!==value).join('+')})}>{inputName(value)} <span aria-hidden="true">×</span></button>)}</div>
           <div className={styles.sectionHeading}>触发方式</div><ActionTriggerFields action={action} onChange={onChange} peers={triggerPeers(profile,'action',index)}/>
           <Toggle label="组合输入" value={inputCombo} onChange={setInputCombo}/>
-          <ControllerInputChoices split={split} value={action.input} combo={inputCombo} onChange={input=>onChange({input})}
+          <ControllerInputChoices layout={layout} split={split} value={action.input} combo={inputCombo} onChange={input=>onChange({input})}
             onRecordOuter={()=>onCapture('pad', true)}/>
           {analog&&<Range label="触发阈值" value={action.threshold} min={0} max={0.95} step={0.05} onChange={threshold=>onChange({threshold})} help="扳机或摇杆方向超过该比例时，触发对应键鼠操作。"/>}
         </fieldset>

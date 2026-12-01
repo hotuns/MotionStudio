@@ -2,9 +2,9 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {isSensorOutput} from '../sensor-passthrough';
 import {chordParts,outputLabel,type Action,type Device,type GamepadBinding,type Profile,type Status} from '../types';
 import {t} from '../i18n';
-import Controller from './Controller';
+import {useControllerLayout} from './ControllerLayoutPicker';
+import {controllerInputLabel} from './controller-layout';
 import {triggerNames} from './BindingFields';
-import {padInputLabel} from './binding-choices';
 import {modifierOutputs} from '../keyboard';
 import {isAnalogGamepadBinding} from '../mapping-triggers';
 import type {GamepadBindingRecording} from '../pad-capture';
@@ -60,7 +60,6 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
   const [removing,setRemoving] = useState<string | null>(null);
   const [extra,setExtra] = useState<{action: MotionAction; index: number | null} | null>(null);
   const [gamepadEdit,setGamepadEdit] = useState<{value: GamepadBinding; index: number | null} | null>(null);
-  const [overviewOpen,setOverviewOpen] = useState(false);
   const overviewBase=baseProfile??profile;
   const overview=useMemo(()=>buildMappingOverview(overviewBase,layerId),[overviewBase,layerId]);
   const actionList = useRef<HTMLElement>(null);
@@ -77,14 +76,12 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
       list.scrollIntoView({block:'start', inline:'nearest'});
     }
   }, [controlFilter]);
-  const selection = selected === null ? undefined : profile.actions[selected];
+  const layout = useControllerLayout(device);
   const search = query.trim().toLowerCase();
   const matches = (...values: string[]) => values.some(value=>value.toLowerCase().includes(search));
   const split = (device?.touchpads ?? 0) >= 2;
-  const controlLabel = (control: string) => t(control === 'left_stick' ? '左摇杆' :
-    control === 'right_stick' ? '右摇杆' : control === 'touchpad' ? '触摸板' : padInputLabel(control, split));
-  const inputLabel = (parts: string[]) => parts.map(part => part === 'left_stick' || part === 'right_stick'
-    ? controlLabel(part) : t(padInputLabel(part, split))).join(' + ');
+  const controlLabel = (control:string) => control === 'touchpad' ? t('触摸板') : controllerInputLabel(control,layout,split);
+  const inputLabel = (parts: string[]) => parts.map(part => controllerInputLabel(part,layout,split)).join(' + ');
   const touches = (part: string) => physicalControl(part) === 'touchpad' || (split && part === 'misc2');
   const motion = profile.gyro.motion;
   const passthrough = isSensorOutput(profile.gyro.output);
@@ -146,7 +143,6 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
   }
   function openOverviewEntry(entry:OverviewEntry) {
     if(locked)return;
-    setOverviewOpen(false);
     if(entry.kind==='setting') {onOverviewSetting?.(entry.setting==='gyro'?'motion':'sticks');return;}
     if(layerId&&!entry.layerId) {onEditBase?.();return;}
     if(entry.kind==='binding')edit(entry.index);
@@ -226,13 +222,17 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
 
   return <div className={styles.actionLayout}>
     <aside className={styles.preview} aria-label="手柄映射概览" data-pad-zone="mapping-overview">
-      <h3>手柄映射概览</h3>
-      <p className={styles.overviewHint}>数字表示当前编辑层的映射数量。打开详图可查看动作名称、输出按键、触发方式与继承映射。</p>
-      <button type="button" className={styles.overviewButton} disabled={locked} onClick={()=>setOverviewOpen(true)}>查看具体映射<span aria-hidden="true">↗</span></button>
-      <div className={styles.overviewBody}>
-        <Controller device={device} status={live} bindingCounts={bindingCounts}
-          selectedControl={controlFilter ?? (selection && physicalControl(chordParts(selection.input)[0] ?? ''))}
-          onSelectControl={locked ? undefined : selectControl} />
+      <div className={styles.overviewHeading}>
+        <h3>手柄映射详图</h3>
+        <button type="button" className="ghost-btn" onClick={()=>actionList.current?.scrollIntoView({block:"start"})}>游戏动作</button>
+      </div>
+      <MappingOverview profile={overview.profile} layerId={layerId} layerName={overview.layer?.name} entries={overview.entries}
+        device={device} status={live} blocked={locked} canAdd={profile.actions.length<128} onAdd={input=>onEdit(null,{input})}
+        onOpen={openOverviewEntry}/>
+      <MappingStatusPanel status={status} profileId={profileId}/>
+    </aside>
+    <section ref={actionList} className={styles.tableCard} aria-label="游戏动作" data-pad-zone="mapping-actions">
+      <div className={styles.tableIndex}>
         {mappedControls.length > 0 ? <div className={styles.controlIndex} role="group" aria-label="有映射的手柄控件">
           {mappedControls.map(([control,count])=><button key={control} type="button" className={styles.controlChip}
             aria-label={controlLabel(control) + ' · ' + actionCountLabel(count)}
@@ -241,11 +241,6 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
           </button>)}
         </div> : <p className={styles.hint}>添加手柄绑定后，这里会显示映射分布。</p>}
       </div>
-      <MappingStatusPanel status={status} profileId={profileId}/>
-    </aside>
-    {overviewOpen&&<MappingOverview profile={overview.profile} layerId={layerId} layerName={overview.layer?.name} entries={overview.entries}
-      device={device} status={live} blocked={locked} onClose={()=>setOverviewOpen(false)} onOpen={openOverviewEntry}/>}
-    <section ref={actionList} className={styles.tableCard} aria-label="游戏动作" data-pad-zone="mapping-actions">
       {capture?.index != null && <div className={styles.quickCapture} role="status">
         <span>{capture.kind === 'key' ? '按下组合键或鼠标按钮，全部松开后完成；也可滚动滚轮。' : '同时按住手柄按键或摇杆方向，全部松开后完成。'}
           {!!capture.preview?.length&&<strong> {capture.kind==='key'?outputLabel(capture.preview.join('+')):inputLabel(capture.preview)}</strong>}</span>
@@ -302,7 +297,7 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
         </p>}
       </div>
     </section>
-    {gamepadEdit&&virtual&&<GamepadBindingEditor profile={profile}
+    {gamepadEdit&&virtual&&<GamepadBindingEditor inputLayout={layout} profile={profile}
       value={gamepadEdit.value} index={gamepadEdit.index} bindings={gamepadBindings}
       target={profile.virtual_gamepad} split={split} locked={locked}
       recording={gamepadRecording} canRecord={canRecordGamepad} onRecord={onRecordGamepad} onCancelRecording={onCancelCapture}
@@ -315,7 +310,7 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
         });
         setGamepadEdit(null);
       }}/>}
-    {extra&&(!passthrough||extra.action.kind==='turn')&&<MotionActionEditor action={extra.action} blocked={blocked} onClose={()=>setExtra(null)}
+    {extra&&(!passthrough||extra.action.kind==='turn')&&<MotionActionEditor inputLayout={layout} action={extra.action} blocked={blocked} onClose={()=>setExtra(null)}
       onSave={action=>{
         onUpdate(draft=>{
           const motion=draft.gyro.motion;

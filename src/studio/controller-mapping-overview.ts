@@ -1,3 +1,4 @@
+import {extensionControls} from './controller-layout';
 import {isSensorOutput} from '../sensor-passthrough';
 import type {Action,GamepadBinding,MotionBinding,Profile,TurnBinding} from '../types';
 import {chordParts} from '../types';
@@ -52,8 +53,8 @@ export const overviewGroups=[
   {id:'right_top',name:'右肩键与扳机',controls:['right_trigger','right_shoulder'],side:'right',anchor:[860,80]},
   {id:'face',name:'面部按键',controls:['north','west','east','south'],side:'right',anchor:[830,298]},
   {id:'right_stick',name:'右摇杆',controls:['right_stick'],side:'right',anchor:[698,450]},
-  {id:'center',name:'中央按键与触摸板',controls:['back','guide','start','touchpad','misc1','misc2'],side:'extra',anchor:null},
-  {id:'extra',name:'背键与扩展键',controls:['left_paddle1','left_paddle2','right_paddle1','right_paddle2','misc3','misc4','misc5','misc6'],side:'extra',anchor:null},
+  {id:'center',name:'中央按键与触摸板',controls:['back','guide','start','touchpad'],side:'extra',anchor:null},
+  {id:'extra',name:'背键与扩展键',controls:extensionControls,side:'extra',anchor:null},
   {id:'motion',name:'体感与其他',controls:['motion'],side:'extra',anchor:null},
 ] as const;
 export type OverviewGroup=typeof overviewGroups[number];

@@ -1,3 +1,4 @@
+import {controllerModel} from './controller-layout';
 import { useEffect, useRef, useState } from 'react';
 import {
   Box3, Color, DirectionalLight, Group, HemisphereLight, Mesh,
@@ -16,15 +17,6 @@ const models = {
   dualShock4: new URL('./controller-models/dualshock-4.glb', import.meta.url).href,
   switchPro: new URL('./controller-models/switch-pro.glb', import.meta.url).href,
 };
-
-function modelFor(device: OverlayDevice) {
-  const { vendor, product, name } = device;
-  if ((vendor === 0x054c && [0x0ce6, 0x0df2].includes(product)) || /dualsense/i.test(name)) return models.dualSense;
-  if ((vendor === 0x054c && [0x05c4, 0x09cc, 0x0ba0].includes(product)) || /dualshock\s*4/i.test(name)) return models.dualShock4;
-  if ((vendor === 0x057e && product === 0x2009) || /switch\s+pro/i.test(name)) return models.switchPro;
-  if ((vendor === 0x045e && [0x028e, 0x0719].includes(product)) || /xbox\s*360/i.test(name)) return models.xbox360;
-  return models.xboxOne;
-}
 
 function disposeModel(root: Object3D) {
   const geometries = new Set<BufferGeometry>();
@@ -65,7 +57,7 @@ export default function Controller3D({ device, status, pose, onUnavailable, clas
   const latest = useRef({ status, pose });
   const update = useRef<() => void>();
   const [loading, setLoading] = useState(true);
-  const url = modelFor(device);
+  const url = models[controllerModel(device)];
 
   useEffect(() => {
     latest.current = { status, pose };

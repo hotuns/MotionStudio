@@ -1,3 +1,4 @@
+import {controllerInputLabel, type ControllerLayout} from './controller-layout';
 import {useContext,useEffect,useState} from 'react';
 import {chordParts,inputs,outputLabel,wheelOutputs,type Action,type TriggerSettings} from '../types';
 import {triggerCompetition,type TriggerBinding} from '../mapping-triggers';
@@ -5,7 +6,7 @@ import {t} from '../i18n';
 import {Range,Toggle} from './Controls';
 import {OptionPicker} from './OptionPicker';
 import {PadInputCaptureContext, PadInputPicker, PadInputRow, PadInputValue} from './PadInputPicker';
-import {padChoices, outputChoices, padInputLabel} from './binding-choices';
+import {padChoices, outputChoices} from './binding-choices';
 import {controllerCategory,controllerGroups} from './controller-catalog';
 import editorStyles from './ActionEditor.module.css';
 import styles from './GameProfilesPage.module.css';
@@ -34,12 +35,13 @@ export function InputCaptureButton({value, recording, disabled, hint, onClick}: 
   </>;
 }
 
-export function ControllerInputChoices({value, combo, split = false, allowed = inputs, exclusive = [], onChange, onRecordOuter}: {
+export function ControllerInputChoices({value, combo, split = false, layout = 'xbox', allowed = inputs, exclusive = [], onChange, onRecordOuter}: {
   value: string;
   combo: boolean;
   split?: boolean;
   allowed?: string[];
   exclusive?: string[];
+  layout?: ControllerLayout;
   onChange: (value: string) => void;
   onRecordOuter?: () => void;
 }) {
@@ -65,7 +67,7 @@ export function ControllerInputChoices({value, combo, split = false, allowed = i
         const combine = combo && !exclusive.includes(key) && !parts.some(part => exclusive.includes(part));
         const disabled = combine && !selected && (parts.length >= 4 || parts.some(part => inputConflict(part, key)));
         const next = !combine ? key : (selected ? parts.filter(part => part !== key) : [...parts, key]).join('+');
-        const name = t(padInputLabel(key, split));
+        const name = controllerInputLabel(key,layout,split);
         return <button type="button" key={key} aria-label={'选择输入 '+name} title={name}
           aria-pressed={selected} disabled={disabled} onClick={() => onChange(next)}>{name}</button>;
       })}

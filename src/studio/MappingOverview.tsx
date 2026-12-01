@@ -1,19 +1,19 @@
 import {isSensorOutput,sensorOutputLabel} from '../sensor-passthrough';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {t} from '../i18n';
-import {chordParts,outputLabel,type Device,type Profile,type Status} from '../types';
+import {buttonNames,chordParts,outputLabel,type Device,type Profile,type Status} from '../types';
 import {isAnalogGamepadBinding} from '../mapping-triggers';
 import {triggerNames} from './BindingFields';
-import {padInputLabel} from './binding-choices';
+import {controllerInputLabel, extensionControls, extensionLegends, type ControllerLayout} from './controller-layout';
+import {ControllerLayoutPicker, useControllerLayout} from './ControllerLayoutPicker';
 import {gamepadControlLabel} from './GamepadBindingEditor';
 import {motionActionLabels} from './MotionActionEditor';
 import Controller from './Controller';
-import {Dialog} from './Controls';
 import {entriesForGroup,overviewGroups,type OverviewEntry,type OverviewGroup} from './controller-mapping-overview';
 import styles from './MappingOverview.module.css';
 
-function labels(entry:OverviewEntry,profile:Profile,split:boolean) {
-  const inputLabel=(input:string)=>chordParts(input).map(part=>t(padInputLabel(part,split))).join(' + ');
+function labels(entry:OverviewEntry,profile:Profile,split:boolean,layout:ControllerLayout) {
+  const inputLabel=(input:string)=>chordParts(input).map(part=>controllerInputLabel(part,layout,split)).join(' + ');
   if(entry.kind==='setting') {
     const output=profile.gyro.output;
     const passthrough=isSensorOutput(output);
@@ -24,7 +24,7 @@ function labels(entry:OverviewEntry,profile:Profile,split:boolean) {
   }
   if(entry.kind==='motion'||entry.kind==='turn') {
     const value=motionActionLabels(entry);
-    return {...value,name:entry.value.name,tags:[value.tag,...(entry.kind==='turn'?[entry.value.degrees+'°']:[])]};
+    return {...value,input:entry.kind==='turn'?inputLabel(entry.value.input):value.input,name:entry.value.name,tags:[value.tag,...(entry.kind==='turn'?[entry.value.degrees+'°']:[])]};
   }
   const value=entry.value,trigger=value.trigger??'down',analog=entry.kind==='gamepad'&&isAnalogGamepadBinding(value);
   return {input:inputLabel(value.input)||t('待绑定手柄'),
@@ -36,9 +36,10 @@ function labels(entry:OverviewEntry,profile:Profile,split:boolean) {
   };
 }
 
-type Props={profile:Profile;layerName?:string;layerId:string;entries:OverviewEntry[];device?:Device|null;status?:Status;blocked:boolean;onClose:()=>void;onOpen:(entry:OverviewEntry)=>void};
+type Props={profile:Profile;layerName?:string;layerId:string;entries:OverviewEntry[];device?:Device|null;status?:Status;blocked:boolean;onAdd:(input:string)=>void;canAdd:boolean;onOpen:(entry:OverviewEntry)=>void};
 type Leader={id:string;points:string;end:[number,number]};
-export function MappingOverview({profile,layerName,layerId,entries,device,status,blocked,onClose,onOpen}:Props) {
+export function MappingOverview({profile,layerName,layerId,entries,device,status,blocked,onOpen,onAdd,canAdd}:Props) {
+  const layout=useControllerLayout(device);
   const [selected,setSelected]=useState<string|null>(null);
   const [leaders,setLeaders]=useState<Leader[]>([]);
   const board=useRef<HTMLDivElement>(null),figure=useRef<HTMLDivElement>(null);
@@ -60,7 +61,9 @@ export function MappingOverview({profile,layerName,layerId,entries,device,status
         const card=container.querySelector<HTMLElement>('[data-overview-group="'+group.id+'"]');if(!card)continue;
         const box=card.getBoundingClientRect(),left=group.side==='left';
         const start=[(left?box.right:box.left)-bounds.left,box.top-bounds.top+30];
-        const end:[number,number]=[rect.left-bounds.left+group.anchor[0]/view.width*rect.width,rect.top-bounds.top+group.anchor[1]/view.height*rect.height];
+        const anchor = layout === 'ps' && group.id === 'left_stick' ? [424,450] :
+          layout === 'ps' && group.id === 'dpad' ? [292,298] : group.anchor;
+        const end:[number,number]=[rect.left-bounds.left+anchor[0]/view.width*rect.width,rect.top-bounds.top+anchor[1]/view.height*rect.height];
         next.push({id:group.id,points:[start,[start[0]+(left?16:-16),start[1]],end].map(p=>p.join(',')).join(' '),end});
       }
       setLeaders(next);
@@ -69,37 +72,73 @@ export function MappingOverview({profile,layerName,layerId,entries,device,status
     resize.observe(container);resize.observe(preview);
     container.querySelectorAll('[data-overview-group]').forEach(el=>resize.observe(el));
     frame=requestAnimationFrame(measure);return()=>{resize.disconnect();cancelAnimationFrame(frame);};
-  },[entries]);
+  },[entries,layout]);
   function selectControl(control:string) {
     setSelected(control);
+    if (!counts.has(control) && !blocked && canAdd) {
+      onAdd(control==='left_stick'||control==='right_stick' ? control+'_click' : control);
+      return;
+    }
     const row=board.current?.querySelector<HTMLElement>('[data-overview-row][data-controls~="'+control+'"]');
     row?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'});
     row?.focus({preventScroll:true});
   }
+  function mappingRow(entry:OverviewEntry,control:string) {
+    const value=labels(entry,profile,split,layout), inherited=!!layerId&&!entry.layerId;
+    return <button type="button" key={entry.id} className={styles.mapping} data-entry={entry.id} data-overview-row data-controls={control}
+      data-selected={!!selected&&entry.controls.includes(selected)} disabled={blocked}
+      aria-label={t(inherited&&entry.kind!=='setting'?'前往基础层编辑：{0}':'编辑映射：{0}').replace('{0}',value.name+' · '+value.input+' → '+value.output)}
+      onFocus={()=>setSelected(control)} onMouseEnter={()=>setSelected(control)} onClick={()=>onOpen(entry)}>
+      <span className={styles.entryHeading}><strong className={styles.name} translate="no">{value.name}</strong>
+        <span className={styles.tags}>{value.tags.map((tag,i)=><span key={i}>{tag}</span>)}{layerId&&<span data-inherited={inherited}>{inherited?'继承基础层':'本层配置'}</span>}</span>
+      </span>
+      <span className={styles.route}><span>{value.input}</span><span aria-hidden="true">→</span><kbd>{value.output||t('未设置输出')}</kbd></span>
+    </button>;
+  }
+  function emptyRow(control:string,input=control) {
+    const name=controllerInputLabel(input,layout,split);
+    return <button type="button" key={input} className={styles.vacant} data-overview-row data-controls={control}
+      disabled={blocked||!canAdd} data-selected={selected===control} aria-label={t('添加动作')+' · '+name}
+      onFocus={()=>setSelected(control)} onClick={()=>onAdd(input)}>
+      <span>{name}</span><span>未设置映射</span>
+    </button>;
+  }
   function groupCard(group:OverviewGroup) {
     const items=entriesForGroup(entries,group);
-    const highlighted=selected!==null&&(group.controls as readonly string[]).includes(selected);
-    return <section key={group.id} className={styles.card} data-overview-group={group.id} data-highlighted={highlighted}>
-      <h3>{t(group.name)}<span>{items.length}</span></h3>
-      {items.length?<div className={styles.rows}>{items.map(entry=>{
-        const value=labels(entry,profile,split),inherited=!!layerId&&!entry.layerId;
-        const target=entry.controls.find(control=>(group.controls as readonly string[]).includes(control))??entry.controls[0];
-        return <button type="button" key={entry.id} className={styles.mapping} data-overview-row data-entry={entry.id} data-controls={entry.controls.join(' ')}
-          data-selected={!!selected&&entry.controls.includes(selected)} disabled={blocked}
-          aria-label={t(inherited&&entry.kind!=='setting'?'前往基础层编辑：{0}':'编辑映射：{0}').replace('{0}',value.name+' · '+value.input+' → '+value.output)}
-          onMouseEnter={()=>setSelected(target)} onFocus={()=>setSelected(target)} onClick={()=>onOpen(entry)}>
-          <span className={styles.entryHeading}><strong className={styles.name} translate="no">{value.name}</strong>
-            <span className={styles.tags}>{value.tags.map((tag,i)=><span key={i}>{tag}</span>)}{layerId&&<span data-inherited={inherited}>{inherited?'继承基础层':'本层配置'}</span>}</span>
-          </span>
-          <span className={styles.route}><span>{value.input}</span><span aria-hidden="true">→</span><kbd>{value.output||t('未设置输出')}</kbd></span>
-        </button>;
-      })}</div>:<p className={styles.empty}>未设置映射</p>}
+    if(group.id==='motion'&&!items.length)return null;
+    const controls:readonly string[]=group.controls;
+    const rows=group.id==='motion' ? items.map(entry=>mappingRow(entry,entry.controls[0])) : controls.map(control=>{
+      const matches=items.filter(entry=>entry.controls.includes(control));
+      const stick=control==='left_stick'||control==='right_stick';
+      const click=control+'_click';
+      const showClick=stick&&!matches.some(entry=>entry.kind!=='setting'&&chordParts(entry.value.input).includes(click));
+      return <div key={control}>{matches.map(entry=>mappingRow(entry,control))}
+        {showClick ? emptyRow(control,click) : !matches.length && emptyRow(control)}</div>;
+    });
+    return <section key={group.id} className={styles.card} data-overview-group={group.id} data-highlighted={!!selected&&controls.includes(selected)}>
+      <h3>{t(group.name)}<span>{items.length}</span></h3><div className={styles.rows}>{rows}</div>
     </section>;
   }
-  return <Dialog title="手柄映射详图" className={styles.dialog} onClose={onClose}
-    actions={<button type="button" className="primary-btn" onClick={onClose}>关闭详图</button>}>
+  function extensionStrip() {
+    return <section className={styles.extensionSection} aria-label={t('背键与扩展键')}>
+      <h3>背键与扩展键</h3><div className={styles.extensionStrip}>
+        {extensionControls.map(control=>{
+          const items=entries.filter(entry=>entry.controls.includes(control));
+          const name=controllerInputLabel(control,layout,split);
+          return <div key={control} className={styles.extensionKey} data-active={!!status?.buttons[buttonNames.indexOf(control)]}>
+            <button type="button" className={styles.extensionHead} aria-label={name} title={name} disabled={blocked||(!items.length&&!canAdd)}
+              onClick={()=>items.length?selectControl(control):onAdd(control)}>
+              {extensionLegends[control]}<span>{items.length||'+'}</span>
+            </button>
+            {items.length ? items.map(entry=>mappingRow(entry,control)) : <span className={styles.extensionEmpty}>未设置映射</span>}
+          </div>;
+        })}
+      </div>
+    </section>;
+  }
+  return <div className={styles.diagram}>
     <div className={styles.scope}>
-      <div><span>当前草稿</span><strong translate="no">{profile.name}</strong><span className={styles.layer}>{layerName?<><span>基础层</span> + <span translate="no">{layerName}</span></>:'基础层'}</span></div>
+      <div><span>当前草稿</span><strong translate="no">{profile.name}</strong><span className={styles.layer}>{layerName?<><span>基础层</span> + <span translate="no">{layerName}</span></>:'基础层'}</span><ControllerLayoutPicker/></div>
       <p>{layerId?'预览基础层与当前编辑层叠加，未叠加其他操作层。点击本层条目编辑；继承条目可前往基础层。':'查看各控件的动作名称和输出按键。点击映射条目编辑，点击手柄控件定位对应条目。'}</p>
     </div>
     <div ref={board} className={styles.board}>
@@ -108,11 +147,12 @@ export function MappingOverview({profile,layerName,layerId,entries,device,status
       </g>)}</svg>
       <div className={styles.left}>{overviewGroups.filter(g=>g.side==='left').map(groupCard)}</div>
       <div ref={figure} className={styles.figure}>
-        <Controller device={device} status={status} bindingCounts={counts} showBindingCounts={false} selectedControl={selected} onSelectControl={selectControl}/>
+        <Controller device={device} status={status} layout={layout} bindingCounts={counts} showAllControls showBindingCounts={false} selectedControl={selected} onSelectControl={blocked ? undefined : selectControl}/>
+        {extensionStrip()}
         <p>组合映射会同时出现在各成员控件旁。</p>
       </div>
       <div className={styles.right}>{overviewGroups.filter(g=>g.side==='right').map(groupCard)}</div>
-      <div className={styles.extras}>{overviewGroups.filter(g=>g.side==='extra').map(groupCard)}</div>
+      <div className={styles.extras}>{overviewGroups.filter(g=>g.side==='extra' && g.id!=='extra').map(groupCard)}</div>
     </div>
-  </Dialog>;
+  </div>;
 }

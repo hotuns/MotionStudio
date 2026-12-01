@@ -1,7 +1,9 @@
 import { lazy, Suspense, useState } from 'react';
 import { Quaternion, Vector3 } from 'three';
-import { buttonNames, labels, type Device, type Status } from '../types';
+import { buttonNames, type Device, type Status } from '../types';
 import Controller from './Controller';
+import {ControllerLayoutPicker, useControllerLayout} from './ControllerLayoutPicker';
+import {controllerInputLabel, detectedLayout} from './controller-layout';
 import {controllerOrientation as orientation,controllerViewPose as viewPose} from '../controller-pose';
 import { OutputMonitor } from './OutputMonitor';
 import type { ControllerPreviewFailure } from './Controller3D';
@@ -42,7 +44,9 @@ export function DeviceMonitor({ device, status }: { device: Device; status?: Sta
   const following = follow && !!pose && !failure;
   const pressed = buttonNames.filter((_, index) => status?.buttons[index]);
   const accel = status?.motion.accel_fresh ? status.motion.quantities : undefined;
-  const planar = <Controller device={device} status={status} />;
+  const layout = useControllerLayout(device);
+  const displayedLayout = following ? detectedLayout(device) : layout;
+  const planar = <Controller device={device} status={status} layout={layout} />;
   const mode = status?.state === 'capturing' || status?.state === 'capture_release' ? status.message || '正在录入按键'
     : status?.ui_navigation ? '手柄操作界面' : status?.state === 'calibrating' ? '正在校准…'
     : status?.emitting ? '映射运行中' : status?.state === 'idle' ? '手柄已连接 · 映射已停止'
@@ -55,12 +59,15 @@ export function DeviceMonitor({ device, status }: { device: Device; status?: Sta
         <h2>实时输入</h2>
         <p className="studio-muted" role="status">{mode}</p>
       </div>
+      <div className={styles.previewControls}>
+      {!following && <ControllerLayoutPicker/>}
       {device.gyro && <div className={styles.viewModes} role="group" aria-label="手柄预览视角">
         <button type="button" className="ghost-btn" aria-pressed={following} disabled={!pose || !!failure}
           onClick={() => setFollow(true)}>跟随姿态</button>
         <button type="button" className="ghost-btn" aria-pressed={!following}
           onClick={() => setFollow(false)}>固定正视</button>
       </div>}
+      </div>
     </div>
     <div className={styles.statusLayout}>
       <div className={styles.previewPanel}>
@@ -72,12 +79,12 @@ export function DeviceMonitor({ device, status }: { device: Device; status?: Sta
         <div className={styles.inputStrip}>
           <div className={styles.buttonList}>
             {pressed.length ? pressed.map(input => (
-              <span key={input} className={styles.buttonChip} data-pressed="true">{labels[input] || input}</span>
+              <span key={input} className={styles.buttonChip} data-pressed="true">{controllerInputLabel(input, displayedLayout, (device.touchpads ?? 0) >= 2)}</span>
             )) : <span className="studio-muted">{status ? '当前无按键按下。' : '等待输入'}</span>}
           </div>
           <div className={styles.triggerReadouts}>
-            <span>LT <strong>{status ? reading((status.axes[4] ?? 0) * 100, 0, '%') : '—'}</strong></span>
-            <span>RT <strong>{status ? reading((status.axes[5] ?? 0) * 100, 0, '%') : '—'}</strong></span>
+            <span>{displayedLayout === 'ps' ? 'L2' : 'LT'} <strong>{status ? reading((status.axes[4] ?? 0) * 100, 0, '%') : '—'}</strong></span>
+            <span>{displayedLayout === 'ps' ? 'R2' : 'RT'} <strong>{status ? reading((status.axes[5] ?? 0) * 100, 0, '%') : '—'}</strong></span>
           </div>
         </div>
         {failure && <p className={styles.previewHint}>{failure === 'graphics'

@@ -7,22 +7,23 @@
   --popover-shadow: 0 8px 24px #00000040;
   --dialog-shadow: 0 18px 60px #00000066, 0 2px 8px #00000024;
   --dialog-backdrop: #080b0899;
-  --bg-0: #101210; --bg-1: #171a17; --bg-1-5: #252b24; --bg-2: #1c201c;
-  --bg-input: #131613; --bg-btn: #282e26; --bg-btn-hover: #343e2e;
-  --bg-btn-primary: #76b900; --text-strong: #eff3ed; --text-mid: #bdc7b8;
-  --text-muted: #9fa998; --text-dim: #899580; --border-1: #3b4435;
-  --border-strong: #679b2b; --accent: #8bd12a; --accent-primary: #76b900; --btn-primary-text: #111a05;
-  --telemetry-green: #94d83a;
+  --bg-0: #101210; --bg-1: #171a17; --bg-1-5: #2a3029; --bg-2: #212520;
+  --bg-input: #131613; --bg-btn: #2a3029; --bg-btn-hover: #363e33;
+  --bg-btn-primary: #76b900; --text-strong: #f2f5f0; --text-mid: #c3cbc0;
+  --text-muted: #a2aea0; --text-dim: #929b90; --border-1: #41483f;
+  --border-strong: #74806f; --accent: #8bd12a; --accent-primary: #76b900; --btn-primary-text: #111a05;
+  --telemetry-green: #67dfab; --live-input: #f4b969; --live-label: #261905;
   --pill-success-bg: #253316; --pill-success-border: #5a8426; --pill-success-text: #c4e99b;
   --toast-success-bg: #1e2a13; --toast-success-border: #5a8426; --toast-success-text: #b1df75;
-  --touchpad-grid-bg: #131613; --touchpad-grid-border: #353d30;
-  --touchpad-grid-cell-bg: #1c201c; --touchpad-grid-cell-border: #414b39;
-  --touchpad-grid-muted: #9fa998; --touchpad-grid-hint: #d2ddca; --touchpad-grid-limit: #a8b49e;
+  --touchpad-grid-bg: #131613; --touchpad-grid-border: #394236;
+  --touchpad-grid-cell-bg: #212520; --touchpad-grid-cell-border: #495345;
+  --touchpad-grid-muted: #a2aea0; --touchpad-grid-hint: #d9dfd6; --touchpad-grid-limit: #aeb9aa;
   --canvas-grid-x: transparent; --canvas-grid-y: transparent; --shell-scroll-grid-x: transparent;
   --shell-scroll-grid-y: transparent; --sidebar-bg: var(--bg-1); --toolbar-bg: var(--bg-1);
   --canvas-gradient: var(--bg-0); --topbar-bg: var(--bg-1); --inset-highlight: transparent;
 }
 :root[data-theme='light'] {
+  --live-input: #945513; --live-label: #fff; --telemetry-green: #187847;
   --panel-shadow: 0 2px 6px #00000003;
   --popover-shadow: 0 8px 24px #00000014;
   --dialog-shadow: 0 18px 60px #10182a26, 0 2px 8px #10182a0d;
