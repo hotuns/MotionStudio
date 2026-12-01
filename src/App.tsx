@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { save } from '@tauri-apps/plugin-dialog';
 import { StudioShell, type StudioPage } from './studio/StudioShell';
+import { useDevelopmentSupport } from './studio/useDevelopmentSupport';
 import { StudioOverview } from './studio/StudioOverview';
 import type { GuideStep } from './studio/QuickStartGuide';
 import { GameProfilesPage } from './studio/GameProfilesPage';
@@ -187,6 +188,7 @@ export default function App() {
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const status = snapshot?.status;
+  const support = useDevelopmentSupport(status?.state === 'running' && status.emitting);
   const gyroRecording = capture && 'gyroField' in capture ? capture : undefined;
   const controlRecording = capture && 'onGamepadInput' in capture && capture.controlId ? capture : undefined;
   const gamepadRecording = capture && 'onGamepadInput' in capture && !capture.controlId ? capture : undefined;
@@ -582,6 +584,7 @@ export default function App() {
     const epoch = ++snapshotEpoch.current;
     const current = await invoke<Snapshot>('snapshot');
     if (epoch === snapshotEpoch.current) setSnapshot(current);
+    return current;
   }
 
   async function startMapping(emit: boolean, remember = true) {
@@ -979,8 +982,12 @@ export default function App() {
   function openLocation(kind: string) { void run(() => invoke('open_location', { kind })); }
   function stop() {
     void run(async () => {
+      const offerSupport = page !== 'settings' && !dirty && !measuring && !captureActive &&
+        !document.querySelector('dialog[open]') && support.eligibleAfterSession();
       await invoke('engine_action', { action: 'stop' });
-      await syncEngineSnapshot();
+      const stopped = await syncEngineSnapshot();
+      if (offerSupport && stopped.engine_ready && !stopped.policy_error &&
+          stopped.status.state === 'idle' && !stopped.status.emitting) support.suggest();
     });
   }
   function componentAction(action: ComponentAction, deviceId = '', xinput = false) {
@@ -1042,7 +1049,7 @@ export default function App() {
   const filterStatus = status?.profile_id === profileId ? status?.motion?.filters : undefined;
 
   return <PadInputCaptureContext.Provider value={padCapture}>
-    <StudioShell page={page} gameTab={gameTab} onNavigate={navigate} onGameTab={tab=>navigate('games',tab)}
+    <StudioShell page={page} support={support} gameTab={gameTab} onNavigate={navigate} onGameTab={tab=>navigate('games',tab)}
       setupNotice={native&&workspace&&<ComponentSetupNotice plan={setupPlan} checking={checkingComponents} error={componentError}
         rebootRequired={componentRebootRequired} blocked={busy||captureActive||calibrating||measuring}
         onOpen={()=>setComponentSetupOpen(true)}/>}

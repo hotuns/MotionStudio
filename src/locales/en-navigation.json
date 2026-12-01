@@ -1,4 +1,10 @@
 {
+  "支持开发": "Support development",
+  "如果 Motion Studio 让你的手柄更好用，欢迎请我喝杯咖啡，支持后续开发。": "If Motion Studio makes your controller more fun to use, you can buy me a coffee to support its development.",
+  "微信支付": "WeChat Pay",
+  "支付宝": "Alipay",
+  "微信收款码": "WeChat Pay QR code",
+  "支付宝收款码": "Alipay QR code",
   "返回工作台": "Back to workspace",
   "在设备页检查轴向和按键。": "Check axes and buttons on the device page.",
   "调整响应": "Adjust response",

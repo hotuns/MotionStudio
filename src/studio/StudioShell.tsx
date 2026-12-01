@@ -4,6 +4,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { version } from '../../package.json';
 import { StudioIcon, type StudioIconName } from './StudioIcon';
+import { Dialog } from './Controls';
 import {CurrentProfilePicker} from './CurrentProfilePicker';
 import type {LibraryGame} from '../types';
 import type {CommunityProfile} from '../profile-sharing';
@@ -11,6 +12,8 @@ import {gameTabs, type GameTab} from './game-tabs';
 import styles from './StudioShell.module.css';
 import themeStyles from './ThemeToggle.module.css';
 import {settingsCatalog,type SettingTarget} from './settings-catalog';
+import wechatPay from '../assets/support/wechat-pay.png';
+import alipay from '../assets/support/alipay.jpg';
 
 const pages = {
   overview: { label: '工作台', description: '连接设备、选择配置，然后开始调校。', icon: 'overview' },
@@ -25,6 +28,7 @@ export type StudioPage = keyof typeof pages;
 
 type Command = { label: string; icon: StudioIconName; run: () => void; disabled?: boolean; keywords?: string; context?: string };
 type Props = {
+  support: { isOpen: boolean; show: () => void; close: () => void };
   page: StudioPage;
   gameTab: GameTab;
   onNavigate: (page: StudioPage) => void;
@@ -259,18 +263,43 @@ export function StudioShell(props: Props) {
             </div>
           </div>}
           {props.controllerNavigation}
-          <div className={styles.statusBar} role="status">
-            <span className={styles.outputStatus} data-running={props.outputOn}>
-              <span className={styles.statusDot} aria-hidden="true" />{outputLabel}
-            </span>
-            {calibration.progress !== undefined && <progress className={styles.calibrationProgress}
-              aria-label="传感器校准进度" max={1} value={calibration.progress} />}
-            <span className={styles.statusMessage} title={props.status}>{props.status}</span>
-            <span className={styles.connection}>{props.deviceCount ? props.deviceCount + ' 台设备' : '未连接设备'}</span>
-            <span className={styles.stopHint}><kbd>F12</kbd> 停止映射</span>
+          <div className={styles.footerRow}>
+            <button type="button" className={styles.supportButton} aria-haspopup="dialog" onClick={props.support.show}>
+              <StudioIcon name="heart" size={14} />支持开发
+            </button>
+            <div className={styles.statusBar} role="status">
+              <span className={styles.outputStatus} data-running={props.outputOn}>
+                <span className={styles.statusDot} aria-hidden="true" />{outputLabel}
+              </span>
+              {calibration.progress !== undefined && <progress className={styles.calibrationProgress}
+                aria-label="传感器校准进度" max={1} value={calibration.progress} />}
+              <span className={styles.statusMessage} title={props.status}>{props.status}</span>
+              <span className={styles.connection}>{props.deviceCount ? props.deviceCount + ' 台设备' : '未连接设备'}</span>
+              <span className={styles.stopHint}><kbd>F12</kbd> 停止映射</span>
+            </div>
           </div>
         </footer>
       </div>
+      {props.support.isOpen && <Dialog title="支持开发" onClose={props.support.close}
+        actions={<button type="button" className="secondary-btn" onClick={props.support.close}>关闭</button>}>
+        <div className={styles.supportBody}>
+          <p>如果 Motion Studio 让你的手柄更好用，欢迎请我喝杯咖啡，支持后续开发。</p>
+          <div className={styles.supportCodes}>
+            <figure>
+              <figcaption>微信支付</figcaption>
+              <svg viewBox="298 380 663 663" role="img" aria-label="微信收款码">
+                <image href={wechatPay} width="1259" height="1714" />
+              </svg>
+            </figure>
+            <figure>
+              <figcaption>支付宝</figcaption>
+              <svg viewBox="157 584 856 856" role="img" aria-label="支付宝收款码">
+                <image href={alipay} width="1170" height="1755" />
+              </svg>
+            </figure>
+          </div>
+        </div>
+      </Dialog>}
       {searchOpen && <dialog className={styles.palette} ref={palette} aria-labelledby="studio-search-title" onClose={() => setSearchOpen(false)}>
         <h2 className={styles.srOnly} id="studio-search-title">搜索设置和操作</h2>
         <div className={styles.paletteHeader}>

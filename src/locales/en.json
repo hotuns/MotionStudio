@@ -1,4 +1,10 @@
 {
+  "支持开发": "Support development",
+  "如果 Motion Studio 让你的手柄更好用，欢迎请我喝杯咖啡，支持后续开发。": "If Motion Studio makes your controller more fun to use, you can buy me a coffee to support its development.",
+  "微信支付": "WeChat Pay",
+  "支付宝": "Alipay",
+  "微信收款码": "WeChat Pay QR code",
+  "支付宝收款码": "Alipay QR code",
   "Windows 正在移除驱动。请重启后重新检测。": "Windows is removing the driver. Restart your PC and check again.",
   "卸载程序已结束，但未能确认组件状态。请重新检测。": "The uninstaller finished, but the component status could not be confirmed. Check again.",
   "当前配置需要此组件。": "Your current profile needs this component.",

@@ -52,7 +52,16 @@
 .editState strong { font-size: 12px; font-weight: 500; }
 .footerActions { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .footerActions button { font-size: 12px; display: inline-flex; align-items: center; gap: 9px; }
-.statusBar { display: flex; align-items: center; gap: 12px; min-height: 30px; padding: 4px 12px; font-size: 11px; color: var(--text-mid); }
+.footerRow { display: flex; align-items: center; padding-left: 8px; }
+.supportButton { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 4px 6px; border: 0; border-radius: var(--control-radius); background: transparent; color: var(--text-mid); font: inherit; font-size: 12px; cursor: pointer; }
+.supportButton:hover, .supportButton:focus-visible { color: var(--accent); background: var(--bg-btn-hover); }
+.supportBody { display: grid; gap: 16px; }
+.supportBody p { margin: 0; }
+.supportCodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr)); gap: 16px; }
+.supportCodes figure { display: grid; justify-items: center; gap: 8px; margin: 0; }
+.supportCodes figcaption { font-weight: 600; }
+.supportCodes svg { display: block; width: min(100%, 232px); height: auto; aspect-ratio: 1; overflow: hidden; border-radius: var(--control-radius); background: white; }
+.statusBar { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; min-height: 30px; padding: 4px 12px; font-size: 11px; color: var(--text-mid); }
 .statusMessage { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .calibrationProgress { flex-shrink: 0; width: 64px; height: 6px; }
 .connection, .stopHint { flex-shrink: 0; white-space: nowrap; }
