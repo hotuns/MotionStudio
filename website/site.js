@@ -17,6 +17,10 @@ fetch(new URL('latest.json', releases), {signal:AbortSignal.timeout(6000)})
     const version = release.version;
     const url = new URL(`v${version}/MotionStudio-${version}-x64-setup.exe`, releases);
     if(release.platforms?.['windows-x86_64-nsis']?.url !== url.href) return;
-    document.querySelector('#download-link').href = url.href;
+    for (const link of document.querySelectorAll('[data-download], #download-link')) {
+      link.href = url.href;
+    }
+    const releaseNotes = document.querySelector('#release-notes');
+    if (releaseNotes) releaseNotes.href = `https://github.com/hotuns/MotionStudio/releases/tag/v${version}`;
     document.querySelector('#release-info').textContent = `v${version} · Windows x64 · Sealos 下载`;
   }).catch(() => {});
