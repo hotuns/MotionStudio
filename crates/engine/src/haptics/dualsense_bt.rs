@@ -26,36 +26,110 @@ struct Output {
     handle: *mut hidapi::SDL_hid_device,
     counter: u8,
     playing: bool,
+    encoder: Option<opus::Encoder>,
+    grips: bool,
 }
 impl Output {
-    fn send(&mut self, samples: [[f32; 2]; FRAME]) -> Result<bool> {
+    fn send(
+        &mut self,
+        samples: [[f32; 2]; FRAME],
+        front: Option<&[[i16; 2]; 512]>,
+    ) -> Result<bool> {
         let mut bytes = [0; 64];
-        for (dst, sample) in bytes.iter_mut().zip(samples.into_iter().flatten()) {
-            *dst = (sample * 128.).round().clamp(-128., 127.) as i8 as u8;
+        if self.grips {
+            for (dst, sample) in bytes.iter_mut().zip(samples.into_iter().flatten()) {
+                *dst = (sample * 128.).round().clamp(-128., 127.) as i8 as u8;
+            }
         }
-        let playing = bytes.iter().any(|&byte| byte != 0);
+        let playing = bytes.iter().any(|&byte| byte != 0)
+            || front.is_some_and(|pcm| pcm.iter().any(|pair| *pair != [0, 0]));
         if !playing && !self.playing {
             return Ok(false);
         }
-        let frame = report(self.counter, &bytes);
+        let combined;
+        let haptic;
+        let frame: &[u8] = if let Some(encoder) = &mut self.encoder {
+            combined = speaker_report(
+                encoder,
+                self.counter,
+                &bytes,
+                front.context("Missing speaker PCM")?,
+            )?;
+            &combined
+        } else {
+            haptic = report(self.counter, &bytes);
+            &haptic
+        };
         let count = unsafe { hidapi::SDL_hid_write(self.handle, frame.as_ptr(), frame.len()) };
         ensure!(
             count >= frame.len() as i32,
             "DualSense Bluetooth haptic report write failed ({count})"
         );
         self.playing = playing;
+        if !playing {
+            if let Some(encoder) = &mut self.encoder {
+                encoder.reset_state()?;
+            }
+        }
         self.counter = self.counter.wrapping_add(1);
         Ok(true)
     }
 }
 impl Drop for Output {
     fn drop(&mut self) {
-        let _ = self.send([[0.; 2]; FRAME]);
+        let _ = self.send([[0.; 2]; FRAME], Some(&[[0; 2]; 512]));
         unsafe { hidapi::SDL_hid_close(self.handle) };
     }
 }
 
-pub(crate) fn start(path: &str) -> Result<Session> {
+// DS5Dongle audio_send_single at 5ecd384b. One 10.667 ms transport interval
+// contains 32 stereo grip samples and a 480-sample stereo Opus frame.
+fn speaker_report(
+    encoder: &mut opus::Encoder,
+    counter: u8,
+    grips: &[u8; 64],
+    front: &[[i16; 2]; 512],
+) -> Result<[u8; 398]> {
+    let mut frame = [0; 398];
+    frame[..13].copy_from_slice(&[
+        0x36,
+        counter << 4,
+        0x91,
+        7,
+        0xfe,
+        48,
+        48,
+        48,
+        48,
+        48,
+        counter,
+        0x92,
+        64,
+    ]);
+    frame[13..77].copy_from_slice(grips);
+    frame[77..79].copy_from_slice(&[0x93, 200]);
+    // Match the controller's speaker clock: 512 source frames become 480.
+    let mut pcm = [0i16; 960];
+    for (i, pair) in pcm.chunks_exact_mut(2).enumerate() {
+        let pos = i * 16;
+        let ix = pos / 15;
+        let frac = (pos % 15) as i32;
+        for side in 0..2 {
+            pair[side] = ((front[ix][side] as i32 * (15 - frac)
+                + front[ix + 1][side] as i32 * frac)
+                / 15) as i16;
+        }
+    }
+    ensure!(
+        encoder.encode(&pcm, &mut frame[79..279])? == 200,
+        "Unexpected DualSense Opus packet size"
+    );
+    let crc = dualsense_bt_crc32(&frame[..394]);
+    frame[394..].copy_from_slice(&crc.to_le_bytes());
+    Ok(frame)
+}
+
+pub(crate) fn start(path: &str, speaker: bool, grips: bool) -> Result<Session> {
     ensure!(
         !cfg!(test)
             && std::env::var_os("MOTION_STUDIO_DISABLE_PHYSICAL").is_none()
@@ -63,6 +137,15 @@ pub(crate) fn start(path: &str) -> Result<Session> {
         "Physical haptics disabled"
     );
     let path = CString::new(path)?;
+    let encoder = if speaker {
+        let mut enc =
+            opus::Encoder::new(48000, opus::Channels::Stereo, opus::Application::LowDelay)?;
+        enc.set_bitrate(opus::Bitrate::Bits(160000))?;
+        enc.set_vbr(false)?;
+        Some(enc)
+    } else {
+        None
+    };
     let bus = Bus::default();
     let cancel = Arc::new(AtomicBool::new(false));
     let state = bus.clone();
@@ -82,10 +165,16 @@ pub(crate) fn start(path: &str) -> Result<Session> {
                     handle,
                     counter: 0,
                     playing: false,
+                    encoder,
+                    grips,
                 };
-                stream_waveforms::<3000, 257, FRAME>(&state, &cancelled, PERIOD, |packet| {
-                    output.send(packet)
-                })
+                stream_waveforms::<3000, 257, FRAME>(
+                    &state,
+                    &cancelled,
+                    PERIOD,
+                    speaker,
+                    |packet, front| output.send(packet, front),
+                )
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
             let mut inbox = state.inbox.lock().unwrap();

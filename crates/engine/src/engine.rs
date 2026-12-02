@@ -151,6 +151,10 @@ pub struct ImuSample {
 pub struct PadState {
     pub buttons: u16,
     pub touchpad_click: bool,
+    #[serde(default)]
+    pub mic_mute: bool,
+    #[serde(default)]
+    pub touches: [Option<[i16; 2]>; 2],
     pub left_trigger_pressed: bool,
     pub right_trigger_pressed: bool,
     pub left_trigger: u8,
@@ -165,7 +169,7 @@ pub fn axis_to_i16(value: f32) -> i16 {
     (value.clamp(-1.0, 1.0) * if value < 0.0 { 32768.0 } else { 32767.0 }).round() as i16
 }
 
-fn axis_from_i16(value: i16) -> f32 {
+pub(crate) fn axis_from_i16(value: i16) -> f32 {
     f32::from(value) / if value < 0 { 32768.0 } else { 32767.0 }
 }
 
@@ -591,6 +595,7 @@ pub struct Engine {
     input: NativeInput,
     base_input: NativeInput,
     stick_mouse_graph: GraphRunner,
+    source_has_mic_button: bool,
     touchpad: crate::touchpad::NativeTouchpad,
     gyro_signals: SigMap,
     controls: GraphRunner,
@@ -730,6 +735,7 @@ impl Engine {
             input: NativeInput::new(&profile),
             base_input: NativeInput::new(&profile),
             stick_mouse_graph: stick_mouse_graph(&profile),
+            source_has_mic_button: false,
             touchpad: crate::touchpad::NativeTouchpad::new(profile.touchpad.clone()),
             raw_signals,
             controls,
@@ -1009,6 +1015,10 @@ impl Engine {
         }
         Ok(())
     }
+    fn passes_touch(&self) -> bool {
+        self.profile.virtual_gamepad == GamepadTarget::DualSense && self.profile.touchpad.passthrough
+    }
+
     fn refresh_sticks(&mut self, time: f64, filter: bool) {
         let time = self.stick_time.max(time);
         let dt = (time - self.stick_time).clamp(0., 0.05) as f32;
@@ -1030,7 +1040,15 @@ impl Engine {
         self.signals.clone_from(&self.input.signals);
         // Evaluate native swipe gestures before actions/layers on every FIFO
         // control edge and drained input tick, independently of mouse routing.
-        let swipes = self.touchpad.swipe_signals((time * 1e9) as u64, !filter);
+        let swipes = if self.passes_touch() {
+            for pin in ["btn_touchpad", "touch1_active", "touch2_active"] {
+                self.signals.set_pin(SOURCE, pin, Signal::Bool(false));
+                self.base_input.signals.set_pin(SOURCE, pin, Signal::Bool(false));
+            }
+            [false; 4]
+        } else {
+            self.touchpad.swipe_signals((time * 1e9) as u64, !filter)
+        };
         for (pin, down) in crate::touchpad::SWIPE_PINS.into_iter().zip(swipes) {
             self.signals.set_pin(SOURCE, pin, Signal::Bool(down));
             self.base_input
@@ -1190,6 +1208,16 @@ impl Engine {
             return;
         }
         self.frame.pad = self.mapped_pad().map(|mut pad| {
+            if self.profile.virtual_gamepad == GamepadTarget::DualSense {
+                pad.mic_mute = self.source_has_mic_button
+                    && self.raw_signals.get_pin(SOURCE, "btn_misc1").is_some_and(|s| s.as_bool());
+            }
+            if self.passes_touch() {
+                pad.touchpad_click |= self.raw_signals.get_pin(SOURCE, "btn_touchpad").is_some_and(|s| s.as_bool());
+                pad.touches = self.touchpad.fields().map(|contact| contact.active.then(|| [
+                    axis_to_i16(contact.x * 2.0 - 1.0), axis_to_i16(1.0 - contact.y * 2.0),
+                ]));
+            }
             if self.measuring.is_some() {
                 pad.right_x = 0;
                 pad.right_y = 0;
@@ -1800,6 +1828,10 @@ impl Engine {
         &self.frame
     }
 
+    pub fn set_source_identity(&mut self, vendor: u16, product: u16) {
+        self.source_has_mic_button = vendor == 0x054c && matches!(product, 0x0ce6 | 0x0df2);
+    }
+
     pub fn set_touchpad_count(&mut self, count: u16) {
         self.touchpad.set_count(count);
         self.refresh_touch_signals();
@@ -1828,6 +1860,10 @@ impl Engine {
                 .get_pin(SOURCE, pin)
                 .is_some_and(|s| s.as_bool())
         });
+        if self.passes_touch() {
+            self.update_pad();
+            return;
+        }
         let out = self.touchpad.tick(now_ns, clicks, snapshot);
         if self.measuring.is_none() {
             for (value, delta) in self.frame.mouse_delta.iter_mut().zip(out.mouse) {

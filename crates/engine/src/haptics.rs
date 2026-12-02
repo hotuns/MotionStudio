@@ -233,10 +233,14 @@ fn stream_waveforms<const RATE: usize, const TAPS: usize, const BLOCK: usize>(
     bus: &Bus,
     cancel: &AtomicBool,
     period: Duration,
-    mut write: impl FnMut([[f32; 2]; BLOCK]) -> Result<bool>,
+    speaker_enabled: bool,
+    mut write: impl FnMut([[f32; 2]; BLOCK], Option<&[[i16; 2]; 512]>) -> Result<bool>,
 ) -> Result<()> {
     let waiter = flexinput_engine::HrWaiter::new();
     let mut renderer = WaveRenderer::<RATE, TAPS, BLOCK>::default();
+    // Only the combined DualSense packet consumes the front pair. Both queues
+    // use the same 512-frame USB window, heartbeat and discontinuity checks.
+    let mut front = VecDeque::new();
     let mut epoch = bus.epoch.load(Ordering::Acquire);
     let mut next = Instant::now();
 
@@ -257,11 +261,18 @@ fn stream_waveforms<const RATE: usize, const TAPS: usize, const BLOCK: usize>(
         };
         if current != epoch || now.saturating_duration_since(next) > MAX_AGE {
             renderer.reset();
+            front.clear();
             epoch = current;
         }
         let mut dropped = 0;
         for chunk in chunks {
             if chunk.epoch == current {
+                if speaker_enabled && active && now.saturating_duration_since(chunk.at) <= MAX_AGE {
+                    front.extend(chunk.pcm.chunks_exact(8).map(|p| (chunk.at, [
+                        i16::from_le_bytes([p[0], p[1]]), i16::from_le_bytes([p[2], p[3]]),
+                    ])));
+                    front.drain(..front.len().saturating_sub(MAX_BYTES / 8));
+                }
                 dropped += renderer.feed(chunk, now);
             } else {
                 dropped += (chunk.pcm.len() / 8) as u64;
@@ -269,13 +280,21 @@ fn stream_waveforms<const RATE: usize, const TAPS: usize, const BLOCK: usize>(
         }
         let (packet, underrun, clipped) = renderer.render(now, active, gain, rumble);
         // Recheck transitions after DSP, before emitting the packet.
-        let packet = if cancel.load(Ordering::Acquire) || epoch != bus.epoch.load(Ordering::Acquire)
+        let interrupted = cancel.load(Ordering::Acquire) || epoch != bus.epoch.load(Ordering::Acquire);
+        let packet = if interrupted
         {
             [[0.; 2]; BLOCK]
         } else {
             packet
         };
-        let sent = write(packet)?;
+        let speaker = speaker_enabled.then(|| {
+            if interrupted || !active { front.clear(); }
+            while front.front().is_some_and(|(at, _)| now.saturating_duration_since(*at) > MAX_AGE) {
+                front.pop_front();
+            }
+            std::array::from_fn(|_| front.pop_front().map_or([0; 2], |(_, pcm)| pcm))
+        });
+        let sent = write(packet, speaker.as_ref())?;
         {
             let mut i = bus.inbox.lock().unwrap();
             i.status.state = if active { "streaming" } else { "paused" }.into();
@@ -320,7 +339,8 @@ impl Session {
                         &worker_bus,
                         &worker_cancel,
                         PERIOD,
-                        |packet| {
+                        false,
+                        |packet, _| {
                             device.write(packet)?;
                             Ok(true)
                         },

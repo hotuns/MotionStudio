@@ -448,6 +448,8 @@ fn has_pad_edge(previous: Option<PadState>, next: Option<PadState>) -> bool {
     let previous = previous.unwrap_or_default();
     previous.buttons != next.buttons
         || previous.touchpad_click != next.touchpad_click
+        || previous.mic_mute != next.mic_mute
+        || previous.touches != next.touches
         || previous.left_trigger_pressed != next.left_trigger_pressed
         || previous.right_trigger_pressed != next.right_trigger_pressed
         || (previous.left_trigger == 0) != (next.left_trigger == 0)

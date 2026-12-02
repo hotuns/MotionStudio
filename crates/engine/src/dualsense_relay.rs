@@ -1,4 +1,6 @@
 //! Return game-authored feedback to the selected physical Sony pad.
+mod speaker_test;
+use speaker_test::SpeakerTest;
 use crate::sdl::{Device, InputOrigin};
 use anyhow::{anyhow, ensure, Context, Result};
 use flexinput_devices::{devnode, sdl_sys::gamepad};
@@ -199,16 +201,16 @@ impl Drop for Speaker {
 
 pub struct Relay {
     id: u32,
-    triggers: bool,
     owned: [bool; 2],
     speaker: Option<Speaker>,
-    speaker_enabled: bool,
+    grip: [u8; 4],
+    speaker_test: SpeakerTest,
     speaker_routed: bool,
-    pub bluetooth_grips: Option<crate::haptics::Session>,
+    pub bluetooth_audio: Option<crate::haptics::Session>,
     enhanced: bool,
 }
 impl Relay {
-    pub fn open(device: &Device, native: bool, speaker: bool) -> Result<Self> {
+    pub fn open(device: &Device) -> Result<Self> {
         ensure!(
             device.gamepad
                 && device.origin != InputOrigin::Virtual
@@ -229,31 +231,39 @@ impl Relay {
             device.origin == InputOrigin::Physical || bluetooth,
             "此反馈功能需要选择实体 PS5 DualSense 手柄"
         );
-        ensure!(!speaker || usb || (native && bluetooth), "DualSense 内置扬声器需要 USB 有线连接");
         ensure!(usb || bluetooth, "无法识别所选 DualSense 的连接方式");
-        let speaker_enabled = usb && speaker;
-        let speaker = (usb && (speaker || native)).then(|| Speaker::open(&device.path, speaker_enabled, native)).transpose()?;
-        let bluetooth_grips = (native && bluetooth).then(|| crate::haptics::dualsense_bt::start(&device.path)).transpose()?;
+        let speaker = (usb && !bluetooth).then(|| Speaker::open(&device.path, true, true)).transpose()?;
+        let bluetooth_audio = bluetooth.then(|| crate::haptics::dualsense_bt::start(&device.path, true, true)).transpose()?;
         Ok(Self {
             id: device.id,
-            triggers: native,
             owned: [false; 2],
             speaker,
-            speaker_enabled,
+            grip: [0; 4],
+            speaker_test: SpeakerTest::new(&device.path, bluetooth)?,
             speaker_routed: false,
-            bluetooth_grips,
+            bluetooth_audio,
             enhanced: false,
         })
     }
     pub fn pcm_sink(&self) -> Option<flexinput_usbip::PcmSink> {
-        self.bluetooth_grips.as_ref().map(|session| session.bus.pcm_sink())
+        self.bluetooth_audio.as_ref().map(|session| session.bus.pcm_sink())
             .or_else(|| self.speaker.as_ref().map(Speaker::sink))
     }
-    pub fn update(&mut self, active: bool, updates: [Option<[u8; 11]>; 2], gain: f32) -> Result<()> {
+    pub fn waveform_gain(&self, gain: f32) -> f32 {
+        if self.grip == [0; 4] { gain } else { 0. }
+    }
+
+    pub fn rumble_levels(&self) -> [f32; 2] {
+        if self.grip[0] & 1 == 0 && self.grip[1] == 0 { return [0.; 2]; }
+        [self.grip[3], self.grip[2]].map(|level| f32::from(level) / 255.)
+    }
+
+    pub fn update(&mut self, active: bool, updates: [Option<[u8; 11]>; 2],
+        grips: &[[u8; 4]], colour: Option<[f32; 3]>, tone: Option<bool>, gain: f32) -> Result<()> {
         let mut report = [0u8; 47];
         let mut owned = self.owned;
         for (side, incoming) in updates.into_iter().enumerate() {
-            let effect = if active && self.triggers {
+            let effect = if active {
                 incoming
             } else if self.owned[side] {
                 let mut off = [0; 11];
@@ -269,40 +279,56 @@ impl Relay {
                 owned[side] = !matches!(effect[0], 0 | 5);
             }
         }
-        let routed = active && self.speaker_enabled;
+        let routed = active;
         if routed != self.speaker_routed {
             report[0] |= 0xa0; // speaker volume and audio routing only
             report[5] = if routed { 0x50 } else { 0 };
             report[7] = if routed { 0x30 } else { 0 };
         }
-        // Sending a neutral effect also enables enhanced Bluetooth reporting
-        // when the profile uses grip waveforms without adaptive triggers.
-        if report[0] != 0 || (active && self.bluetooth_grips.is_some() && !self.enhanced) {
-            let pad = unsafe {
-                gamepad::SDL_GetGamepadFromID(flexinput_devices::sdl_sys::joystick::SDL_JoystickID(
-                    self.id,
-                ))
-            };
-            ensure!(
-                !pad.is_null()
-                    && unsafe { gamepad::SDL_SendGamepadEffect(pad, report.as_ptr().cast(), 47) },
-                "DualSense 反馈写入失败，请检查实体手柄的 SDL HID 接口"
-            );
+        if let Some(rgb) = colour.filter(|_| active) {
+            report[1] |= 4;
+            report[44..47].copy_from_slice(&rgb.map(|v| (255. * v.clamp(0., 1.)).round() as u8));
+        }
+        let neutral = [[0; 4]];
+        let commands = if active { grips } else { &neutral };
+        for &command in commands {
+            // Games can refresh a sustained motor effect at the same amplitude.
+            if command != self.grip || command[2] != 0 || command[3] != 0 {
+                self.send_effect([0; 47], command)?;
+                self.grip = command;
+            }
+        }
+        if report[0] != 0 || report[1] != 0 || (active && self.bluetooth_audio.is_some() && !self.enhanced) {
+            self.send_effect(report, self.grip)?;
             self.owned = owned;
             self.speaker_routed = routed;
             self.enhanced = true;
         }
+        self.speaker_test.update(if active { tone } else { Some(false) })?;
         if let Some(speaker) = &self.speaker {
-            speaker.activate(active, gain)?;
+            speaker.activate(active, self.waveform_gain(gain))?;
         }
         if !active {
-            if let Some(grips) = &self.bluetooth_grips { grips.bus.suspend(); }
+            if let Some(grips) = &self.bluetooth_audio { grips.bus.suspend(); }
         }
+        Ok(())
+    }
+
+    // SDL-generated LED or rumble writes could override the selected grip mode.
+    // Send all native controls through the same effect writer.
+    fn send_effect(&self, mut report: [u8; 47], grip: [u8; 4]) -> Result<()> {
+        report[0] |= grip[0];
+        report[38] |= grip[1];
+        report[2..4].copy_from_slice(&grip[2..]);
+        let pad = unsafe { gamepad::SDL_GetGamepadFromID(
+            flexinput_devices::sdl_sys::joystick::SDL_JoystickID(self.id)) };
+        ensure!(!pad.is_null() && unsafe { gamepad::SDL_SendGamepadEffect(pad, report.as_ptr().cast(), 47) },
+            "DualSense 反馈写入失败，请检查实体手柄的 SDL HID 接口");
         Ok(())
     }
 }
 impl Drop for Relay {
     fn drop(&mut self) {
-        let _ = self.update(false, [None; 2], 0.);
+        let _ = self.update(false, [None; 2], &[], None, None, 0.);
     }
 }

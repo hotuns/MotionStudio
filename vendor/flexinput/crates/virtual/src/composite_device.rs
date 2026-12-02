@@ -30,7 +30,6 @@ const OUTPUT_REPORT_ID: u8 = 0x02;
 #[derive(Default)]
 struct SensorStream {
     ticks: u32,
-    sequence: u8,
     last_ns: Option<u64>,
     acceleration: glam::Vec3,
     active: bool,
@@ -52,12 +51,26 @@ pub struct CompositeDevice {
     /// The haptic waveform the game streams (output channels 3/4), measured
     /// into per-side amplitude and frequency on the pacing thread.
     haptics: Arc<Mutex<HapticConverter>>,
+    speaker_test_selected: bool,
+    speaker_test_update: Option<bool>,
+    grip_updates: Vec<[u8; 4]>,
     trigger_updates: [Option<[u8; 11]>; 2],
     feedback_sequence: u64,
+    input_sequence: u8,
     sensors: Option<SensorStream>,
+    touch_ids: [u8; 2],
+    next_touch_id: u8,
+    contacts: Option<[Option<[f32; 2]>; 2]>,
+    touch_changed: bool,
 }
 
 impl CompositeDevice {
+    pub fn take_speaker_test_update(&mut self) -> Option<bool> { self.speaker_test_update.take() }
+
+    /// Report-order native grip commands: mode bits, improved-emulation bit, right and left amplitudes.
+    pub fn take_grip_updates(&mut self) -> Vec<[u8; 4]> {
+        std::mem::take(&mut self.grip_updates)
+    }
     /// Raw right/left effect updates from this poll, including game-defined zone tables.
     pub fn take_trigger_updates(&mut self) -> [Option<[u8; 11]>; 2] {
         std::mem::take(&mut self.trigger_updates)
@@ -71,7 +84,7 @@ impl CompositeDevice {
         let mut dev = Self::detached(id, "DualSense", profile_json).ok_or("Invalid DualSense profile")?;
         let usb = EmulatedDevice::new(profile_json, id, 0).map_err(|e| e.to_string())?;
         usb.set_pcm_sink(pcm);
-        encode_report_into(&dev.profile, &dev.pins.state(), &mut dev.report_buf);
+        dev.encode_input();
         usb.submit_input(&dev.report_buf);
         let port = vhci::attach(flexinput_usbip::HOST, usb.port(), usb.busid()).map_err(|e| e.to_string())?;
         dev.vport = Some(port);
@@ -123,20 +136,53 @@ impl CompositeDevice {
         }
     }
 
+    pub fn set_touch_contacts(&mut self, contacts: [Option<[f32; 2]>; 2]) {
+        let previous = self.contacts.replace(contacts).unwrap_or_default();
+        if previous == contacts { return; }
+        self.touch_changed = true;
+        let names = [["touch1_x", "touch1_y", "touch1_active"], ["touch2_x", "touch2_y", "touch2_active"]];
+        for (i, contact) in contacts.into_iter().enumerate() {
+            let active = contact.is_some();
+            if active && previous[i].is_none() {
+                // A second finger may remain down across many taps and an ID wrap.
+                let other = 1 - i;
+                if contacts[other].is_some() && (previous[other].is_some() || other < i) && self.next_touch_id == self.touch_ids[other] {
+                    self.next_touch_id = (self.next_touch_id + 1) & 0x7f;
+                }
+                self.touch_ids[i] = self.next_touch_id;
+                self.next_touch_id = (self.next_touch_id + 1) & 0x7f;
+            }
+            self.pins.set(names[i][2], 0.0, active);
+            if let Some([x, y]) = contact {
+                self.pins.set(names[i][0], x, false);
+                self.pins.set(names[i][1], y, false);
+            }
+        }
+    }
+
     fn encode_input(&mut self) {
         encode_report_into(&self.profile, &self.pins.state(), &mut self.report_buf);
-        if let Some(stream) = &mut self.sensors {
-            let layout = &self.profile.extended;
-            if let Some(byte) = layout.sequence_num.and_then(|i| self.report_buf.get_mut(i)) {
-                *byte = stream.sequence;
+        // The virtual persona is attached via USB even when its physical source is wireless.
+        if self.profile.id.contains("dualsense") {
+            if let Some(connection) = self.report_buf.get_mut(54) { *connection |= 0x18; }
+        }
+        if self.contacts.is_some() {
+            for (&offset, id) in self.profile.extended.touch_fingers.iter().zip(self.touch_ids) {
+                if let Some(byte) = self.report_buf.get_mut(offset) { *byte = (*byte & 0x80) | id; }
             }
+        }
+        let layout = &self.profile.extended;
+        if let Some(byte) = layout.sequence_num.and_then(|i| self.report_buf.get_mut(i)) {
+            *byte = self.input_sequence;
+            self.input_sequence = self.input_sequence.wrapping_add(1);
+        }
+        if let Some(stream) = &mut self.sensors {
             if let Some(field) = layout.sensor_timestamp_u32
                 .and_then(|i| self.report_buf.get_mut(i..))
                 .and_then(|tail| tail.first_chunk_mut::<4>())
             {
                 *field = stream.ticks.to_le_bytes();
             }
-            stream.sequence = stream.sequence.wrapping_add(1);
         }
     }
 
@@ -147,7 +193,7 @@ impl CompositeDevice {
     /// A render/output tick alone does not create another physical sensor sample.
     pub fn flush_idle(&mut self) {
         if !self.sensors.as_ref().is_some_and(|stream| stream.active) {
-            crate::VirtualDevice::flush(self);
+            if let Some(usb) = &self.usb { usb.submit_input(&self.report_buf); }
         }
     }
 
@@ -183,9 +229,17 @@ impl CompositeDevice {
             rumble: (0.0, 0.0),
             sony: SonyFeedback::default(),
             haptics: Arc::new(Mutex::new(HapticConverter::new())),
+            speaker_test_selected: false,
+            speaker_test_update: None,
+            grip_updates: Vec::new(),
             trigger_updates: [None; 2],
             feedback_sequence: 0,
+            input_sequence: 0,
             sensors: None,
+            touch_ids: [0; 2],
+            next_touch_id: 0,
+            contacts: None,
+            touch_changed: false,
         })
     }
 
@@ -198,7 +252,7 @@ impl CompositeDevice {
         let haptics = Arc::clone(&self.haptics);
         usb.set_pcm_sink(Some(Box::new(move |pcm: &[u8]| haptics.lock().unwrap().push_pcm(pcm))));
         // A neutral report waits for the host's first read.
-        encode_report_into(&self.profile, &self.pins.state(), &mut self.report_buf);
+        self.encode_input();
         usb.submit_input(&self.report_buf);
         let vport = vhci::attach(flexinput_usbip::HOST, usb.port(), usb.busid()).map_err(|e| e.to_string())?;
         self.usb = Some(usb);
@@ -250,13 +304,17 @@ impl crate::VirtualDevice for CompositeDevice {
                 let lost = usb.submit_sensor_input(&self.report_buf, stream.clear_pending);
                 stream.dropped = stream.dropped.saturating_add(lost as u64);
                 stream.clear_pending = false;
+            } else if self.touch_changed {
+                usb.submit_sensor_input(&self.report_buf, false);
             } else {
                 usb.submit_input(&self.report_buf);
             }
         }
+        self.touch_changed = false;
     }
 
     fn reset_outputs(&mut self) {
+        if self.contacts.is_some() { self.set_touch_contacts([None; 2]); }
         self.pins.reset();
         self.clear_imu(false);
         self.flush();
@@ -271,18 +329,46 @@ impl crate::VirtualDevice for CompositeDevice {
     }
 
     fn poll_outputs(&mut self) -> Vec<(&'static str, Signal)> {
+        self.speaker_test_update = None;
         let frames: Vec<Vec<u8>> = self
             .usb
             .as_ref()
             .map(|u| u.take_outputs())
             .unwrap_or_default()
             .into_iter()
-            .filter(|f| f.kind == OutputKind::Output && f.report_id == OUTPUT_REPORT_ID)
-            .map(|f| f.data)
+            .filter_map(|f| {
+                if f.kind == OutputKind::Feature && f.report_id == 0x80 {
+                    match f.data.as_slice() {
+                        [6, 4, params @ ..] => {
+                            self.speaker_test_selected = params.len() >= 20 && params[2] == 8
+                                && params.iter().enumerate().all(|(i, b)| i == 2 || *b == 0);
+                            if !self.speaker_test_selected { self.speaker_test_update = Some(false); }
+                        }
+                        [6, 2, enable @ 0..=1, 1, 0, ..] => {
+                            self.speaker_test_update = Some(*enable == 1 && self.speaker_test_selected);
+                        }
+                        _ => {}
+                    }
+                }
+                (f.kind == OutputKind::Output && f.report_id == OUTPUT_REPORT_ID).then_some(f.data)
+            })
             .collect();
+        self.grip_updates.clear();
         self.trigger_updates = [None; 2];
         let layout = &self.profile.extended;
         for data in &frames {
+            if data.len() >= 4 {
+                let mode = data[0] & 3;
+                let improved = data.get(38).copied().unwrap_or(0) & 4;
+                // In a complete native state, cleared mode bits restore audio
+                // haptics even if lights or triggers change in that same report.
+                // A truncated auxiliary report cannot describe the improved bit.
+                if mode != 0 || data.len() > 38 {
+                    let command = if mode == 0 && improved == 0 { [0; 4] }
+                        else { [mode, improved, data[2], data[3]] };
+                    self.grip_updates.push(command);
+                }
+            }
             for (side, offset) in [layout.out_trigger_r, layout.out_trigger_l].into_iter().enumerate() {
                 if data.first().is_some_and(|flags| flags & (4 << side) != 0) {
                     if let Some(block) = offset.and_then(|o| o.checked_sub(1))
@@ -328,6 +414,28 @@ mod sensor_tests {
     use super::*;
     use crate::VirtualDevice;
     use flexinput_usbip::profiles::DUALSENSE_COMPOSITE_JSON;
+
+    #[test]
+    fn contacts_keep_distinct_ids_until_lift_and_usb_status_is_present() {
+        let mut dev = CompositeDevice::detached("touch", "PS5", DUALSENSE_COMPOSITE_JSON).unwrap();
+        let a = Some([-1.0, 1.0]);
+        let b = Some([1.0, -1.0]);
+        dev.set_touch_contacts([a, b]);
+        dev.encode_input();
+        let held = dev.report_buf[37];
+        assert_ne!(dev.report_buf[33], held);
+        assert_eq!(&dev.report_buf[34..37], &[0, 0, 0]);
+        assert_eq!(dev.report_buf[54] & 0x18, 0x18);
+        for _ in 0..130 {
+            dev.set_touch_contacts([None, b]);
+            dev.encode_input();
+            assert_ne!(dev.report_buf[33] & 0x80, 0);
+            dev.set_touch_contacts([a, b]);
+            dev.encode_input();
+            assert_eq!(dev.report_buf[37], held);
+            assert_ne!(dev.report_buf[33], held);
+        }
+    }
 
     fn axes(report: &[u8]) -> [i16; 6] {
         std::array::from_fn(|i| i16::from_le_bytes([report[16 + 2*i], report[17 + 2*i]]))

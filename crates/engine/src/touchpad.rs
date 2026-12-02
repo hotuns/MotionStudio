@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 #[serde(default, deny_unknown_fields)]
 pub struct TouchpadConfig {
     pub enabled: bool,
+    pub passthrough: bool,
     pub pointer_speed: f32,
     pub scroll_speed: f32,
     pub natural_scroll: bool,
@@ -22,6 +23,7 @@ impl Default for TouchpadConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            passthrough: false,
             pointer_speed: 1.,
             scroll_speed: 1.,
             natural_scroll: true,

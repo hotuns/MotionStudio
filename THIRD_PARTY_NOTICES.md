@@ -24,6 +24,10 @@ The software updater uses tauri-plugin-updater 2.14.1, rustls 0.23.46, ring 0.17
 
 From 0.6.1, the pure curve, One Euro, decay and brake algorithms are compiled directly from the pinned FlexInput crates/engine/src/eval/modules/jsm/cc.rs (original SHA-256 77a0e23fe3be21d06b1a74880fbb409ecc9160fc32c1e0407137c8f5a0981a08), under the same MIT license. crates/engine/src/motion_curves.rs is a compatibility re-export. Motion Studio uses the pinned FlexInput JSM Config parser for import and the JSM analog state machine for two-stage triggers at runtime. FlexInput credits JoyShockMapper by Julian “Jibb” Smart and Nicolas Lessard for the configuration language and rules, and the JSM Custom Curve fork by evan1mclean for its gyro additions. Motion Studio's time-weighted trackball and bounded turn scheduling adapt the pinned aim.rs and rws.rs algorithms. HID mouse streaming and pacing follow keymouse_hm.rs and the upstream I/O loop and reuse the original HrWaiter. The vendor manifest records the two original reference files. Studio adds timestamped-sample, ordered transition and cancellation adapters.
 
+## DualSense speaker audio codec
+
+The Windows engine links libopus via opus 0.4.0 and opusic-sys 0.7.9. See licenses/libopus-BSD.txt and licenses/opus-rs-MIT.txt.
+
 ## DS5Dongle
 
 Bluetooth grip report layout from [DS5Dongle](https://github.com/awalol/DS5Dongle/tree/37fe79b66acab55327a773b5bc751170ad218830).

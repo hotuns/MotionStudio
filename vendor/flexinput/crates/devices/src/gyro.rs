@@ -2662,6 +2662,11 @@ pub fn dualsense_bt_crc32(data: &[u8]) -> u32 {
     !crc
 }
 
+/// DualSense SET_FEATURE uses the HID transaction prefix 0x53, not the output prefix.
+pub fn dualsense_bt_feature_crc32(data: &[u8]) -> u32 {
+    !crc32_le_update(crc32_le_update(0xFFFFFFFF, &[0x53]), data)
+}
+
 fn crc32_le_update(mut crc: u32, data: &[u8]) -> u32 {
     const POLY: u32 = 0xEDB88320;
     for &b in data {

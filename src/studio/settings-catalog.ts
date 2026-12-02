@@ -88,7 +88,7 @@ export const settingsCatalog: SettingTarget[] = [
   ...group('triggers','trigger-digital','input.',[
     ['digital_triggers','使用数字扳机'], ['ltrig_digital_threshold','左扳机数字阈值'], ['rtrig_digital_threshold','右扳机数字阈值'], ['trig_hysteresis','扳机数字回差'], ['trig_debounce_ms','扳机松开防抖时间'],
   ]),
-  ...group('touch','touch-general','touchpad.',[['enabled','启用触摸板鼠标'], ['pointer_speed','触摸板指针速度'], ['scroll_speed','触摸板滚动速度'], ['natural_scroll','自然滚动']]),
+  ...group('touch','touch-general','touchpad.',[['passthrough','触摸板透传'], ['enabled','启用触摸板鼠标'], ['pointer_speed','触摸板指针速度'], ['scroll_speed','触摸板滚动速度'], ['natural_scroll','自然滚动']]),
 ];
 
 export const settingForLabel = (label: string) => settingsCatalog.find(setting=>setting.label === label);

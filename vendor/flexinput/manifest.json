@@ -780,10 +780,10 @@
     {
       "path": "crates/devices/src/gyro.rs",
       "upstreamSha256": "aa5335219c8ebc95e416da622e65d644fe2210250bffe283ff131bba22f48446",
-      "vendoredSha256": "73e98d522a466a8621bc4ac421522a42cfcd61a55fcac5eefde2c635b6265902",
+      "vendoredSha256": "6998b94ab3269d0fe426fd655e8825b9fe07ad60905a4245c97b5d103b2a73eb",
       "upstreamGitBlob": "036f129eb74648619d436d6cca06808badcf1082",
       "modified": true,
-      "patch": "Studio headless provider: remove audio/network/radio startup dependencies; add timestamped event seam before aggregation, selected-device sensor lifecycle, shared SDL linkage and safe test gates. Native parsers remain available but the live provider is SDL. Expose existing DualSense Bluetooth output CRC for waveform reports."
+      "patch": "Studio headless provider: remove audio/network/radio startup dependencies; add timestamped event seam before aggregation, selected-device sensor lifecycle, shared SDL linkage and safe test gates. Native parsers remain available but the live provider is SDL. Expose existing DualSense Bluetooth output CRC for waveform reports. Expose the corresponding Bluetooth SET_FEATURE CRC helper."
     },
     {
       "path": "crates/devices/src/headless.rs",
@@ -1044,9 +1044,9 @@
       "path": "crates/virtual/src/composite_device.rs",
       "upstreamSha256": "b300de0f0cf7a45f78f784b7ea2d4c84d8da29c2ae0bba6a859b581e61b351c8",
       "upstreamGitBlob": "b72a99f76296dd09d582e3240e159e860e6dc6eb",
-      "vendoredSha256": "25a40034f4c7b507c2a86a37337bfd9e23b60b14f456a7ee9eac39e025b5d02f",
+      "vendoredSha256": "d7c3f0861db967dd60b3dd39bdb50408a7820b104fd6bde7e95f915ffcf30e9b",
       "modified": true,
-      "patch": "Add fallible attach_existing and raw PCM seam, host connection status and feedback command sequence. Disable automatic installation and global attachment sweeps. Gate original GUI-metadata tests behind upstream-output-tests. Stage calibrated DualSense IMU pins, stamp the per-sample 3 MHz USB clock, and submit ordered reports with pause/reset handling and queue-loss accounting. Add detached and loopback reader tests. Expose per-poll raw adaptive trigger updates for physical DualSense forwarding."
+      "patch": "Add fallible attach_existing and raw PCM seam, host connection status and feedback command sequence. Disable automatic installation and global attachment sweeps. Gate original GUI-metadata tests behind upstream-output-tests. Stage calibrated DualSense IMU pins, stamp the per-sample 3 MHz USB clock, and submit ordered reports with pause/reset handling and queue-loss accounting. Add detached and loopback reader tests. Expose per-poll raw adaptive trigger updates and ordered grip mode commands for physical DualSense forwarding. Decode speaker diagnostic selection/start/stop from USB feature 0x80. Stage ordered two-finger touch with per-contact tracking IDs and advertise virtual USB connection status. Advance the input report sequence independently of IMU mode and repeat the last frame on idle ticks."
     },
     {
       "path": "crates/usbip/src/audio.rs",
@@ -1060,9 +1060,9 @@
       "path": "crates/usbip/src/device.rs",
       "upstreamSha256": "cfbcfd0375a5596e4b1c023f80fb4df20184dbaddc6d8bd13bea4e30356bf257",
       "upstreamGitBlob": "ff67d4eba439e5312a81dabea83113a2e2e093f3",
-      "vendoredSha256": "44fba29f61454847863e806bf400849f399c96b7b807bc5d3bf700dbeb218b57",
+      "vendoredSha256": "ef4d66318c3886bd38a81281658b15adf3ce08440f53e3bb8b9082022e09922b",
       "modified": true,
-      "patch": "Update ISO PCM callback regression for compacted bytes and stream-reset notifications. Share interrupt-IN delivery with an ordered sensor FIFO and a neutral purge, returning the overflow count. Add an in-memory host-read regression."
+      "patch": "Update ISO PCM callback regression for compacted bytes and stream-reset notifications. Share interrupt-IN delivery with an ordered sensor FIFO and a neutral purge, returning the overflow count. Add an in-memory host-read regression. Preserve pending ordered reports across idle and latest-state writes."
     },
     {
       "path": "crates/usbip/src/server.rs",

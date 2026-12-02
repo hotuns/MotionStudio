@@ -341,31 +341,10 @@ impl<S: Sink + Send> Sink for FlexVirtualSink<S> {
         self.checked()
     }
     fn gamepad(&mut self, pad: PadState) -> Result<()> {
-        for &(pin, bit) in PAD_BUTTONS {
-            self.submit(pin, Signal::Bool(pad.buttons & bit != 0))?;
-        }
-        self.submit("btn_touchpad", Signal::Bool(pad.touchpad_click))?;
-        self.submit("btn_lt_dig", Signal::Bool(pad.left_trigger_pressed))?;
-        self.submit("btn_rt_dig", Signal::Bool(pad.right_trigger_pressed))?;
-        for (pin, value) in [
-            ("left_stick_x", pad.left_x),
-            ("left_stick_y", pad.left_y),
-            ("right_stick_x", pad.right_x),
-            ("right_stick_y", pad.right_y),
-        ] {
-            self.submit(
-                pin,
-                Signal::Float(value as f32 / if value < 0 { 32768. } else { 32767. }),
-            )?;
-        }
-        self.submit(
-            "left_trigger",
-            Signal::Float(pad.left_trigger as f32 / 255.),
-        )?;
-        self.submit(
-            "right_trigger",
-            Signal::Float(pad.right_trigger as f32 / 255.),
-        )?;
+        // Dispatcher already owns a complete snapshot. Rebuilding it from the
+        // generic sink pins discards device-specific fields such as Sony contacts.
+        self.pad = pad;
+        self.pad_dirty = true;
         VirtualDevice::flush(self);
         self.checked()
     }

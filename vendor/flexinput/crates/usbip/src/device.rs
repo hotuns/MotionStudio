@@ -112,6 +112,7 @@ struct HidState {
     parked: HashMap<u8, VecDeque<u32>>,
     /// The newest input report, for GET_REPORT(Input).
     last_input: Vec<u8>,
+    ordered_pending: bool,
 }
 
 pub(crate) struct DeviceInner {
@@ -278,6 +279,13 @@ impl DeviceInner {
         if clear {
             h.frames.clear();
         }
+        // A latest-state or idle tick must not evict a queued contact transition.
+        if clear || h.frames.is_empty() { h.ordered_pending = false; }
+        if h.ordered_pending && capacity < MAX_PASSTHROUGH_QUEUE && h.last_input == report {
+            return 0;
+        }
+        h.ordered_pending |= capacity == MAX_PASSTHROUGH_QUEUE;
+        let capacity = if h.ordered_pending { MAX_PASSTHROUGH_QUEUE } else { capacity };
         h.last_input.clear();
         h.last_input.extend_from_slice(report);
         let seq = h.parked.get_mut(&self.primary_in).and_then(VecDeque::pop_front);

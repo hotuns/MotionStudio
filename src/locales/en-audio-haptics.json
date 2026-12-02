@@ -1,7 +1,7 @@
 {
   "DualSense 内置扬声器需要 USB 有线连接": "The DualSense built-in speaker requires a USB connection",
   "DualSense 原生反馈": "DualSense native feedback",
-  "同时回传握把触觉和自适应扳机。开启后自动关闭普通震动。": "Forward grip haptics and adaptive triggers together. Enabling this turns off standard rumble.",
+  "跟随游戏切换普通震动与原生触觉，同时回传自适应扳机和手柄扬声器音效。": "Follow the game’s choice of standard rumble or native haptics, and forward adaptive triggers and controller speaker audio.",
   "无法识别所选 DualSense 的连接方式": "Unable to identify the selected DualSense connection",
   "未能打开所选 DualSense 的 USB 音频端点；原生握把触觉需要四声道 ({0})": "Could not open the selected DualSense USB audio endpoint. Native grip haptics requires four channels ({0})",
   "蓝牙原生握把触觉（实验性）": "Native Bluetooth grip haptics (experimental)",
@@ -9,7 +9,6 @@
   "DualSense 蓝牙原生握把触觉需要选择蓝牙连接的实体手柄": "Native Bluetooth grip haptics requires a physical DualSense connected over Bluetooth",
   "蓝牙握把触觉与 USB 扬声器需要不同的连接方式": "Bluetooth grip haptics and the USB speaker require different connections",
   "回传 DualSense 自适应扳机": "Forward DualSense adaptive triggers",
-  "回传 DualSense 内置扬声器（USB）": "Forward DualSense built-in speaker (USB)",
   "回传普通游戏震动": "Forward standard game rumble",
   "普通震动强度": "Standard rumble gain",
   "音圈输出开关在基础层设置，配置层可以调整触觉强度。": "Enable audio haptics in the base profile; layers can adjust its gain.",

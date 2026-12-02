@@ -113,6 +113,8 @@ impl DualSenseSink {
 impl Sink for DualSenseSink {
     fn feedback(&mut self) -> Option<FeedbackFrame> {
         let mut frame = FeedbackFrame::read(&mut self.device);
+        frame.speaker_test = self.device.take_speaker_test_update();
+        frame.grip_updates = self.device.take_grip_updates();
         frame.trigger_updates = self.device.take_trigger_updates();
         Some(frame)
     }
@@ -139,6 +141,9 @@ impl Sink for DualSenseSink {
     fn gamepad(&mut self, pad: PadState) -> Result<()> {
         self.poll()?;
         crate::flex_output::write_pad(&mut self.device, pad);
+        self.device.send("btn_mute", flexinput_core::Signal::Bool(pad.mic_mute));
+        let contacts = pad.touches.map(|point| point.map(|xy| xy.map(crate::engine::axis_from_i16)));
+        self.device.set_touch_contacts(contacts);
         self.device.flush();
         Ok(())
     }

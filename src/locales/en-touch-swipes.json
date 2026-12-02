@@ -1,4 +1,8 @@
 {
+  "触摸板透传": "Touchpad passthrough",
+  "将双指触点和触摸板按下直接发送至虚拟 DualSense。透传期间暂停触摸板鼠标与触控动作。": "Send both fingers and the touchpad click to the virtual DualSense. Touchpad mouse and touch bindings are suspended during passthrough.",
+  "等待映射输出": "Waiting for mapped output",
+  "无触点": "No contacts",
   "触摸板上滑": "Touchpad swipe up",
   "触摸板下滑": "Touchpad swipe down",
   "触摸板左滑": "Touchpad swipe left",

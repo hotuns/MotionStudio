@@ -120,6 +120,8 @@ fn flex_pins_preserve_chords_side_buttons_wheel_direction_and_pad_bits() {
     let pad = PadState {
         buttons: 0xf7ff,
         touchpad_click: true,
+        touches: [Some([-13790, 2609]), Some([32767, -32768])],
+        mic_mute: true,
         left_trigger_pressed: false,
         right_trigger_pressed: true,
         left_trigger: 1,

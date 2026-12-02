@@ -31,13 +31,13 @@ impl Default for FeedbackConfig {
     }
 }
 impl FeedbackConfig {
-    // Profiles shared by older Studio builds store the two parts separately.
+    // Profiles shared by older Studio builds store individual native features separately.
     pub fn dualsense_native(&self) -> bool {
-        self.dualsense_bt_haptics || self.dualsense_triggers
+        self.dualsense_bt_haptics || self.dualsense_triggers || self.dualsense_speaker
     }
 
     pub fn validate(&self) -> Result<()> {
-        ensure!(!(self.audio_haptics_enabled && (self.dualsense_speaker || self.dualsense_triggers || self.dualsense_bt_haptics)), "请选择与实体手柄型号匹配的反馈模式");
+        ensure!(!(self.audio_haptics_enabled && self.dualsense_native()), "请选择与实体手柄型号匹配的反馈模式");
         ensure!(self.audio_haptics_gain.is_finite() && (0.0..=2.).contains(&self.audio_haptics_gain), "Audio haptics gain must be between 0 and 2");
         ensure!(
             self.rumble_gain.is_finite() && (0.0..=2.).contains(&self.rumble_gain),
@@ -49,6 +49,8 @@ impl FeedbackConfig {
 
 #[derive(Clone, Debug, Default)]
 pub struct FeedbackFrame {
+    pub speaker_test: Option<bool>,
+    pub grip_updates: Vec<[u8; 4]>,
     pub trigger_updates: [Option<[u8; 11]>; 2],
     pub sequence: u64,
     pub rumble: [f32; 2],
@@ -65,6 +67,8 @@ impl FeedbackFrame {
                 .map(|v| v.clamp(0., 1.))
         };
         Self {
+            speaker_test: None,
+            grip_updates: Vec::new(),
             trigger_updates: [None; 2],
             sequence: device.feedback_sequence(),
             rumble: [
@@ -222,6 +226,8 @@ mod tests {
         let mut router = FeedbackRouter::default();
         let cfg = FeedbackConfig::default();
         let mut frame = FeedbackFrame {
+            speaker_test: None,
+            grip_updates: Vec::new(),
             trigger_updates: [None; 2],
             sequence: 1,
             rumble: [0.5, 1.],
@@ -238,6 +244,8 @@ mod tests {
         let mut r = FeedbackRouter::default();
         let mut c = FeedbackConfig::default();
         let f = FeedbackFrame {
+            speaker_test: None,
+            grip_updates: Vec::new(),
             trigger_updates: [None; 2],
             sequence: 7,
             rumble: [1., 0.5],
@@ -258,6 +266,8 @@ mod tests {
         let mut r = FeedbackRouter::default();
         let c = FeedbackConfig::default();
         let mut f = FeedbackFrame {
+            speaker_test: None,
+            grip_updates: Vec::new(),
             trigger_updates: [None; 2],
             sequence: 1,
             rumble: [1., 1.],
@@ -283,6 +293,8 @@ mod tests {
             ..Default::default()
         };
         let mut f = FeedbackFrame {
+            speaker_test: None,
+            grip_updates: Vec::new(),
             trigger_updates: [None; 2],
             sequence: 2,
             rumble: [0.75, 0.2],

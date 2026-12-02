@@ -83,6 +83,8 @@ mod tests {
     impl Sink for Fake {
         fn feedback(&mut self) -> Option<crate::feedback::FeedbackFrame> {
             Some(crate::feedback::FeedbackFrame {
+                speaker_test: None,
+                grip_updates: Vec::new(),
                 trigger_updates: [None; 2],
                 sequence: 17,
                 rumble: [0.5, 0.25],
