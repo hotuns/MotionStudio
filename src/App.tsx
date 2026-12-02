@@ -26,6 +26,7 @@ import { GameDestination } from './studio/GameGroups';
 import { allGamesValue, gameOf, importDestination, newGameValue, noGames } from './game-library';
 import type {ComponentKind,ComponentRemoval,GameEdit} from './types';
 import { Dialog } from './studio/Controls';
+import {gamepadControlLabel,maxGamepadBindings,virtualGamepadControls} from './studio/GamepadBindingEditor';
 import {ActionEditor} from './studio/ActionEditor';
 import {modifierOutputs} from './keyboard';
 import {listenForBindingInput} from './output-capture';
@@ -37,7 +38,7 @@ import {PadInputCaptureContext, type PadPickerRequest} from './studio/PadInputPi
 import {editingProfile,updateLayer,restoreLayerSetting} from './layers';
 import type {SettingRequest} from './studio/settings-catalog';
 import {useLanguage,setLanguage,getLanguage,t} from './i18n';
-import { chordParts,inputLabel,outputLabel, type Action, type Entry, type Profile, type Settings, type Snapshot, type Workspace } from './types';
+import { chordParts,inputLabel,outputLabel,replaceKeyMouseOutput, type Action, type Entry, type Profile, type Settings, type Snapshot, type Workspace } from './types';
 import { outerRingNeutral, padBindingCandidates, padInputNeutral, heldPadInputs, recordedSticks, type GamepadBindingRecording, type GyroBindingField, type GyroBindingRecording } from './pad-capture';
 import dialogStyles from './studio/CreateProfileDialog.module.css';
 
@@ -54,7 +55,7 @@ const templates = [
   ['cursor', '光标操作', '左摇杆移动，A 确认，B 右键'],
 ] as const;
 type Template = (typeof templates)[number][0];
-type Editor = { index: number | null; action: Action };
+type Editor = { index: number | null; action: Action; previousPad?:number };
 type SaveResult = { entry: Entry; applied: boolean; warning: string | null };
 type DriverResult = {cancelled:boolean; rebootRequired:boolean};
 type PadCaptureSession = {kind:'pad'; index:null; deviceId:number; restartCount:number};
@@ -135,7 +136,7 @@ export default function App() {
   const [sharedImport, setSharedImport] = useState<{community?: CommunityProfile; gameId:string} | null>(null);
   const [gamepadPreference,setGamepadPreference]=useState(()=>localStorage.getItem('motion-studio-gamepad-ui')!=='off');
   const [windowFocused,setWindowFocused]=useState(document.hasFocus());
-  const autoNavigation=useRef(false),gestureSerial=useRef(0),snapshotEpoch=useRef(0);
+  const startupHandled=useRef(false),gestureSerial=useRef(0),snapshotEpoch=useRef(0);
   const workspaceEpoch=useRef(0);
   const previousInput = useRef(0);
   const padPreview=useRef<string[]>([]);
@@ -199,6 +200,8 @@ export default function App() {
   const measuringRef=useRef(false);
   measuringRef.current=measuring;
   const active = !!status && !status.ui_navigation && ['running', 'observing', 'waiting', 'preparing_output', 'calibrating', 'capturing', 'capture_release'].includes(status.state);
+  const observing = status?.state === 'observing';
+  const navigationOn = !!status?.ui_navigation || (observing && gamepadPreference);
   const waiting = !status?.ui_navigation && ['waiting','preparing_output'].includes(status?.state ?? '');
   const calibrating = status?.state === 'calibrating';
   const baseProfile = draft?.profile;
@@ -326,9 +329,9 @@ export default function App() {
       } finally {
         fetching = false;
       }
-    }, status?.ui_navigation?33:150);
+    }, navigationOn?33:150);
     return () => { disposed = true; window.clearInterval(timer); };
-  }, [native,status?.ui_navigation]);
+  }, [native,navigationOn]);
 
   useEffect(()=>{
     let disposed=false;
@@ -348,17 +351,20 @@ export default function App() {
     return()=>{disposed=true;window.removeEventListener('focus',change);window.removeEventListener('blur',change);document.removeEventListener('visibilitychange',change);};
   },[native,cancelCapture]);
   useEffect(()=>{
-    if(autoNavigation.current||!gamepadPreference||!windowFocused||!devicePath||!snapshot?.engine_ready||busy||!status||!('ui_navigation' in status))return;
-    if(status.state==='idle'){autoNavigation.current=true;enableGamepad();}
-  },[gamepadPreference,windowFocused,devicePath,snapshot?.engine_ready,busy,status?.state]);
+    if(startupHandled.current || !native || !snapshot?.engine_ready || !status)return;
+    if(status.state !== 'idle'){startupHandled.current=true;return;}
+    if(!draft || !device?.gamepad || device.origin !== 'physical' || device.open_error || busy || inFlight.current)return;
+    startupHandled.current=true;
+    void run(()=>startMapping(false,false));
+  },[native,draft?.id,device,devicePath,snapshot?.engine_ready,status?.state,busy,run]);
   useEffect(()=>{gestureSerial.current=status?.input_serial??0;},[snapshot?.restart_count]);
   useEffect(()=>{
     const serial=status?.input_serial??0;if(serial<=gestureSerial.current)return;gestureSerial.current=serial;
     if(!windowFocused||busy||batch||calibrating||measuring)return;
     const chord=status?.input_chord??[];
     if(chord.includes('back')&&chord.includes('start')){
-      if(capture&&status?.ui_navigation){cancelCapture();notify('录入已取消');}
-      else if(!capture&&!status?.binding_capture&&!status?.ui_navigation)enableGamepad();
+      if(capture&&navigationOn){cancelCapture();notify('录入已取消');}
+      else if(!capture&&!status?.binding_capture&&!navigationOn)enableGamepad();
     }
   },[status?.input_serial,windowFocused,busy,batch,capture?.kind]);
 
@@ -405,7 +411,10 @@ export default function App() {
     } else if ('onGamepadInput' in target) {
       target.onGamepadInput(value);
     } else {
-      const patch = target.kind === 'key' ? { output: value,...(!chordParts(value).some(v=>v.startsWith('wheel:'))?{repeat_ms:null}:{}) } : { input: value };
+      const currentOutput=target.index===null ? editor?.action.output : profile?.actions[target.index]?.output;
+      const output=target.kind==='key' ? replaceKeyMouseOutput(target.replaceOutput?'':currentOutput??'',value) : '';
+      if(output===null){cancelCapture();notify('一个动作最多可选 4 项输出。',true);return;}
+      const patch = target.kind === 'key' ? { output,...(!chordParts(value).some(v=>v.startsWith('wheel:'))?{repeat_ms:null}:{}) } : { input: value };
       const index = target.index;
       if (index === null) setEditor(current => current && { ...current, action: { ...current.action, ...patch } });
       else update(profile => {
@@ -415,7 +424,7 @@ export default function App() {
     }
     cancelCapture();
     notify(target.kind === 'key' ? '已录入键鼠操作' : '已识别手柄输入');
-  }, [notify, update, cancelCapture]);
+  }, [notify, update, cancelCapture, editor?.action.output, profile?.actions]);
 
   const assignEscapeCapture=()=>{
     if(capture?.kind!=='key')return;
@@ -532,11 +541,13 @@ export default function App() {
   function enableGamepad() {
     if(!native||busy||calibrating)return;
     if(!devicePath){navigate('controllerStatus');notify('请先选择一个手柄接口',true);return;}
-    autoNavigation.current=true;setGamepadPreference(true);localStorage.setItem('motion-studio-gamepad-ui','on');
+    startupHandled.current=true;setGamepadPreference(true);localStorage.setItem('motion-studio-gamepad-ui','on');
+    if(observing)return;
     void run(async()=>{await invoke('set_ui_navigation',{active:true,devicePath});setSnapshot(await invoke<Snapshot>('snapshot'));},'手柄操作已启用，游戏映射输出已暂停');
   }
   function disableGamepad() {
-    autoNavigation.current=true;setGamepadPreference(false);localStorage.setItem('motion-studio-gamepad-ui','off');
+    startupHandled.current=true;setGamepadPreference(false);localStorage.setItem('motion-studio-gamepad-ui','off');
+    if(!status?.ui_navigation)return;
     void run(async()=>{await invoke('set_ui_navigation',{active:false,devicePath});setSnapshot(await invoke<Snapshot>('snapshot'));});
   }
   function selectDevice(path:string) {
@@ -605,7 +616,7 @@ export default function App() {
     }
     if (device?.origin === 'virtual') throw new Error('请选择实体手柄作为输入');
     const configured = emit ? draft.profile : saved?.profile ?? draft.profile;
-    if (configured.gyro.enabled && device && !device.gyro) {
+    if (emit && configured.gyro.enabled && device && !device.gyro) {
       throw new Error('当前接口没有体感，请在「设备与输入」选择支持体感的接口，或关闭配置的体感。');
     }
     if (emit && dirty) await saveDraft();
@@ -616,8 +627,8 @@ export default function App() {
     return true;
   }
 
-  function startCapture(kind: CaptureKind, index: number | null, outerRing = false) {
-    beginCapture({kind, index, outerRing});
+  function startCapture(kind: CaptureKind, index: number | null, outerRing = false, replaceOutput = false) {
+    beginCapture({kind, index, outerRing,replaceOutput});
   }
 
   function beginCapture(target: CaptureRequest) {
@@ -681,17 +692,17 @@ export default function App() {
     setTemplate(initial);
     setTargetGame(game);
     setNewGameName('');
-    setNewName(game === newGameValue ? t('默认配置') : status?.ui_navigation ? t('新游戏配置 '+(entries.length+1)) : '');
+    setNewName(game === newGameValue ? t('默认配置') : navigationOn ? t('新游戏配置 '+(entries.length+1)) : '');
     setCreating(true);
   }
 
-  function openEditor(index: number | null, preset?: Partial<Action>) {
+  function openEditor(index: number | null, preset?: Partial<Action>, previousPad?:number) {
     cancelCapture();
     setNotice(null);
     const action = index === null
       ? { name: t('新动作'), input: 'south', output: '', threshold: 0.5, ...preset }
       : profile?.actions[index];
-    if (action) setEditor({ index, action: { ...action } });
+    if (action) setEditor({ index, previousPad, action: { ...action } });
   }
 
   function prepareBatch(scope: BatchScope) {
@@ -731,9 +742,11 @@ export default function App() {
       notify('配置或动作已改变，请重新打开批量填键。', true);
       return;
     }
+    const replacements=progress.values.slice(0,batch.actions.length).map((value,i)=>value ? replaceKeyMouseOutput(batch.actions[i].output,value) : '');
+    if(replacements.includes(null)){notify('一个动作最多可选 4 项输出。',true);return;}
     const added = addedDraftActions(progress,batch.actions.length);
     update(current=>{
-      progress.values.slice(0,batch.actions.length).forEach((value,index)=>{
+      replacements.forEach((value,index)=>{
         const action = current.actions[index];
         if (value && action && action.output !== value) {
           action.output = value;
@@ -780,13 +793,37 @@ export default function App() {
 
   function closeEditor() { cancelCapture(); setEditor(null); }
 
-  function finishEditing() {
-    if (!editor || !editor.action.name.trim() || !editor.action.input || !editor.action.output) return;
-    const { action, index } = editor;
+  function finishEditing(travel:boolean) {
+    if (!editor || (!travel && !editor.action.name.trim()) || !editor.action.input || !editor.action.output) return;
+    const { action, index, previousPad } = editor;
+    if(!profile || !draft)return;
+    const bindings=profile.gamepad_bindings ?? virtualGamepadControls(profile.virtual_gamepad).map(output=>({input:output,output}));
+    const padOutput=action.output.slice(4);
+    const singlePad=action.output.startsWith('pad:') && !action.output.includes('+');
+    const original=previousPad===undefined ? undefined : bindings[previousPad];
+    const triggerPair=['left_trigger','right_trigger'].includes(action.input)&&['left_trigger','right_trigger'].includes(padOutput);
+    const occupiedTrigger=['left_trigger','right_trigger'].includes(padOutput)&&bindings.some((binding,i)=>i!==previousPad&&binding.output===padOutput);
+    const keepPad=travel || (singlePad && original && !occupiedTrigger && !triggerPair && action.name===gamepadControlLabel(original.output,profile.virtual_gamepad));
+    if(keepPad && previousPad===undefined && bindings.length>=maxGamepadBindings){notify('每个配置最多支持 64 条手柄映射',true);return;}
+    const count=draft.profile.actions.length+(draft.profile.layers??[]).reduce((sum,layer)=>sum+layer.actions.length,0);
+    if(!keepPad && index===null && count>=128){notify('基础层与所有配置层合计最多 128 个动作',true);return;}
     if(action.repeat_ms!=null&&(!Number.isInteger(action.repeat_ms)||action.repeat_ms<20||action.repeat_ms>2000)){
       notify('滚动间隔需为 20–2000 ms 的整数。',true);return;
     }
     update(profile => {
+      if(keepPad){
+        const {name,output,repeat_ms,...fields}=action;
+        const binding={...fields,output:padOutput,...(travel?{trigger:'down' as const,toggle:false,turbo_ms:null,allow_simultaneous:false}:{})};
+        const list=profile.gamepad_bindings ??= structuredClone(bindings);
+        if(previousPad===undefined)list.push(binding);
+        else list[previousPad]=binding;
+        if(index!==null)profile.actions.splice(index,1);
+        return;
+      }
+      if(previousPad!==undefined){
+        const bindings=profile.gamepad_bindings ??= virtualGamepadControls(profile.virtual_gamepad).map(output=>({input:output,output}));
+        bindings.splice(previousPad,1);
+      }
       if (index === null) profile.actions.push(action);
       else profile.actions[index] = action;
     });
@@ -981,6 +1018,7 @@ export default function App() {
 
   function openLocation(kind: string) { void run(() => invoke('open_location', { kind })); }
   function stop() {
+    startupHandled.current=true;
     void run(async () => {
       const offerSupport = page !== 'settings' && !dirty && !measuring && !captureActive &&
         !document.querySelector('dialog[open]') && support.eligibleAfterSession();
@@ -1058,15 +1096,15 @@ export default function App() {
         if(locked||captureActive||measuringRef.current||!draft)return;
         navigate('games',target.tab);setSettingRequest({...target,serial:++settingSerial.current});
       }}
-      controllerNavigation={<GamepadNavigation status={status} foreground={windowFocused} blocked={locked||captureActive||measuring}
+      controllerNavigation={<GamepadNavigation active={navigationOn} status={status} foreground={windowFocused} blocked={locked||captureActive||measuring}
         canSave={canSave} canPlay={canObserve&&!locked&&!needsBindings}
         onSave={()=>{if(dirty&&!locked)void run(saveDraft);}} onPlay={()=>void run(()=>startMapping(true))} onDisable={disableGamepad}/>}
       profiles={profileOptions} games={games}
       profileId={draft?.id ?? ''} onSelectProfile={id => { const entry = entries.find(item => item.id === id); if (entry) selectProfile(entry); }}
       onChooseCommunity={(community,gameId) => setSharedImport({community,gameId})}
       onNewProfile={gameId => openCreate('blank',gameId === '' && !games.length ? newGameValue : gameId)} onOpenFolder={() => openLocation('profiles')} onHelp={() => setHelp(true)}
-      onImportJsm={()=>openJsmImport()} onGamepad={()=>status?.ui_navigation?disableGamepad():enableGamepad()}
-      gamepadOn={!!status?.ui_navigation} gamepadAvailable={!!devicePath&&!!snapshot?.engine_ready}
+      onImportJsm={()=>openJsmImport()} onGamepad={()=>navigationOn?disableGamepad():enableGamepad()}
+      gamepadOn={navigationOn} gamepadAvailable={!!devicePath&&!!snapshot?.engine_ready}
       outputOn={!!status?.emitting} waiting={waiting} preparing={status?.state==='preparing_output'}
       outputDisabled={!snapshot?.engine_ready || (!draft && !status?.emitting && !waiting)}
       onStartMapping={() => void run(() => startMapping(true))} onStopMapping={stop}
@@ -1106,8 +1144,6 @@ export default function App() {
               blocked={locked||!!capture&&!controlRecording||!!editor||!!batch||measuring} status={status}
               onUpdate={change=>setDraft(current=>{if(!current)return current;const entry=structuredClone(current);change(entry.profile);return entry;})}/>}
             blocked={locked} capture={actionRecording} onCapture={startCapture} onCancelCapture={cancelCapture} onAssignEscape={assignEscapeCapture}
-            gamepadRecording={gamepadRecording} canRecordGamepad={!!snapshot?.engine_ready && !waiting && !measuring && !status?.binding_capture}
-            onRecordGamepad={(wholeStick,onGamepadInput,outerRing)=>beginCapture({kind:'pad',index:null,wholeStick,onGamepadInput,outerRing})}
             onUpdate={update} onEdit={openEditor} onBatch={openBatch} onTab={tab=>navigate('games',tab)}
             onEditBase={()=>{cancelCapture();setEditingLayer('');}} onImportJsm={()=>openJsmImport()}
             motion={{
@@ -1263,10 +1299,12 @@ export default function App() {
           captureLease={!!status?.binding_capture} split={(device?.touchpads ?? 0)>=2}
           error={dialogError} onOpenWindow={progress=>openBatchWindow(batch,progress)}
           onClose={closeBatch} onKeep={keepBatch}/>)}
-    {editor && <ActionEditor device={device} key={editingLayer+':'+String(editor.index)} action={editor.action} isNew={editor.index===null} profile={profile} index={editor.index} split={(device?.touchpads ?? 0)>=2}
+    {editor && <ActionEditor device={device} key={editingLayer+':'+String(editor.index)} action={editor.action} previousPad={editor.previousPad} isNew={editor.index===null&&editor.previousPad===undefined} profile={profile} index={editor.index} split={(device?.touchpads ?? 0)>=2}
+      stickRecording={gamepadRecording} canRecordStick={!!devicePath && !!snapshot?.engine_ready && !waiting && !measuring && !status?.binding_capture}
+      onRecordStick={onGamepadInput=>beginCapture({kind:'pad',index:null,wholeStick:true,onGamepadInput})}
       onChange={updateEditor} onClose={closeEditor} onSubmit={finishEditing} error={dialogError} busy={busy}
-      capture={actionRecording} onCapture={(kind,outerRing)=>startCapture(kind,null,outerRing)} onCancelCapture={cancelCapture} onAssignEscape={assignEscapeCapture}
-      layerName={draft?.profile.layers?.find(layer=>layer.id===editingLayer)?.name} navigation={!!status?.ui_navigation}/>}
+      capture={actionRecording} onCapture={(kind,outerRing,replaceOutput)=>startCapture(kind,null,outerRing,replaceOutput)} onCancelCapture={cancelCapture} onAssignEscape={assignEscapeCapture}
+      layerName={draft?.profile.layers?.find(layer=>layer.id===editingLayer)?.name} navigation={navigationOn}/>}
     {deleting && <Dialog title="删除这份配置？" onClose={() => setDeleting(null)} error={dialogError} actions={<>
       <button type="button" className="secondary-btn" onClick={() => setDeleting(null)}>取消</button>
       <button type="button" className="danger-btn" disabled={busy} onClick={() => void run(async () => {

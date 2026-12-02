@@ -7,10 +7,9 @@ import {controllerInputLabel} from './controller-layout';
 import {triggerNames} from './BindingFields';
 import {modifierOutputs} from '../keyboard';
 import {isAnalogGamepadBinding} from '../mapping-triggers';
-import type {GamepadBindingRecording} from '../pad-capture';
 import {MotionActionEditor,motionActionLabels,newMotionAction,type MotionAction} from './MotionActionEditor';
 import {
-  fillStandardGamepadBindings, GamepadBindingEditor, gamepadControlLabel, isAnalogGamepadOutput,
+  actionOutputLabel, fillStandardGamepadBindings, gamepadControlLabel,
   maxGamepadBindings, virtualGamepadControls,
 } from './GamepadBindingEditor';
 import styles from './GameProfilesPage.module.css';
@@ -19,7 +18,7 @@ import {MappingOverview} from './MappingOverview';
 import {buildMappingOverview,physicalControl,type OverviewEntry} from './controller-mapping-overview';
 
 export type CaptureKind = 'key' | 'pad';
-export type Capture = {kind: CaptureKind; index: number | null; preview?: string[]; outerRing?: boolean};
+export type Capture = {kind: CaptureKind; index: number | null; preview?: string[]; outerRing?: boolean; replaceOutput?: boolean};
 
 export type ActionMappingsProps = {
   profileId?: string;
@@ -32,17 +31,14 @@ export type ActionMappingsProps = {
   status?: Status;
   blocked: boolean;
   capture: Capture | null;
-  gamepadRecording?: GamepadBindingRecording;
-  canRecordGamepad: boolean;
   touchOnly: boolean;
   onClearTouch: () => void;
   onCapture: (kind: CaptureKind, index: number) => void;
-  onRecordGamepad: (wholeStick: boolean, onInput: (input: string) => void, outerRing?: boolean) => void;
   onCancelCapture: () => void;
   onAssignEscape: () => void;
   onBatch: (floating?:boolean) => void;
   onUpdate: (change: (profile: Profile) => void) => void;
-  onEdit: (index: number | null, preset?: Partial<Action>) => void;
+  onEdit: (index: number | null, preset?: Partial<Action>, previousPad?:number) => void;
 };
 
 type MappingAction = {kind: 'binding'; value: Action} | {kind: 'gamepad'; value: GamepadBinding} | MotionAction;
@@ -52,14 +48,13 @@ type InputGroup = {input: string; rows: MappingRow[]};
 const actionCountLabel = (count: number) => count === 1
   ? t('1 个动作') : t('{0} 个动作').replace('{0}', String(count));
 
-export function ActionMappings({profile, baseProfile, layerId='', onEditBase, onOverviewSetting, profileId, status, device, blocked, capture, gamepadRecording, canRecordGamepad,
-  touchOnly, onClearTouch, onUpdate, onEdit, onCapture, onRecordGamepad, onCancelCapture, onAssignEscape, onBatch}: ActionMappingsProps) {
+export function ActionMappings({profile, baseProfile, layerId='', onEditBase, onOverviewSetting, profileId, status, device, blocked, capture,
+  touchOnly, onClearTouch, onUpdate, onEdit, onCapture, onCancelCapture, onAssignEscape, onBatch}: ActionMappingsProps) {
   const [query,setQuery] = useState('');
   const [controlFilter,setControlFilter] = useState<string | null>(null);
   const [selected,setSelected] = useState<number | null>(null);
   const [removing,setRemoving] = useState<string | null>(null);
   const [extra,setExtra] = useState<{action: MotionAction; index: number | null} | null>(null);
-  const [gamepadEdit,setGamepadEdit] = useState<{value: GamepadBinding; index: number | null} | null>(null);
   const overviewBase=baseProfile??profile;
   const overview=useMemo(()=>buildMappingOverview(overviewBase,layerId),[overviewBase,layerId]);
   const actionList = useRef<HTMLElement>(null);
@@ -87,7 +82,7 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
   const passthrough = isSensorOutput(profile.gyro.output);
   const gamepadOutputs = virtualGamepadControls(profile.virtual_gamepad);
   const gamepadBindings = profile.gamepad_bindings ?? gamepadOutputs.map(output=>({input:output,output}));
-  const canFillGamepad = fillStandardGamepadBindings(profile.virtual_gamepad, gamepadBindings).length
+  const canFillGamepad = fillStandardGamepadBindings(profile.virtual_gamepad, gamepadBindings, profile.actions).length
     > gamepadBindings.length;
   const actions: {action: MappingAction; index: number}[] = [
     ...gamepadBindings.flatMap((value,index)=>gamepadOutputs.includes(value.output)
@@ -110,7 +105,7 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
       output: gamepadControlLabel(action.value.output, profile.virtual_gamepad),
       tag: isAnalogGamepadBinding(action.value) ? '模拟量' : triggerNames[action.value.trigger??'down'],
     } : action.kind === 'binding'
-      ? {input: parts.length ? inputLabel(parts) : t('待绑定手柄'), output: outputLabel(action.value.output), tag: triggerNames[action.value.trigger ?? 'down']}
+      ? {input: parts.length ? inputLabel(parts) : t('待绑定手柄'), output: actionOutputLabel(action.value.output,profile.virtual_gamepad), tag: triggerNames[action.value.trigger ?? 'down']}
       : motionActionLabels(action);
     const input = action.kind === 'turn' ? inputLabel(parts) : labels.input;
     const name = action.kind === 'gamepad' ? t('虚拟手柄映射') : action.value.name;
@@ -127,12 +122,17 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
   const locked = blocked || !!capture;
   const edit = (index: number) => { setSelected(index); onEdit(index); };
   const addMotion = (kind: MotionAction['kind']) => { setQuery(''); setExtra({action:newMotionAction(kind),index:null}); };
-  function addGamepad() {
-    const input = controlFilter ?? (touchOnly ? 'touchpad' : '');
-    const reserved = isAnalogGamepadOutput(input) && gamepadBindings.some(binding => binding.output === input);
-    const output = gamepadOutputs.includes(input) && !reserved ? input : '';
+  const totalActions = overviewBase.actions.length + (overviewBase.layers??[]).reduce((sum,layer)=>sum+layer.actions.length,0);
+  const canAdd = totalActions < 128 || (virtual && gamepadBindings.length < maxGamepadBindings);
+  function addAction(input = touchOnly ? 'touchpad' : '') {
+    if (locked || !canAdd) return;
     setQuery('');
-    setGamepadEdit({value:{input,output}, index:null});
+    setControlFilter(null);
+    onEdit(null,input ? {input} : undefined);
+  }
+  function editGamepad(value:GamepadBinding,index:number) {
+    onEdit(null,{...value,name:gamepadControlLabel(value.output,profile.virtual_gamepad),
+      threshold:value.threshold??0.5,output:'pad:'+value.output},index);
   }
   function selectControl(control: string) {
     setControlFilter(current => current === control ? null : control);
@@ -146,7 +146,7 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
     if(entry.kind==='setting') {onOverviewSetting?.(entry.setting==='gyro'?'motion':'sticks');return;}
     if(layerId&&!entry.layerId) {onEditBase?.();return;}
     if(entry.kind==='binding')edit(entry.index);
-    else if(entry.kind==='gamepad')setGamepadEdit({value:entry.value,index:entry.index});
+    else if(entry.kind==='gamepad')editGamepad(entry.value,entry.index);
     else setExtra({action:entry,index:entry.index});
   }
   const rowActions = (key: string, name: string, edit: ()=>void, remove: ()=>void) =>
@@ -162,7 +162,7 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
   function renderRow({action,index,input,output,tag}: MappingRow) {
     if (action.kind === 'gamepad') {
       const name = t('虚拟手柄映射');
-      const open = () => setGamepadEdit({value:action.value,index});
+      const open = () => editGamepad(action.value,index);
       return <tr key={'gamepad:'+index}>
         <td><div className={styles.actionName}>
           <button type="button" disabled={locked} onClick={open}>{name}</button>
@@ -227,7 +227,7 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
         <button type="button" className="ghost-btn" onClick={()=>actionList.current?.scrollIntoView({block:"start"})}>游戏动作</button>
       </div>
       <MappingOverview profile={overview.profile} layerId={layerId} layerName={overview.layer?.name} entries={overview.entries}
-        device={device} status={live} blocked={locked} canAdd={profile.actions.length<128} onAdd={input=>onEdit(null,{input})}
+        device={device} status={live} blocked={locked} canAdd={canAdd} onAdd={addAction}
         onOpen={openOverviewEntry}/>
       <MappingStatusPanel status={status} profileId={profileId}/>
     </aside>
@@ -255,15 +255,13 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
           {touchOnly && <button type="button" className="ghost-btn" onClick={onClearTouch}>清除触控筛选</button>}
           <button type="button" className="secondary-btn" disabled={locked||!profile.actions.length} onClick={()=>onBatch()}>批量填键</button>
           <button type="button" className="secondary-btn" disabled={locked} onClick={()=>onBatch(true)}>悬浮窗录入</button>
-          <button type="button" className="secondary-btn" disabled={blocked||!!capture||profile.actions.length>=128}
-            onClick={()=>{setQuery('');setControlFilter(null);onEdit(null,touchOnly?{input:'touchpad'}:undefined);}}>添加动作</button>
+          <button type="button" className="primary-btn" disabled={locked||!canAdd}
+            onClick={()=>addAction(controlFilter==='left_stick'||controlFilter==='right_stick'?controlFilter+'_click':controlFilter ?? undefined)}>添加动作</button>
           {virtual&&<>
-            <button type="button" className="secondary-btn" disabled={locked||gamepadBindings.length>=maxGamepadBindings}
-              onClick={addGamepad}>添加手柄映射</button>
             {!touchOnly&&<button type="button" className="secondary-btn" disabled={locked||!canFillGamepad}
               onClick={()=>{
                 onUpdate(draft=>{
-                  draft.gamepad_bindings = fillStandardGamepadBindings(draft.virtual_gamepad, draft.gamepad_bindings ?? []);
+                  draft.gamepad_bindings = fillStandardGamepadBindings(draft.virtual_gamepad, draft.gamepad_bindings ?? gamepadBindings,draft.actions);
                 });
                 setQuery('');
                 setControlFilter(null);
@@ -297,19 +295,6 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
         </p>}
       </div>
     </section>
-    {gamepadEdit&&virtual&&<GamepadBindingEditor inputLayout={layout} profile={profile}
-      value={gamepadEdit.value} index={gamepadEdit.index} bindings={gamepadBindings}
-      target={profile.virtual_gamepad} split={split} locked={locked}
-      recording={gamepadRecording} canRecord={canRecordGamepad} onRecord={onRecordGamepad} onCancelRecording={onCancelCapture}
-      onClose={()=>{onCancelCapture();setGamepadEdit(null);}}
-      onSave={binding=>{
-        onUpdate(draft=>{
-          const bindings = draft.gamepad_bindings ??= structuredClone(gamepadBindings);
-          if(gamepadEdit.index===null) bindings.push(binding);
-          else bindings[gamepadEdit.index]=binding;
-        });
-        setGamepadEdit(null);
-      }}/>}
     {extra&&(!passthrough||extra.action.kind==='turn')&&<MotionActionEditor inputLayout={layout} action={extra.action} blocked={blocked} onClose={()=>setExtra(null)}
       onSave={action=>{
         onUpdate(draft=>{

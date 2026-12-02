@@ -731,13 +731,13 @@ impl Profile {
             validate_activation(action.threshold, action.trigger_ms, action.turbo_ms)?;
             if action.name.trim().is_empty()
                 || crate::bindings::input_chord(&action.input).is_none()
-                || !valid_output(&action.output)
+                || crate::bindings::action_outputs(&action.output).is_none()
             {
                 bail!("Invalid action: {:?}; use a supported input and key:SPACE / mouse:left style output", action);
             }
             if let Some(ms) = action.repeat_ms {
                 if !(20..=2000).contains(&ms)
-                    || !crate::bindings::output_chord(&action.output)
+                    || !crate::bindings::action_outputs(&action.output)
                         .unwrap()
                         .iter()
                         .any(|p| crate::bindings::wheel_delta(p).is_some())

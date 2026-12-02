@@ -3,7 +3,7 @@ use super::{
     protocol::{self, frame},
     transport::Transport,
 };
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, ensure, Context, Result};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     sync::Arc,
@@ -48,10 +48,9 @@ impl Apex {
             expected.as_ref().is_none_or(|id| *id == s.uid),
             "APEX identity changed; select the intended controller again"
         );
-        s.slot = s.ask(0xa1, &[], 11, false, true)?[0];
-        ensure!(s.slot <= 3, "Invalid APEX profile slot");
         // Validate restoration before altering any volatile motor mode.
-        let map = s.motor_map(true)?;
+        let (slot, map) = s.motor_map(true).context("Reading APEX motor profile before enabling haptics")?;
+        s.slot = slot;
         protocol::restore(&map)?;
         ensure!(!s.cancel.load(Ordering::Acquire), "Haptic setup cancelled");
         s.dirty = true;
@@ -84,7 +83,11 @@ impl Apex {
             }
         }
         self.io.write(&frame(command, payload))?;
-        let until = Instant::now() + Duration::from_millis(300);
+        // OpenFlydigi's GPA6 motor_map gives slot and RAM reads 1.5 s;
+        // identification uses the normal 600 ms command window.
+        let timeout_ms = if matches!(command, 0xa1 | 0xa3) { 1500 } else { 600 };
+        let until = Instant::now() + Duration::from_millis(timeout_ms);
+        let mut other_reports = 0u32;
         while Instant::now() < until {
             ensure!(
                 !cancellable || !self.cancel.load(Ordering::Acquire),
@@ -94,10 +97,13 @@ impl Apex {
             if let Some(result) = protocol::reply(&data, command, size, v21)? {
                 return Ok(result);
             }
+            if !data.is_empty() {
+                other_reports += 1;
+            }
         }
-        bail!("APEX command {command:#x} timed out")
+        bail!("APEX command {command:#x} timed out after {timeout_ms} ms ({other_reports} other input reports)")
     }
-    fn motor_map(&mut self, cancellable: bool) -> Result<Vec<u8>> {
+    fn motor_map(&mut self, cancellable: bool) -> Result<(u8, Vec<u8>)> {
         let slot = self.ask(0xa1, &[], 11, false, cancellable)?[0];
         ensure!(slot <= 3, "Invalid APEX motor profile slot");
         let mut mapping = Vec::new();
@@ -112,7 +118,7 @@ impl Apex {
             );
             mapping.extend_from_slice(&p[8..]);
         }
-        Ok(mapping)
+        Ok((slot, mapping))
     }
     pub fn write(&mut self, samples: [[f32; 2]; 8]) -> Result<()> {
         self.check_identity()?;
@@ -169,7 +175,7 @@ impl Apex {
         );
         let first = self.io.write(&frame(0x53, &[1, 2, 0]));
         let second = self.io.write(&frame(0x53, &[1, 0x12, 0]));
-        let mapping = self.motor_map(false)?;
+        let (_, mapping) = self.motor_map(false).context("Reading APEX motor profile during restoration")?;
         let mut error = first.err().or(second.err());
         for command in protocol::restore(&mapping)? {
             if let Err(e) = self.io.write(&command) {

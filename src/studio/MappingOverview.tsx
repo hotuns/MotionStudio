@@ -6,9 +6,9 @@ import {isAnalogGamepadBinding} from '../mapping-triggers';
 import {triggerNames} from './BindingFields';
 import {controllerInputLabel, extensionControls, extensionLegends, type ControllerLayout} from './controller-layout';
 import {ControllerLayoutPicker, useControllerLayout} from './ControllerLayoutPicker';
-import {gamepadControlLabel} from './GamepadBindingEditor';
+import {actionOutputLabel,gamepadControlLabel} from './GamepadBindingEditor';
 import {motionActionLabels} from './MotionActionEditor';
-import Controller from './Controller';
+import Controller, {pressedControllerButtons} from './Controller';
 import {entriesForGroup,overviewGroups,type OverviewEntry,type OverviewGroup} from './controller-mapping-overview';
 import styles from './MappingOverview.module.css';
 
@@ -28,7 +28,7 @@ function labels(entry:OverviewEntry,profile:Profile,split:boolean,layout:Control
   }
   const value=entry.value,trigger=value.trigger??'down',analog=entry.kind==='gamepad'&&isAnalogGamepadBinding(value);
   return {input:inputLabel(value.input)||t('待绑定手柄'),
-    output:entry.kind==='gamepad'?t('虚拟手柄')+' · '+gamepadControlLabel(value.output,profile.virtual_gamepad):outputLabel(value.output),
+    output:entry.kind==='gamepad'?t('虚拟手柄')+' · '+gamepadControlLabel(value.output,profile.virtual_gamepad):actionOutputLabel(value.output,profile.virtual_gamepad),
     name:entry.kind==='gamepad'?t('虚拟手柄映射'):entry.value.name,
     tags:[t(analog?'模拟量':triggerNames[trigger])+(!analog&&trigger!=='down'?' '+(value.trigger_ms??250)+' ms':''),
       ...(value.toggle?[t('输出保持')]:[]),...(value.turbo_ms!=null?[t('连发')+' '+value.turbo_ms+' ms']:[]),
@@ -46,6 +46,7 @@ export function MappingOverview({profile,layerName,layerId,entries,device,status
   const counts=new Map<string,number>();
   for(const entry of entries)for(const control of entry.controls)counts.set(control,(counts.get(control)??0)+1);
   const split=(device?.touchpads??0)>=2;
+  const pressed = [...pressedControllerButtons(status)];
   // Only layout changes measure geometry. Live controller samples do not.
   useLayoutEffect(()=>{
     const container=board.current,preview=figure.current;
@@ -147,6 +148,10 @@ export function MappingOverview({profile,layerName,layerId,entries,device,status
       </g>)}</svg>
       <div className={styles.left}>{overviewGroups.filter(g=>g.side==='left').map(groupCard)}</div>
       <div ref={figure} className={styles.figure}>
+        <div className={styles.pressed}><strong>{t('当前按下')}</strong>
+          {pressed.length ? pressed.map(key=><kbd key={key}>{controllerInputLabel(key,layout,split)}</kbd>)
+            : <span>{status?.device ? t('未按下按键') : t('等待手柄输入')}</span>}
+        </div>
         <Controller device={device} status={status} layout={layout} bindingCounts={counts} showAllControls showBindingCounts={false} selectedControl={selected} onSelectControl={blocked ? undefined : selectControl}/>
         {extensionStrip()}
         <p>组合映射会同时出现在各成员控件旁。</p>

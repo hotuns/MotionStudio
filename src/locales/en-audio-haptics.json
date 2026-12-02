@@ -1,4 +1,5 @@
 {
+  "读取八爪鱼配置槽超时。请关闭飞智空间站网页并退出 xHaptics Engine，再启动映射。若仍超时，请退出 Motion Studio，将手柄关机再开机，然后只打开 Motion Studio 重试。": "APEX profile slot query timed out. Close the Flydigi Space Station web page, quit xHaptics Engine, then start mapping again. If it still times out, quit Motion Studio, power the controller off and on, and retry with only Motion Studio open.",
   "DualSense 内置扬声器需要 USB 有线连接": "The DualSense built-in speaker requires a USB connection",
   "DualSense 原生反馈": "DualSense native feedback",
   "跟随游戏切换普通震动与原生触觉，同时回传自适应扳机和手柄扬声器音效。": "Follow the game’s choice of standard rumble or native haptics, and forward adaptive triggers and controller speaker audio.",

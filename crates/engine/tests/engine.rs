@@ -180,6 +180,23 @@ fn binding(input: &str, output: &str) -> Action {
 }
 
 #[test]
+fn mixed_action_routes_each_output_and_releases_them_together() {
+    let mut p = profile();
+    p.virtual_gamepad = GamepadTarget::Xbox360;
+    p.gamepad_bindings = Some(vec![]);
+    p.actions.push(binding("south", "pad:east+key:SPACE+mouse:left+wheel:up"));
+    let mut engine = Engine::new(p).unwrap();
+    let pressed = engine.process(&button(0, true));
+    assert_eq!(pressed.held, BTreeSet::from(["key:SPACE".into(), "mouse:left".into()]));
+    assert_ne!(pressed.pad.unwrap().buttons, 0);
+    assert_ne!(pressed.scroll, [0; 2]);
+    let released = engine.process(&button(0, false));
+    assert!(released.held.is_empty());
+    assert_eq!(released.pad.unwrap().buttons, 0);
+    assert_eq!(released.scroll, [0; 2]);
+}
+
+#[test]
 fn rws_calibration_uses_the_configured_stick_without_also_mapping_it() {
     for (stick, name, index, output) in [
         (Stick::Left, "left", 0, GyroOutput::RightStick),

@@ -42,10 +42,7 @@ impl GamepadBinding {
         Action {
             name: format!("pad:{}", self.output),
             input: self.input.clone(),
-            output: format!(
-                "pad:{}",
-                output_pin(&self.output).expect("digital pad output")
-            ),
+            output: format!("pad:{}", self.output),
             threshold: self.threshold,
             toggle: self.toggle,
             repeat_ms: None,

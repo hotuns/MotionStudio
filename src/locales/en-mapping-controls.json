@@ -1,4 +1,8 @@
 {
+  "要添加手柄输出，请先在游戏配置页头选择虚拟手柄。": "Choose a virtual controller at the top of the game profile to add controller outputs.",
+  "动作输出": "Action outputs",
+  "摇杆与扳机行程": "Analog sticks and triggers",
+  "一个动作最多可选 4 项输出。": "An action can have up to four outputs.",
   "手柄已连接 · 映射已停止": "Controller connected · Mapping stopped",
   "取消启动": "Cancel startup",
   "取消等待": "Cancel waiting",

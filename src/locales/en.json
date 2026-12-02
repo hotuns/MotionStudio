@@ -1,4 +1,11 @@
 {
+  "要添加手柄输出，请先在游戏配置页头选择虚拟手柄。": "Choose a virtual controller at the top of the game profile to add controller outputs.",
+  "动作输出": "Action outputs",
+  "摇杆与扳机行程": "Analog sticks and triggers",
+  "一个动作最多可选 4 项输出。": "An action can have up to four outputs.",
+  "当前按下": "Held buttons",
+  "未按下按键": "No buttons held",
+  "读取八爪鱼配置槽超时。请关闭飞智空间站网页并退出 xHaptics Engine，再启动映射。若仍超时，请退出 Motion Studio，将手柄关机再开机，然后只打开 Motion Studio 重试。": "APEX profile slot query timed out. Close the Flydigi Space Station web page, quit xHaptics Engine, then start mapping again. If it still times out, quit Motion Studio, power the controller off and on, and retry with only Motion Studio open.",
   "触摸板透传": "Touchpad passthrough",
   "将双指触点和触摸板按下直接发送至虚拟 DualSense。透传期间暂停触摸板鼠标与触控动作。": "Send both fingers and the touchpad click to the virtual DualSense. Touchpad mouse and touch bindings are suspended during passthrough.",
   "等待映射输出": "Waiting for mapped output",

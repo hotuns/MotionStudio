@@ -59,9 +59,21 @@ pub fn wheel_delta(value: &str) -> Option<[i32; 2]> {
     })
 }
 pub fn output_chord(value: &str) -> Option<Vec<&str>> {
+    checked_outputs(value, false)
+}
+
+pub fn action_outputs(value: &str) -> Option<Vec<&str>> {
+    checked_outputs(value, true)
+}
+
+pub(crate) fn pad_output_pin(value: &str) -> Option<&str> {
+    crate::gamepad_bindings::output_pin(value.strip_prefix("pad:")?)
+}
+
+fn checked_outputs(value: &str, allow_pad: bool) -> Option<Vec<&str>> {
     let p = parts(value)?;
     if p.iter()
-        .any(|v| !valid_button(v) && wheel_delta(v).is_none())
+        .any(|v| !valid_button(v) && wheel_delta(v).is_none() && !(allow_pad && pad_output_pin(v).is_some()))
         || p.iter().filter(|v| wheel_delta(v).is_some()).count() > 1
     {
         return None;

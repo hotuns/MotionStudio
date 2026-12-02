@@ -337,6 +337,23 @@ fn button_condition(
     condition.expect("validated chord")
 }
 
+fn hold_action_outputs(output: &str, pad: &mut Option<PadState>, held: &mut BTreeSet<String>) {
+    for part in crate::bindings::action_outputs(output).expect("validated action outputs") {
+        if let Some(pin) = crate::bindings::pad_output_pin(part) {
+            if let Some(pad) = pad {
+                pad.set(pin, Signal::Bool(true));
+                match pin {
+                    "left_trigger" => pad.left_trigger_pressed = true,
+                    "right_trigger" => pad.right_trigger_pressed = true,
+                    _ => {}
+                }
+            }
+        } else if crate::bindings::wheel_delta(part).is_none() {
+            held.insert(part.into());
+        }
+    }
+}
+
 fn mapped_actions(profile: &Profile) -> Vec<Action> {
     let mut actions = profile.actions.clone();
     if profile.virtual_gamepad != GamepadTarget::None {
@@ -1599,26 +1616,11 @@ impl Engine {
                     .unwrap_or("idle")
             };
             if active {
-                if let Some(pin) = action.output.strip_prefix("pad:") {
-                    if let Some(pad) = &mut self.physical_pad {
-                        pad.set(pin, Signal::Bool(true));
-                        match pin {
-                            "left_trigger" => pad.left_trigger_pressed = true,
-                            "right_trigger" => pad.right_trigger_pressed = true,
-                            _ => {}
-                        }
-                    }
-                } else {
-                    for output in crate::bindings::output_chord(&action.output).unwrap() {
-                        if crate::bindings::wheel_delta(output).is_none() {
-                            self.controls_held.insert(output.into());
-                        }
-                    }
-                }
+                hold_action_outputs(&action.output, &mut self.physical_pad, &mut self.controls_held);
             }
             let rising = !state.active;
             if active && rising && allow_toggle {
-                for output in crate::bindings::output_chord(&action.output)
+                for output in crate::bindings::action_outputs(&action.output)
                     .into_iter()
                     .flatten()
                 {
@@ -2482,7 +2484,7 @@ impl Engine {
                 if state.elapsed >= period {
                     let count = (state.elapsed / period).floor() as i32;
                     state.elapsed %= period;
-                    for output in crate::bindings::output_chord(&action.output).unwrap() {
+                    for output in crate::bindings::action_outputs(&action.output).unwrap() {
                         if let Some(delta) = crate::bindings::wheel_delta(output) {
                             for (i, d) in delta.into_iter().enumerate() {
                                 self.frame.scroll[i] += d * count;

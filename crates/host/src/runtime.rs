@@ -522,7 +522,11 @@ impl Runtime {
         self.status.state = "idle".into();
         self.status.message = message.into();
         if let Err(error) = &result {
-            self.status.message = format!("{message}；{error:#}");
+            // Joining a failed haptics worker returns its already reported error.
+            let detail = format!("{error:#}");
+            if message.strip_prefix("Haptic output failed: ") != Some(detail.as_str()) {
+                self.status.message = format!("{message}；{detail}");
+            }
         }
         self.status.input_chord.clear();
         self.status.ui_navigation = false;
@@ -795,7 +799,7 @@ impl Runtime {
         if let Some(sdl) = &mut self.sdl {
             let sensors = sdl.set_sensors(
                 !self.status.ui_navigation,
-                config.profile.gyro.enabled || config.profile.has_sensor_passthrough(),
+                config.emit && (config.profile.gyro.enabled || config.profile.has_sensor_passthrough()),
             );
             if !sdl.is_connected() {
                 return self.lost_device();
@@ -859,10 +863,10 @@ impl Runtime {
         let path = config.device_path.clone();
         let auto_hide = config.emit && config.auto_hide;
         let gameinput_hide = auto_hide && is_gameinput_path(&path);
-        let passthrough = config.profile.has_sensor_passthrough();
-        let require_gyro = config.profile.gyro.enabled || passthrough;
+        let passthrough = config.emit && config.profile.has_sensor_passthrough();
+        let require_gyro = config.emit && (config.profile.gyro.enabled || passthrough);
         let require_accel =
-            passthrough || (config.profile.gyro.enabled && config.profile.gyro.needs_accel());
+            config.emit && (passthrough || (config.profile.gyro.enabled && config.profile.gyro.needs_accel()));
         // A PnP path can be authorized before SDL opens the pad. GameInput
         // exposes its Windows container only through the live SDL handle.
         if auto_hide && !gameinput_hide && !self.acquire_visibility(&path, None) {
@@ -962,7 +966,7 @@ impl Runtime {
         if self.engine.as_ref().is_some_and(Engine::is_measuring) {
             bail!("请先结束或取消转角测量，再应用配置");
         }
-        if profile.has_sensor_passthrough()
+        if config.emit && profile.has_sensor_passthrough()
             && self
                 .status
                 .device
@@ -975,12 +979,12 @@ impl Runtime {
             .status
             .device
             .as_ref()
-            .is_some_and(|d| profile.gyro.enabled && !d.gyro)
+            .is_some_and(|d| config.emit && profile.gyro.enabled && !d.gyro)
         {
             bail!("当前接口没有体感，请停止并选择支持体感的接口");
         }
         if self.status.device.as_ref().is_some_and(|d| {
-            profile.gyro.enabled && profile.gyro.needs_accel() && !d.accelerometer
+            config.emit && profile.gyro.enabled && profile.gyro.needs_accel() && !d.accelerometer
         }) {
             bail!("当前接口没有加速度计，不能应用玩家／世界坐标或倾斜动作");
         }

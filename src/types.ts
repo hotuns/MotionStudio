@@ -132,6 +132,10 @@ export const chordParts=(value:string)=>value.split('+').map(v=>v.trim()).filter
 export const inputLabel=(value:string)=>chordParts(value).map(v=>t(labels[v]??v)).join(' + ');
 export const mouseOutputs=['mouse:left','mouse:right','mouse:middle','mouse:x1','mouse:x2'];
 export const wheelOutputs=['wheel:up','wheel:down','wheel:left','wheel:right'];
-export const outputLabel = (value:string):string => chordParts(value).map(part=>part.startsWith('key:') ? ({SPACE:'空格',ENTER:'回车',ESC:'Esc'}[part.slice(4)] || keyboardKeys.find(key=>key.name===part.slice(4))?.label || part.slice(4)) : ({'mouse:left':'鼠标左键','mouse:right':'鼠标右键','mouse:middle':'鼠标中键','mouse:x1':'鼠标侧键 1','mouse:x2':'鼠标侧键 2','wheel:up':'滚轮向上','wheel:down':'滚轮向下','wheel:left':'滚轮向左','wheel:right':'滚轮向右'}[part] || part)).map(t).join(' + ');
+export function replaceKeyMouseOutput(current:string,recorded:string) {
+  const parts=[...chordParts(recorded),...chordParts(current).filter(part=>part.startsWith('pad:'))];
+  return parts.length<=4 ? parts.join('+') : null;
+}
+export const outputLabel = (value:string):string => chordParts(value).map(part=>part.startsWith('pad:') ? t('虚拟手柄')+' · '+t(labels[part.slice(4)]??part.slice(4)) : part.startsWith('key:') ? ({SPACE:'空格',ENTER:'回车',ESC:'Esc'}[part.slice(4)] || keyboardKeys.find(key=>key.name===part.slice(4))?.label || part.slice(4)) : ({'mouse:left':'鼠标左键','mouse:right':'鼠标右键','mouse:middle':'鼠标中键','mouse:x1':'鼠标侧键 1','mouse:x2':'鼠标侧键 2','wheel:up':'滚轮向上','wheel:down':'滚轮向下','wheel:left':'滚轮向左','wheel:right':'滚轮向右'}[part] || part)).map(t).join(' + ');
 export const targetValue = (t:Target) => t.kind === 'profile' ? t.profile_id : t.kind;
 export const targetFrom = (s:string):Target => s==='none'||s==='restore' ? {kind:s} : {kind:'profile',profile_id:s};

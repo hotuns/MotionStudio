@@ -9,9 +9,9 @@ const directions=['up','down','left','right'];
 type Edit={element:HTMLInputElement;original:string};
 type Keyboard={element:HTMLInputElement|HTMLTextAreaElement;value:string;title:string};
 type Choice={element:HTMLSelectElement;options:{value:string;label:string;disabled:boolean}[];original:string;title:string};
-export function GamepadNavigation({status,foreground,blocked,onSave,onPlay,onDisable,canPlay,canSave}:{status?:Status;foreground:boolean;blocked:boolean;onSave:()=>void;onPlay:()=>void;onDisable:()=>void;canPlay:boolean;canSave:boolean}) {
+export function GamepadNavigation({active,status,foreground,blocked,onSave,onPlay,onDisable,canPlay,canSave}:{active:boolean;status?:Status;foreground:boolean;blocked:boolean;onSave:()=>void;onPlay:()=>void;onDisable:()=>void;canPlay:boolean;canSave:boolean}) {
   const [hint,setHint]=useState(''),[edit,setEdit]=useState<Edit|null>(null),[keyboard,setKeyboard]=useState<Keyboard|null>(null),[choice,setChoice]=useState<Choice|null>(null),[quick,setQuick]=useState(false),[caps,setCaps]=useState(false);
-  const enabled=!!status?.ui_navigation&&!!status.device&&foreground;
+  const enabled=active&&!!status?.device&&foreground;
   const axis=status?.axes[3]??0;
   const scrollAxis=!edit&&!keyboard&&!choice&&Math.abs(axis)>0.35 ? axis : 0;
   const scrolling=scrollAxis!==0;
@@ -153,7 +153,7 @@ export function GamepadNavigation({status,foreground,blocked,onSave,onPlay,onDis
           document.querySelector<HTMLButtonElement>('[data-profile-picker] button[aria-haspopup="dialog"]')?.click();
         }}>切换当前配置</button>
         <button type="button" className="secondary-btn" onClick={()=>{setQuick(false);onDisable();}}>停用手柄界面操作</button>
-      </div><p>继续游戏后停止界面导航。在窗口前台按 View + Menu 可暂停映射并切回手柄操作界面。</p>
+      </div><p>继续游戏后会自动退出手柄操控界面。想切回来调设置时，切回本窗口并同时按 View + Menu 即可。</p>
     </Dialog>,document.body)}
   </>;
 }

@@ -33,9 +33,8 @@ impl PressHandoff {
                         .any(|input| input.starts_with("touch_swipe_"))
             })
             .filter_map(|(index, (action, _))| {
-                let outputs = crate::bindings::output_chord(&action.output);
-                if !action.output.starts_with("pad:")
-                    && !outputs.is_some_and(|parts| {
+                let outputs = crate::bindings::action_outputs(&action.output);
+                if !outputs.is_some_and(|parts| {
                         parts
                             .iter()
                             .any(|output| crate::bindings::wheel_delta(output).is_none())
@@ -115,24 +114,7 @@ impl PressHandoff {
     }
     pub fn merge(&self, frame: &mut Frame) {
         for press in self.presses.iter().filter(|press| press.active) {
-            if let Some(pin) = press.output.strip_prefix("pad:") {
-                let pad = frame.pad.get_or_insert_with(PadState::default);
-                pad.set(pin, Signal::Bool(true));
-                match pin {
-                    "left_trigger" => pad.left_trigger_pressed = true,
-                    "right_trigger" => pad.right_trigger_pressed = true,
-                    _ => {}
-                }
-            } else {
-                for output in crate::bindings::output_chord(&press.output)
-                    .into_iter()
-                    .flatten()
-                {
-                    if crate::bindings::wheel_delta(output).is_none() {
-                        frame.held.insert(output.into());
-                    }
-                }
-            }
+            hold_action_outputs(&press.output, &mut frame.pad, &mut frame.held);
         }
     }
 }

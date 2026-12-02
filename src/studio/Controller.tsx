@@ -277,6 +277,13 @@ function Stick({
   )
 }
 
+export function pressedControllerButtons(status?: ControllerStatusSvgProps['status']) {
+  const buttons = new Set<string>(buttonNames.filter((_, index) => status?.buttons[index]));
+  if ((status?.axes[4] ?? 0) > 0.2) buttons.add('left_trigger');
+  if ((status?.axes[5] ?? 0) > 0.2) buttons.add('right_trigger');
+  return buttons;
+}
+
 export default function Controller({
   bindingCounts,
   showBindingCounts = true,
@@ -289,10 +296,8 @@ export default function Controller({
 }: ControllerStatusSvgProps) {
   // Live button state uses the runtime input IDs. Mapping counts group the
   // different inputs produced by a physical trigger, stick or touchpad.
-  const pressed = new Set<(typeof buttonNames)[number] | 'left_trigger' | 'right_trigger'>(buttonNames.filter((_, index) => status?.buttons[index]));
+  const pressed = pressedControllerButtons(status);
   const [leftStickX, leftStickY, rightStickX, rightStickY, leftTrigger, rightTrigger] = status?.axes ?? [0, 0, 0, 0, 0, 0];
-  if (leftTrigger > 0.2) pressed.add('left_trigger');
-  if (rightTrigger > 0.2) pressed.add('right_trigger');
   const isPs = (layout ?? detectedLayout(device)) === 'ps';
   const mapping = (control: string): SharedControlProps => ({
     bound: bindingCounts?.has(control),
