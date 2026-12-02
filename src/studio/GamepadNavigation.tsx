@@ -153,7 +153,7 @@ export function GamepadNavigation({active,status,foreground,blocked,onSave,onPla
           document.querySelector<HTMLButtonElement>('[data-profile-picker] button[aria-haspopup="dialog"]')?.click();
         }}>切换当前配置</button>
         <button type="button" className="secondary-btn" onClick={()=>{setQuick(false);onDisable();}}>停用手柄界面操作</button>
-      </div><p>继续游戏后会自动退出手柄操控界面。想切回来调设置时，切回本窗口并同时按 View + Menu 即可。</p>
+      </div><p>继续游戏后停止界面导航。在窗口前台按 View + Menu 可暂停映射并切回手柄操作界面。</p>
     </Dialog>,document.body)}
   </>;
 }
