@@ -151,6 +151,12 @@ const GAMEINPUT_AMBIGUOUS: &str =
     "此 GameInput 接口无法唯一定位到一个实体手柄或 USB 接收器。请改选 HID/接管接口，或手动管理隐藏";
 
 pub(super) fn selected(path: &str, gameinput_container: Option<&str>) -> Result<Option<Vec<String>>> {
+    if let Some(id) = path.strip_prefix("pad-group:") {
+        let all = inventory();
+        let node = all.iter().find(|n| n.id.eq_ignore_ascii_case(id) && n.gaming && !n.other_input && !n.is_virtual())
+            .context("隐藏目标已断开或发生变化，请重新选择实体手柄。")?;
+        return plan(&node.id, &all);
+    }
     if is_gameinput_path(path) {
         // Skip the nil GUID and Windows' system/no-container sentinel.
         let container = gameinput_container
@@ -210,17 +216,43 @@ fn plan_gameinput(all: &[Node], in_container: impl Fn(&str) -> bool) -> Result<O
 
 fn plan_usb_receiver(receiver: &str, all: &[Node]) -> Result<Vec<String>> {
     ensure!(valid_physical_id(receiver), "实体手柄关联不明确，未自动隐藏");
-    let mut targets = vec![receiver.to_owned()];
-    // HidHide checks each device instance ID. Cover the USB receiver and all
-    // HID/XUSB nodes that belong to that same physical USB device.
-    for node in all.iter().filter(|node| node.belongs_to_usb(receiver)) {
-        ensure!(
-            !node.is_virtual() && valid_physical_id(&node.id),
-            "实体手柄关联不明确，未自动隐藏"
-        );
+    let family: Vec<_> = all.iter().filter(|n| n.belongs_to_usb(receiver)).collect();
+    ensure!(family.iter().filter(|n| n.xinput).count() <= 1 &&
+        family.iter().filter(|n| n.gaming && !n.xinput).count() <= 1,
+        "同一接收器存在多个游戏接口，无法安全地自动隐藏整个设备");
+    let mut targets = Vec::new();
+    for node in family.iter().filter(|n| n.gaming || n.xinput) {
+        ensure!(!node.is_virtual() && !node.other_input && valid_physical_id(&node.id),
+            "实体手柄关联不明确，未自动隐藏");
+        if node.xinput {
+            ensure!(family.iter().filter(|n| n.is_below(&node.id)).all(|n| !n.other_input && n.known),
+                "接收器共享键鼠或未知接口，自动隐藏 USB 基础节点可能影响其他输入；请手动配置隐藏规则");
+        }
         push_unique(&mut targets, node.id.clone());
     }
+    ensure!(!targets.is_empty(), "该接口没有可确认的实体游戏手柄关联");
     Ok(targets)
+}
+
+// A representative gaming node identifies the group. Never accept a list of
+// paths from the UI: both processes resolve the current topology independently.
+pub fn controller_groups() -> Vec<(String, String)> {
+    use windows_sys::Win32::Devices::Properties::{DEVPKEY_Device_BusReportedDeviceDesc, DEVPKEY_Device_FriendlyName, DEVPKEY_Device_DeviceDesc};
+    let mut all = inventory();
+    all.sort_by_key(|n| (!n.xinput, n.id.clone()));
+    let mut seen = std::collections::BTreeSet::new();
+    let mut groups = Vec::new();
+    for n in all.iter().filter(|n| n.gaming && !n.other_input && !n.is_virtual()) {
+        let base = n.family().unwrap_or(&n.id);
+        if seen.contains(base) || !matches!(plan(&n.id, &all), Ok(Some(_))) { continue; }
+        let label = [base, &n.id].into_iter().filter_map(devnode::locate).find_map(|inst| {
+            [&DEVPKEY_Device_BusReportedDeviceDesc, &DEVPKEY_Device_FriendlyName, &DEVPKEY_Device_DeviceDesc]
+                .into_iter().find_map(|key| devnode::strings_property(inst, key).into_iter().find(|v| !v.is_empty()))
+        }).unwrap_or_else(|| base.to_string());
+        seen.insert(base.to_string());
+        groups.push((n.id.clone(), label));
+    }
+    groups
 }
 
 fn plan(id: &str, all: &[Node]) -> Result<Option<Vec<String>>> {
@@ -267,6 +299,7 @@ fn plan(id: &str, all: &[Node]) -> Result<Option<Vec<String>>> {
     }
     let mut paths = vec![selected.id.clone()];
     for node in family.iter().filter(|n| n.gaming || n.xinput) {
+        ensure!(!node.other_input, "该接口不是可确认的实体手柄接口，不能自动隐藏键盘或鼠标");
         push_unique(&mut paths, node.id.clone());
     }
     if let Some(base) = selected.usb_family() {
@@ -369,11 +402,11 @@ mod tests {
         ];
         for member in [base, xusb, hid] {
             let result = plan_gameinput(&all, |id| id == member);
-            assert_eq!(result.unwrap().unwrap(), [base, hid, xusb, keyboard]);
+            assert_eq!(result.unwrap().unwrap(), [hid, xusb]);
         }
     }
     #[test]
-    fn xinput_usb_selection_covers_all_functions_of_the_composite_receiver() {
+    fn xinput_usb_selection_rejects_multiple_pads_on_one_receiver() {
         let base = r"USB\VID_4131&PID_3519\RECEIVER";
         let xusb = r"USB\VID_4131&PID_3519&MI_00\XUSB";
         let hid_function = r"USB\VID_4131&PID_3519&MI_01\HID";
@@ -391,9 +424,9 @@ mod tests {
             node(gyro, &[base], false, false, false),
             node(second_xusb, &[base], true, true, false),
         ];
-        let targets = [base, hid, xusb, keyboard, mouse, gyro, second_xusb];
-        assert_eq!(plan_gameinput(&all, |id| id == xusb).unwrap().unwrap(), targets);
-        assert_eq!(plan(xusb, &all).unwrap().unwrap(), targets);
+        assert!(plan_gameinput(&all, |id| id == xusb).is_err());
+        assert!(plan(xusb, &all).is_err());
+        assert_eq!(plan(xusb, &all[..5]).unwrap().unwrap(), [hid, xusb]);
     }
     #[test]
     fn gameinput_refuses_virtual_devices_and_multiple_physical_receivers() {

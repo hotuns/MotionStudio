@@ -20,6 +20,8 @@ pub struct RunConfig {
     #[serde(default = "enabled")]
     pub auto_hide: bool,
     #[serde(default)]
+    pub hide_target: Option<String>,
+    #[serde(default)]
     pub output_backend: crate::output::OutputBackend,
     #[serde(default)]
     pub gamepad_backend: crate::output::GamepadBackend,

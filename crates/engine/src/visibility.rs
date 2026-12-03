@@ -21,6 +21,15 @@ mod session;
 #[cfg(windows)]
 mod topology;
 #[cfg(windows)]
+pub use topology::controller_groups;
+#[cfg(windows)]
+pub fn hide_target_ready(path: &str, target: Option<&str>) -> bool {
+    if let Some(id) = target {
+        return matches!(topology::selected(&format!("pad-group:{id}"), None), Ok(Some(_)));
+    }
+    crate::sdl::is_gameinput_path(path) || matches!(topology::selected(path, None), Ok(Some(_)))
+}
+#[cfg(windows)]
 pub use session::{acquire, heartbeat, preparing, recover, release, run_helper, verify_outputs};
 
 /// Read-only inventory used to protect native ViGEm output created by this session.

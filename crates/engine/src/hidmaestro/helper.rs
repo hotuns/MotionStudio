@@ -209,7 +209,12 @@ pub(super) fn run(parent_pid: u32, token: &str, mode: HelperMode) -> Result<()> 
             {
                 bail!("HIDMaestro 仍有虚拟设备正在使用。请先关闭使用这些设备的软件，再卸载。");
             }
-            flexinput_hidmaestro::deploy::uninstall_driver()?;
+            if flexinput_hidmaestro::deploy::uninstall_driver().is_err() {
+                remove_registered_packages()?;
+                if flexinput_hidmaestro::deploy::uninstall_driver().is_err() {
+                    bail!("Windows 仍有 HIDMaestro 驱动包残留，请重启后重新检测。");
+                }
+            }
             pipe.send(&Reply::Ok)?;
             return Ok(());
         }
@@ -303,6 +308,88 @@ pub(super) fn run(parent_pid: u32, token: &str, mode: HelperMode) -> Result<()> 
         });
     }
     result
+}
+
+// Only for broken OEM registrations that FlexInput cannot identify by INF content.
+fn remove_registered_packages() -> Result<()> {
+    use std::{os::windows::ffi::OsStringExt, os::windows::process::CommandExt};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
+    }
+    let mut dir = [0u16; 512];
+    let len = unsafe { GetSystemDirectoryW(dir.as_mut_ptr(), dir.len() as u32) } as usize;
+    if len == 0 || len >= dir.len() {
+        bail!("Cannot locate Windows system directory");
+    }
+    let exe =
+        std::path::PathBuf::from(std::ffi::OsString::from_wide(&dir[..len])).join("pnputil.exe");
+    let run = |args: &[&str]| {
+        std::process::Command::new(&exe)
+            .creation_flags(0x08000000)
+            .args(args)
+            .output()
+    };
+    let enumerate = || -> Result<Vec<(bool, String)>> {
+        let output = run(&["/enum-drivers"])?;
+        if !output.status.success() {
+            bail!("Windows 无法枚举驱动包，请检查系统驱动存储。");
+        }
+        // Use only ASCII field values. Never pass a translated label or arbitrary
+        // output through a shell. Unknown formats must not select a package.
+        let text = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+        let mut packages = Vec::new();
+        for block in text.split("\n\n") {
+            let mut fields = block.lines().filter_map(|line| {
+                line.split_once(':')
+                    .map(|(_, v)| v.trim().to_ascii_lowercase())
+            });
+            let (Some(name), Some(original), Some(provider)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let Some(number) = name
+                .strip_prefix("oem")
+                .and_then(|s| s.strip_suffix(".inf"))
+            else {
+                continue;
+            };
+            if number.is_empty()
+                || !number.bytes().all(|b| b.is_ascii_digit())
+                || provider != "hidmaestro"
+            {
+                continue;
+            }
+            match original.as_str() {
+                "hidmaestro_xusb.inf" => packages.push((false, name)),
+                "hidmaestro.inf" => packages.push((true, name)),
+                _ => {}
+            }
+        }
+        packages.sort();
+        Ok(packages)
+    };
+    for package in enumerate()? {
+        if !enumerate()?.contains(&package) {
+            continue;
+        }
+        let result = run(&["/delete-driver", &package.1, "/uninstall"])?;
+        if result.status.code() == Some(3010) {
+            bail!("请重启 Windows 后重新检测 HIDMaestro，再继续操作。");
+        }
+        if !result.status.success() {
+            bail!(
+                "Windows could not remove {} ({}).",
+                package.1,
+                result.status
+            );
+        }
+    }
+    if !enumerate()?.is_empty() {
+        bail!("Windows 仍有 HIDMaestro 驱动包残留，请重启后重新检测。");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

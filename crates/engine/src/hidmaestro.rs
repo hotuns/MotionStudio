@@ -84,6 +84,10 @@ pub fn driver_status() -> (String, Option<String>) {
                     .into(),
             ),
         ),
+        DriverState::Complete if install::installed_inf_path().is_none() || install::installed_xusb_inf_path().is_none() => (
+            "partial".into(),
+            Some("检测到驱动目录，但无法识别 Windows 中的 OEM INF。可尝试卸载或卸载并重装。".into()),
+        ),
         DriverState::Complete => match check_versions() {
             Ok(()) => ("running".into(), None),
             Err(e) => ("incompatible".into(), Some(e.to_string())),

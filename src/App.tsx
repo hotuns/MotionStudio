@@ -60,6 +60,10 @@ type ActiveCapture = Capture | (Capture & {deviceId:number; restartCount:number;
 type CaptureRequest = Capture | Pick<GyroCapture,'kind'|'index'|'gyroField'>
   | Pick<GamepadCapture,'kind'|'index'|'wholeStick'|'outerRing'|'onGamepadInput'|'controlId'|'allowedInputs'>;
 
+function componentSettings(settings:Settings,path:string) {
+  return settings.hide_targets?.[path.toLowerCase()]==='off'?{...settings,auto_hide:false}:settings;
+}
+
 function suggestedDevicePath(devices: Snapshot['devices']) {
   const physical = devices.filter(device => device.origin === 'physical' && device.path && device.gamepad && !device.open_error);
   if (physical.length === 1) return physical[0].path;
@@ -91,6 +95,8 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [draft, setDraft] = useState<Entry | null>(null);
   const [page, setPage] = useState<StudioPage>('games');
+  const [hidePicker,setHidePicker]=useState<{path:string;groups:[string,string][];required:boolean}|null>(null);
+  const [hideChoice,setHideChoice]=useState('');
   const [guideOpen,setGuideOpen] = useState(false);
   const [guidePath,setGuidePath]=useState('');
   const [guideProfile,setGuideProfile]=useState('');
@@ -165,8 +171,8 @@ export default function App() {
 
   const native = '__TAURI_INTERNALS__' in window;
   const {components,checking:checkingComponents,error:componentError,refresh:refreshComponents}=useComponentStatus(native,page==='components'||wizardOpen||componentSetupOpen);
-  const setupPlan=useMemo(()=>componentPlan(workspace?.settings??{output_backend:'hid_maestro',auto_hide:true},draft?.profile.virtual_gamepad,components,componentRestarts),
-    [workspace?.settings,draft?.profile.virtual_gamepad,components,componentRestarts]);
+  const setupPlan=useMemo(()=>componentPlan(workspace?componentSettings(workspace.settings,devicePath):{output_backend:'hid_maestro',auto_hide:true},draft?.profile.virtual_gamepad,components,componentRestarts),
+    [workspace?.settings,devicePath,draft?.profile.virtual_gamepad,components,componentRestarts]);
   const componentRebootRequired=setupPlan.items.some(item=>item.status==='restart_required');
   useEffect(()=>{
     const kind=componentResult?.awaitingWindows;
@@ -217,7 +223,7 @@ export default function App() {
   const recommended=setupDevice?.gyro&&controllerModel(setupDevice)==='dualSense'?'dualsense':xboxId;
   const setupEntry=guideOpen?entries.find(item=>item.id===(guideProfile||recommended)):draft;
   const wizardPlan=guideOpen&&workspace
-    ?componentPlan(workspace.settings,setupEntry?.profile.virtual_gamepad,components,componentRestarts):setupPlan;
+    ?componentPlan(componentSettings(workspace.settings,setupDevice?.path??devicePath),setupEntry?.profile.virtual_gamepad,components,componentRestarts):setupPlan;
   const wizardReboot=wizardPlan.items.some(item=>item.status==='restart_required');
   const canRecordGyro = !!snapshot?.engine_ready && !!device?.gamepad && device.origin !== 'virtual' && !device.open_error && !waiting;
   const canCalibrate = !!status?.device?.gyro && status.device.path===devicePath &&
@@ -619,6 +625,34 @@ export default function App() {
     return current;
   }
 
+  const promptedHideFault=useRef('');
+  useEffect(()=>{
+    if(status?.state!=='faulted'){promptedHideFault.current='';return;}
+    const message=status.message;
+    if(!native||busy||hidePicker||!devicePath||promptedHideFault.current===message||
+      !/此 GameInput 接口|隐藏目标已断开|所选接口没有可定位/.test(message))return;
+    promptedHideFault.current=message;
+    void run(()=>pickHideTarget(devicePath,true));
+  },[native,busy,hidePicker,devicePath,status?.state,status?.message,run]);
+
+  async function pickHideTarget(path:string,required=false) {
+    const groups=await invoke<[string,string][]>('hide_controller_groups');
+    const stored=workspace?.settings.hide_targets?.[path.toLowerCase()];
+    setHideChoice(stored==='off'||groups.some(([id])=>id===stored)?stored!:'');
+    setHidePicker({path,groups,required});
+  }
+
+  async function saveHideTarget() {
+    if(!hidePicker)return;
+    const targets={...workspace?.settings.hide_targets};
+    const key=hidePicker.path.toLowerCase();
+    if(hideChoice)targets[key]=hideChoice;
+    else delete targets[key];
+    await changeSettings({hide_targets:targets});
+    setHidePicker(null);
+    notify('隐藏目标已保存，下次启动映射时生效。');
+  }
+
   async function startMapping(emit: boolean, remember = true, selection?:{entry:Entry;path:string}) {
     let entry=selection?.entry??draft;
     if (!entry) return false;
@@ -641,7 +675,7 @@ export default function App() {
     if (emit) {
       let current=components;
       if(!current||setupPlan.issues.length)current=await refreshComponents().catch(()=>null);
-      if(componentPlan(workspace!.settings,entry.profile.virtual_gamepad,current,componentRestarts).blocking.length) {
+      if(componentPlan(componentSettings(workspace!.settings,path),entry.profile.virtual_gamepad,current,componentRestarts).blocking.length) {
         if(switching&&!selection)setDraft(structuredClone(entry));
         if(wizardOpen)setSetupStep(2);
         else setComponentSetupOpen(true);
@@ -658,6 +692,13 @@ export default function App() {
     const configured = emit || switching ? entry.profile : saved?.profile ?? entry.profile;
     if (emit && configured.gyro.enabled && input && !input.gyro) {
       throw new Error('当前接口没有体感，请在「设备与输入」选择支持体感的接口，或关闭配置的体感。');
+    }
+    if(emit&&native&&settingsBefore?.auto_hide){
+      const target=settingsBefore.hide_targets?.[path.toLowerCase()];
+      if(target!=='off'&&!await invoke<boolean>('hide_target_ready',{path,target:target??null})){
+        await pickHideTarget(path,true);
+        return false;
+      }
     }
     if (emit && dirty) await saveDraft();
     const settings = await invoke<Settings>('start_mapping', { id: entry.id, devicePath:path, emit, remember:remember||switching });
@@ -1091,7 +1132,7 @@ export default function App() {
     });
   }
 
-  function uninstallComponent({kind,method}:ComponentRemoval) {
+  function uninstallComponent({kind,method}:ComponentRemoval,reinstall=false) {
     if(active||checkingComponents||componentRestarts.includes(kind))return;
     void run(async()=>{
       setUninstallingComponent(kind);
@@ -1119,6 +1160,17 @@ export default function App() {
               throw new Error(`卸载程序已结束，但仍检测到 ${componentNames[kind]}。请重启 Windows 后重新检测。`);
             } else {
               message=`已卸载 ${componentNames[kind]}`;
+              if(reinstall&&kind==='hidmaestro'){
+                setUninstallingComponent(null);
+                setInstallingComponent(kind);
+                const installed=await invoke<DriverResult>('install_component',{kind});
+                if(installed.rebootRequired)requireComponentRestart(kind);
+                const after=await refreshComponents();
+                if(installed.cancelled)message='旧驱动已卸载，已取消重新安装。';
+                else if(installed.rebootRequired)message='安装完成，请重启 Windows 后使用';
+                else if(after.hidmaestro?.status!=='running')throw new Error(after.hidmaestro?.error||'重装后驱动未就绪，请重新检测。');
+                else message='HIDMaestro 已重新安装并就绪。';
+              }
             }
           }
         }
@@ -1129,6 +1181,7 @@ export default function App() {
         setComponentResult({message:String(error),error:true});
       } finally {
         setUninstallingComponent(null);
+        setInstallingComponent(null);
       }
     });
   }
@@ -1330,6 +1383,8 @@ export default function App() {
         onIoRates={io_rates => void run(() => changeSettings({io_rates}), '输入与输出频率已保存')}
         gamepadBackend={workspace.settings.gamepad_backend??'vigem'}
         onGamepadBackend={backend=>void run(()=>changeSettings({gamepad_backend:backend}),'虚拟手柄后端已保存，下次开始映射时生效')}
+        hideInput={device?.name} manualHide={workspace.settings.hide_targets?.[devicePath.toLowerCase()]}
+        onHideTarget={()=>void run(()=>pickHideTarget(devicePath))}
         autoHide={workspace.settings.auto_hide !== false}
         onAutoHide={enabled => void run(() => changeSettings({auto_hide: enabled}), '自动隐藏设置已保存，下次开始映射时生效')}
         onBackend={backend => void run(() => changeSettings({output_backend: backend}), '输出后端已保存，下次开始映射时生效')}
@@ -1368,6 +1423,24 @@ export default function App() {
     }}/>}
     {sharedImport && <ProfileShareDialog games={games} initialGame={sharedImport.gameId} community={sharedImport.community} onClose={() => setSharedImport(null)}
       onImport={importSharedProfile} onImportGame={importSharedGame}/>}
+    {hidePicker&&<Dialog title="选择要隐藏的实体手柄" onClose={()=>{if(!busy)setHidePicker(null);}}
+      actions={<>
+        <button type="button" className="secondary-btn" disabled={busy} onClick={()=>void run(()=>pickHideTarget(hidePicker.path,hidePicker.required))}>重新检测</button>
+        <button type="button" className="primary-btn" disabled={busy||(!hideChoice&&hidePicker.required)} onClick={()=>void run(saveHideTarget)}>保存选择</button>
+      </>}>
+      {hidePicker.required&&<p role="alert">无法确认当前输入对应的实体手柄。请选择后保存，再启动映射。</p>}
+      <p>只隐藏所选手柄的游戏接口。选择会按输入路径记住，换手柄或更换接收器后请核对。</p>
+      <div style={{display:'grid',gap:10}}>
+        {!hidePicker.required&&<label><input type="radio" name="hideTarget" checked={!hideChoice} onChange={()=>setHideChoice('')}/> 自动匹配当前手柄</label>}
+        {hidePicker.groups.map(([id,name])=><label key={id} style={{overflowWrap:'anywhere'}}>
+          <input type="radio" name="hideTarget" checked={hideChoice===id} onChange={()=>setHideChoice(id)}/> <strong translate="no">{name}</strong>
+          {hidePicker.groups.length===1&&<small> · 请确认这是当前手柄</small>}
+          {hidePicker.groups.filter(([,label])=>label===name).length>1&&<small style={{display:'block',marginLeft:24}} translate="no">{id}</small>}
+        </label>)}
+        <label><input type="radio" name="hideTarget" checked={hideChoice==='off'} onChange={()=>setHideChoice('off')}/> 此输入不隐藏手柄（游戏可能收到重复输入）</label>
+      </div>
+      {!hidePicker.groups.length&&<p>没有找到可安全隐藏的实体手柄。请检查连接，或在组件管理中关闭自动隐藏。</p>}
+    </Dialog>}
     {tomlImport && <Dialog title="导入 TOML 配置" onClose={()=>{if(!busy)setTomlImport(null);}} error={dialogError}
       onSubmit={()=>void run(async()=>{
         const entry = await invoke<Entry>('import_profile',{content:tomlImport.content,...importDestination(targetGame,newGameName)});

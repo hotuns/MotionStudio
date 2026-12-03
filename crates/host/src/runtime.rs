@@ -862,14 +862,15 @@ impl Runtime {
         let config = self.config.as_ref().context("Missing configuration")?;
         let path = config.device_path.clone();
         let auto_hide = config.emit && config.auto_hide;
-        let gameinput_hide = auto_hide && is_gameinput_path(&path);
+        let manual = config.hide_target.as_ref().map(|id| format!("pad-group:{id}"));
+        let gameinput_hide = auto_hide && manual.is_none() && is_gameinput_path(&path);
         let passthrough = config.emit && config.profile.has_sensor_passthrough();
         let require_gyro = config.emit && (config.profile.gyro.enabled || passthrough);
         let require_accel =
             config.emit && (passthrough || (config.profile.gyro.enabled && config.profile.gyro.needs_accel()));
         // A PnP path can be authorized before SDL opens the pad. GameInput
         // exposes its Windows container only through the live SDL handle.
-        if auto_hide && !gameinput_hide && !self.acquire_visibility(&path, None) {
+        if auto_hide && manual.is_none() && !gameinput_hide && !self.acquire_visibility(&path, None) {
             return Ok(());
         }
         let selected = self
@@ -925,6 +926,9 @@ impl Runtime {
                 "当前体感设置需要加速度计，请选择支持的接口或关闭依赖重力的功能".into();
             self.next_discovery = Instant::now() + Duration::from_secs(2);
             return Ok(());
+        }
+        if let Some(target) = manual.filter(|_| auto_hide) {
+            if !self.acquire_visibility(&target, None) { return Ok(()); }
         }
         if gameinput_hide && !self.acquire_visibility(&path, device.gameinput_container.as_deref()) {
             return Ok(());
@@ -1192,6 +1196,7 @@ impl Runtime {
                                 device_path,
                                 emit: false,
                                 auto_hide: false,
+                                hide_target: None,
                                 output_backend: Default::default(),
                                 gamepad_backend: Default::default(),
                                 mouse_display_sync: false,
@@ -3475,6 +3480,7 @@ mod tests {
             device_path: "physical#MI_02".into(),
             emit: false,
             auto_hide: false,
+            hide_target: None,
             output_backend: Default::default(),
             gamepad_backend: Default::default(),
             mouse_display_sync: false,

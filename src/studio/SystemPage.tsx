@@ -19,7 +19,7 @@ type Props = {
   onInstall: (kind: InstallableComponent) => void;
   onRepairHidHide: () => void;
   repairingHidHide: boolean;
-  onUninstall: (removal: ComponentRemoval) => void;
+  onUninstall: (removal: ComponentRemoval, reinstall?:boolean) => void;
   uninstalling: ComponentKind | null;
   componentResult: ComponentResult | null;
   checkError: string | null;
@@ -39,6 +39,7 @@ type Props = {
   ioRates: IoRates;
   onIoRates: (rates: IoRates) => void;
   autoHide: boolean;
+  hideInput?:string;manualHide?:string;onHideTarget:()=>void;
   onAutoHide: (enabled: boolean) => void;
   onOpen: (location: string) => void;
   onComponent: (action: ComponentAction, id?: string, xinput?: boolean) => void;
@@ -128,7 +129,7 @@ export function SystemPage(props: Props) {
             </button>}
             {method&&<button type="button" className="secondary-btn" disabled={maintenanceBlocked||props.outputActive||pendingRestart}
               aria-label={t('卸载 {0}').replace('{0}',componentNames[kind])} onClick={()=>setRemoval({kind,method})}>
-              {props.uninstalling===kind?'正在处理…':method==='windows'?'在 Windows 中卸载':'卸载'}
+              {props.uninstalling===kind?'正在处理…':method==='windows'?'在 Windows 中卸载':kind==='hidmaestro'?'卸载 / 重装':'卸载'}
             </button>}
           </div>
         </div>;
@@ -149,10 +150,14 @@ export function SystemPage(props: Props) {
               disabled={busy || props.outputActive} onChange={event => props.onAutoHide(event.target.checked)}/>
             映射时自动隐藏实体手柄
           </label>
-          <p>避免重复输入。使用可定位的 XInput USB 接收器时，按整只接收器隐藏。停止映射后撤销本次新增的隐藏规则。</p>
+          <p>停止映射后撤销本次新增的隐藏规则。</p>
         </div>
         <button type="button" className="secondary-btn" onClick={props.onDevices}>查看设备与输入</button>
       </div>
+      {props.autoHide&&<div className={styles.settingRow}>
+        <div><strong>隐藏目标</strong><p><span translate="no">{props.hideInput}</span> · {props.manualHide==='off'?'此输入不隐藏':props.manualHide?'已手动关联':'自动匹配当前手柄'}</p></div>
+        <button type="button" className="secondary-btn" disabled={busy||!props.hideInput||!!visibility?.requested} onClick={props.onHideTarget}>选择实体手柄</button>
+      </div>}
       {props.autoHide && components?.hidhide.status === 'missing' && <p className={styles.notice}>请先安装 HidHide；自动隐藏未就绪时不会开始输出。也可以停止后关闭此设置，自行管理设备隐藏。</p>}
       {visibility?.active && <p role="status">实体手柄已隐藏 · 映射会话管理中</p>}
       {visibility?.error && <p className={styles.error} role="alert">{visibility.error}</p>}
@@ -263,12 +268,16 @@ export function SystemPage(props: Props) {
     {showOutput&&<VirtualOutputStatus status={snapshot?.status} onClose={()=>setShowOutput(false)} onOpenLegacy={()=>props.onOpen('gamepads')}/>}
     {removal&&<Dialog title={t('卸载 {0}？').replace('{0}',componentNames[removal.kind])} onClose={()=>setRemoval(null)} actions={<>
       <button type="button" className="secondary-btn" autoFocus onClick={()=>setRemoval(null)}>取消</button>
+      {removal.kind==='hidmaestro'&&<button type="button" className="primary-btn"
+        disabled={maintenanceBlocked||props.outputActive||props.pendingRestart.includes(removal.kind)||components?.uninstallMethods?.[removal.kind]!==removal.method}
+        onClick={()=>{props.onUninstall(removal,true);setRemoval(null);}}>卸载并重装</button>}
       <button type="button" className={removal.method==='windows'?'primary-btn':'danger-btn'}
         disabled={maintenanceBlocked||props.outputActive||props.pendingRestart.includes(removal.kind)||components?.uninstallMethods?.[removal.kind]!==removal.method}
         onClick={()=>{props.onUninstall(removal);setRemoval(null);}}>
         {removal.method==='windows'?'打开 Windows 已安装的应用':'确认卸载'}
       </button>
     </>}>
+      {removal.kind==='hidmaestro'&&<p>选择卸载并重装后，确认移除旧驱动才会安装内置版本。可能需要两次管理员授权。如果需要重启，请重启后再安装。</p>}
       <p>{removalImpact[removal.kind]}</p>
       {props.requiredComponents.some(item=>item.kind===removal.kind)&&<p><strong>当前配置需要此组件。</strong> 卸载后，请调整对应设置或重新安装，再启动映射。</p>}
       <p>这是系统共享驱动，其他使用它的软件也会受到影响。</p>

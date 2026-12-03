@@ -42,6 +42,8 @@ pub struct Settings {
     pub mouse_display_sync: bool,
     pub io_rates: crate::timing::IoRates,
     pub auto_hide: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hide_targets: BTreeMap<String, String>,
     pub overlay_enabled: bool,
     pub overlay_duration_ms: u32,
     // Retained for compatibility with settings saved by older versions.
@@ -76,6 +78,7 @@ impl Default for Settings {
             mouse_display_sync: false,
             io_rates: Default::default(),
             auto_hide: true,
+            hide_targets: BTreeMap::new(),
             overlay_enabled: true,
             overlay_duration_ms: 2500,
             overlay_position: OverlayPosition::default(),
@@ -420,6 +423,9 @@ impl Settings {
     pub fn validate(&self) -> Result<()> {
         if self.version != 1 {
             bail!("Unsupported settings version");
+        }
+        if self.hide_targets.iter().any(|(path,id)| path.is_empty() || path.len()>2048 || (id!="off" && !crate::visibility::policy::valid_physical_id(id))) {
+            bail!("Invalid controller hiding association");
         }
         self.io_rates.validate()?;
         self.validate_games()?;

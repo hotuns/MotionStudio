@@ -492,6 +492,14 @@ async fn save_settings(
     .await
 }
 #[tauri::command]
+async fn hide_target_ready(path: String, target: Option<String>) -> Result<bool, String> {
+    background(move || Ok(motion_core::visibility::hide_target_ready(&path, target.as_deref()))).await
+}
+#[tauri::command]
+async fn hide_controller_groups() -> Result<Vec<(String, String)>, String> {
+    background(|| Ok(motion_core::visibility::controller_groups())).await
+}
+#[tauri::command]
 async fn start_mapping(
     state: State<'_, AppState>,
     id: String,
@@ -528,6 +536,7 @@ async fn start_mapping(
             .cloned()
             .unwrap_or_default();
         let runtime_settings = state.settings.lock().unwrap().clone();
+        let hide_target = runtime_settings.hide_targets.get(&device_path.to_lowercase()).cloned();
         state.client.request(Command::Start {
             config: Box::new(RunConfig {
                 profile_id: id.clone(),
@@ -535,7 +544,8 @@ async fn start_mapping(
                 profile_file: state.store.profile_path(&id).map_err(text)?,
                 device_path: device_path.clone(),
                 emit,
-                auto_hide: runtime_settings.auto_hide,
+                auto_hide: runtime_settings.auto_hide && hide_target.as_deref()!=Some("off"),
+                hide_target: hide_target.filter(|id| id!="off"),
                 output_backend: runtime_settings.output_backend,
                 gamepad_backend: runtime_settings.gamepad_backend,
                 mouse_display_sync: runtime_settings.mouse_display_sync,
@@ -1019,6 +1029,8 @@ fn main() {
             export_profile,
             delete_profile,
             save_settings,
+            hide_target_ready,
+            hide_controller_groups,
             start_mapping,
             activate_profile,
             engine_action,
