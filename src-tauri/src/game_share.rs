@@ -232,6 +232,7 @@ mod tests {
     fn shares_the_whole_game_and_rebinds_rules_inside_each_imported_copy() {
         let home = tempfile::tempdir().unwrap();
         let store = Store::open(home.path().to_owned()).unwrap();
+        std::fs::write(store.profile_path("gyro").unwrap(), include_str!("../../examples/gyro-mouse.toml")).unwrap();
         let mut original = Game::new("game-a".into(), "Game".into());
         original.add("gyro");
         original.add("gamepad");

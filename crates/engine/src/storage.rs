@@ -30,7 +30,10 @@ pub enum SwitchTarget {
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub version: u32,
+    pub onboarding_pending: bool,
     pub selected_profile: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub device_profiles: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub games: Vec<crate::game_library::Game>,
     pub device_path: String,
@@ -63,7 +66,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: 1,
+            onboarding_pending: false,
             selected_profile: "gyro".into(),
+            device_profiles: BTreeMap::new(),
             games: Vec::new(),
             device_path: String::new(),
             output_backend: Default::default(),
@@ -183,9 +188,9 @@ impl Store {
         std::fs::create_dir_all(root.join("profiles"))?;
         let store = Self { root };
         // Seed only the first workspace. Removing all profiles later is intentional.
-        if !store.root.join("initialized").exists() {
+        let first_workspace = !store.root.join("initialized").try_exists()?;
+        if first_workspace {
             for (id, text) in [
-                ("gyro", include_str!("../../../examples/gyro-mouse.toml")),
                 (
                     "keyboard",
                     include_str!("../../../examples/keyboard-mouse.toml"),
@@ -194,8 +199,7 @@ impl Store {
                     "gamepad",
                     include_str!("../../../examples/native-gamepad.toml"),
                 ),
-                ("cursor", include_str!("../../../examples/cursor.toml")),
-                ("blank", include_str!("../../../examples/blank.toml")),
+                ("dualsense", include_str!("../../../examples/dualsense-passthrough.toml")),
             ] {
                 if !store.profile_path(id)?.exists() {
                     store.save(&ProfileEntry {
@@ -204,6 +208,34 @@ impl Store {
                     })?;
                 }
             }
+            if !store.root.join("settings.json").try_exists()? {
+                store.save_settings(&Settings {
+                    selected_profile: "gamepad".into(),
+                    onboarding_pending: true,
+                    ..Settings::default()
+                })?;
+            }
+        }
+        // Upgrade existing libraries once. The old "gamepad" entry is editable,
+        // so give the new Xbox preset its own ID on upgrade.
+        let marker = store.root.join("passthrough-presets-v1");
+        if !marker.try_exists()? {
+            if !first_workspace {
+                for (id, text) in [
+                    ("xbox-passthrough", include_str!("../../../examples/native-gamepad.toml")),
+                    ("dualsense", include_str!("../../../examples/dualsense-passthrough.toml")),
+                ] {
+                    if !store.profile_path(id)?.try_exists()? {
+                        store.save(&ProfileEntry { id: id.into(), profile: toml::from_str(text)? })?;
+                    }
+                }
+                if !store.root.join("settings.json").try_exists()? {
+                    store.save_settings(&Settings { selected_profile: "xbox-passthrough".into(), ..Settings::default() })?;
+                }
+            }
+            atomic_write(&marker, b"1")?;
+        }
+        if first_workspace {
             atomic_write(&store.root.join("initialized"), b"1")?;
         }
         Ok(store)
@@ -347,7 +379,9 @@ impl Store {
         let text = read_small(&self.root.join("settings.json.bak"))?;
         let mut settings: Settings = serde_json::from_str(&text)?;
         settings.validate()?;
-        let bytes = if self.reconcile_game_files(&mut settings)? {
+        let was_pending = settings.onboarding_pending;
+        settings.onboarding_pending = false;
+        let bytes = if self.reconcile_game_files(&mut settings)? || was_pending {
             serde_json::to_vec_pretty(&settings)?
         } else {
             text.into_bytes()

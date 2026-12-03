@@ -10,7 +10,7 @@ import {componentNames,componentStateNames,installedAppNames,removalImpact,type 
 export type ComponentAction = 'allow' | 'hide' | 'show' | 'restore';
 type Props = {
   softwareUpdate: ReactNode;
-  controllerOverlay?: ReactNode;
+  page: 'settings'|'components'|'output';
   components: ComponentStatus | null;
   snapshot: Snapshot | null;
   dataDir: string;
@@ -28,6 +28,7 @@ type Props = {
   onStop: () => void;
   onSetup: () => void;
   installationBlocked: boolean;
+  canPauseObservation: boolean;
   backend: OutputBackend;
   outputActive: boolean;
   onBackend: (backend: OutputBackend) => void;
@@ -86,43 +87,19 @@ export function SystemPage(props: Props) {
   const displaySync = snapshot?.status.mouse_display_sync;
   const [showOutput,setShowOutput]=useState(false);
   const [removal,setRemoval]=useState<ComponentRemoval|null>(null);
-  const maintenanceBlocked=busy || props.outputActive || props.installationBlocked;
+  const maintenanceBlocked=busy || (props.outputActive&&!props.canPauseObservation) || props.installationBlocked;
   const automaticBusy = !!visibility?.requested || !!visibility?.active;
   const {ioRates, onIoRates} = props;
   const outputFollowsPolling = ioRates.output_hz === 0;
   return <div className={styles.page}>
-    {props.softwareUpdate}
-    {props.controllerOverlay}
-    {snapshot?.status.state === 'faulted' && snapshot.status.message &&
+    {props.page==='settings'&&props.softwareUpdate}
+    {props.page==='settings'&&snapshot?.status.state === 'faulted' && snapshot.status.message &&
       <p className={styles.error} role="alert">{snapshot.status.message}</p>}
-    {snapshot && !snapshot.engine_ready && <div className={styles.notice} role="status">
+    {props.page==='settings'&&snapshot && !snapshot.engine_ready && <div className={styles.notice} role="status">
       <span>引擎离线</span>
       <button type="button" className="secondary-btn" disabled={busy} onClick={props.onRecover}>重启引擎</button>
     </div>}
-    <section className={styles.section}>
-      <div className={styles.heading}><h2>日常设置</h2></div>
-      <div className={styles.settingRow}>
-        <div>
-          <label className={styles.check}>
-            <input type="checkbox" aria-label="映射时自动隐藏实体手柄" checked={props.autoHide}
-              disabled={busy || props.outputActive} onChange={event => props.onAutoHide(event.target.checked)}/>
-            映射时自动隐藏实体手柄
-          </label>
-          <p>避免重复输入。使用可定位的 XInput USB 接收器时，按整只接收器隐藏。停止映射后撤销本次新增的隐藏规则。</p>
-        </div>
-        <button type="button" className="secondary-btn" onClick={props.onDevices}>查看设备与输入</button>
-      </div>
-      {props.autoHide && components?.hidhide.status === 'missing' && <p className={styles.notice}>请先安装 HidHide；自动隐藏未就绪时不会开始输出。也可以停止后关闭此设置，自行管理设备隐藏。</p>}
-      {visibility?.active && <p role="status">实体手柄已隐藏 · 映射会话管理中</p>}
-      {visibility?.error && <p className={styles.error} role="alert">{visibility.error}</p>}
-      {components?.error && <p className={styles.error} role="alert">{components.error}</p>}
-      {components?.inverse && <p className={styles.notice}>HidHide 正在使用反向应用列表，可在官方工具中调整。</p>}
-      <div className={styles.settingRow}>
-        <div><strong>游戏输出方式</strong><p>在游戏配置中选择键鼠或虚拟手柄。</p></div>
-        <button type="button" className="secondary-btn" onClick={props.onGameConfig}>设置当前游戏的输出</button>
-      </div>
-    </section>
-    <section className={styles.section}>
+    {props.page==='components'&&<section className={styles.section}>
       <div className={styles.heading}>
         <div><h2>组件管理</h2><p>安装或卸载虚拟输出和手柄隐藏所用的系统驱动。</p></div>
         <div className={styles.actions}><button type="button" className="primary-btn" disabled={busy} onClick={props.onSetup}>组件安装指引</button>
@@ -149,7 +126,7 @@ export function SystemPage(props: Props) {
             {!hidhide&&<button type="button" className="secondary-btn" onClick={() => kind==='usbip'?props.onOpen('usbip'):setShowOutput(true)}>
               {kind==='usbip'?'打开官方安装说明':'检查虚拟手柄'}
             </button>}
-            {method&&<button type="button" className="secondary-btn" disabled={maintenanceBlocked||pendingRestart}
+            {method&&<button type="button" className="secondary-btn" disabled={maintenanceBlocked||props.outputActive||pendingRestart}
               aria-label={t('卸载 {0}').replace('{0}',componentNames[kind])} onClick={()=>setRemoval({kind,method})}>
               {props.uninstalling===kind?'正在处理…':method==='windows'?'在 Windows 中卸载':'卸载'}
             </button>}
@@ -157,15 +134,35 @@ export function SystemPage(props: Props) {
         </div>;
       })}</div>
       {props.outputActive && <div className={styles.notice}>
-        <span>停止映射或观察后，可安装、修复或卸载组件。</span>
+        <span>{props.canPauseObservation?'安装或修复时会暂停输入观察，结束后自动恢复。卸载前请先停止观察。':'停止映射或观察后，可安装、修复或卸载组件。'}</span>
         <button type="button" className="secondary-btn" disabled={busy} onClick={props.onStop}>停止映射或观察</button>
       </div>}
       {props.checkError&&<p className={styles.error} role="alert">{props.checkError}</p>}
       {props.componentResult&&<p className={props.componentResult.error?styles.error:styles.notice} role={props.componentResult.error?'alert':'status'}>{props.componentResult.message}</p>}
-    </section>
-    <div className={styles.advancedHeading}><h2>高级设置</h2><p>按需调整输出实现、设备隐藏和诊断工具。</p></div>
-    <details className={styles.advanced}>
-      <summary><strong>输出后端</strong><span>键鼠与虚拟手柄 · 显示同步</span></summary>
+    </section>}
+    {props.page==='components'&&<section className={styles.section}>
+      <div className={styles.heading}><h2>手柄隐藏</h2></div>
+      <div className={styles.settingRow}>
+        <div>
+          <label className={styles.check}>
+            <input type="checkbox" aria-label="映射时自动隐藏实体手柄" checked={props.autoHide}
+              disabled={busy || props.outputActive} onChange={event => props.onAutoHide(event.target.checked)}/>
+            映射时自动隐藏实体手柄
+          </label>
+          <p>避免重复输入。使用可定位的 XInput USB 接收器时，按整只接收器隐藏。停止映射后撤销本次新增的隐藏规则。</p>
+        </div>
+        <button type="button" className="secondary-btn" onClick={props.onDevices}>查看设备与输入</button>
+      </div>
+      {props.autoHide && components?.hidhide.status === 'missing' && <p className={styles.notice}>请先安装 HidHide；自动隐藏未就绪时不会开始输出。也可以停止后关闭此设置，自行管理设备隐藏。</p>}
+      {visibility?.active && <p role="status">实体手柄已隐藏 · 映射会话管理中</p>}
+      {visibility?.error && <p className={styles.error} role="alert">{visibility.error}</p>}
+      {components?.error && <p className={styles.error} role="alert">{components.error}</p>}
+      {components?.inverse && <p className={styles.notice}>HidHide 正在使用反向应用列表，可在官方工具中调整。</p>}
+    </section>}
+    {props.page==='output'&&<section className={styles.section}>
+      <div className={styles.heading}><h2>全局输出</h2>
+        <button type="button" className="secondary-btn" onClick={props.onGameConfig}>设置当前游戏的输出</button>
+      </div>
       <div className={styles.detailsBody}>
         <p>此设置保存在本机，所有游戏配置共用。</p>
         <SettingField label="键鼠输出后端"><div className={styles.field}><SettingLabel label="键鼠输出后端" htmlFor={keyMouseBackendId}/>
@@ -217,8 +214,8 @@ export function SystemPage(props: Props) {
         <p>当前虚拟手柄：{snapshot?.status.output_gamepad?<span translate="no">{gamepadNames[snapshot.status.output_gamepad.target]} · {snapshot.status.output_gamepad.backend==='usb_ip'?'USB/IP':snapshot.status.output_gamepad.backend==='vigem'?'ViGEm':'HIDMaestro'}</span>:'当前没有运行中的虚拟手柄输出'}</p>
         <p>游戏是否接受虚拟设备仍取决于游戏本身，HID 输出不能保证通过反作弊检查。</p>
       </div>
-    </details>
-    <details className={styles.advanced}>
+    </section>}
+    {props.page==='components'&&<details className={styles.advanced}>
       <summary><strong>手动管理隐藏规则</strong><span>HidHide 权限与设备接口</span></summary>
       <div className={styles.detailsBody}>
         <div className={styles.heading}>
@@ -247,9 +244,9 @@ export function SystemPage(props: Props) {
           <button type="button" className="secondary-btn" disabled={busy || props.outputActive || !!visibility?.requested || (!components?.managedCount && !visibility?.error && !visibility?.active)} onClick={() => props.onComponent('restore')}>恢复本应用的隐藏规则</button>
         </div>
       </div>
-    </details>
-    <details className={styles.advanced}>
-      <summary><strong>运行与恢复</strong><span>{snapshot?.engine_ready ? '引擎已连接' : '引擎离线'}</span></summary>
+    </details>}
+    {props.page==='settings'&&<section className={styles.section}>
+      <div className={styles.heading}><h2>运行与恢复</h2><span>{snapshot?.engine_ready ? '引擎已连接' : '引擎离线'}</span></div>
       <div className={styles.detailsBody}>
         <p>引擎异常退出后会恢复到待机。</p>
         <div className={styles.actions}>
@@ -262,12 +259,12 @@ export function SystemPage(props: Props) {
         <code className={styles.path}>{props.dataDir}</code>
         <details><summary>最近诊断记录</summary><pre>{snapshot?.logs.join('\n') || '暂无错误记录。'}</pre></details>
       </div>
-    </details>
+    </section>}
     {showOutput&&<VirtualOutputStatus status={snapshot?.status} onClose={()=>setShowOutput(false)} onOpenLegacy={()=>props.onOpen('gamepads')}/>}
     {removal&&<Dialog title={t('卸载 {0}？').replace('{0}',componentNames[removal.kind])} onClose={()=>setRemoval(null)} actions={<>
       <button type="button" className="secondary-btn" autoFocus onClick={()=>setRemoval(null)}>取消</button>
       <button type="button" className={removal.method==='windows'?'primary-btn':'danger-btn'}
-        disabled={maintenanceBlocked||props.pendingRestart.includes(removal.kind)||components?.uninstallMethods?.[removal.kind]!==removal.method}
+        disabled={maintenanceBlocked||props.outputActive||props.pendingRestart.includes(removal.kind)||components?.uninstallMethods?.[removal.kind]!==removal.method}
         onClick={()=>{props.onUninstall(removal);setRemoval(null);}}>
         {removal.method==='windows'?'打开 Windows 已安装的应用':'确认卸载'}
       </button>

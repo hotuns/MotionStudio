@@ -1,4 +1,9 @@
 {
+  "Xbox 直通": "Xbox passthrough",
+  "DualSense（PS5）直通": "DualSense (PS5) passthrough",
+  "将按键、摇杆和扳机原样映射到虚拟 Xbox 360 手柄。": "Pass buttons, sticks and triggers through to a virtual Xbox 360 controller.",
+  "透传按键、摇杆、扳机、触摸板和体感，并回传 DualSense 原生反馈。": "Pass through buttons, sticks, triggers, touchpad and motion, and forward native DualSense feedback.",
+  "粘贴好友分享的单份或整组配置码。": "Paste a shared code for a single profile or an entire game.",
   "要添加手柄输出，请先在游戏配置页头选择虚拟手柄。": "Choose a virtual controller at the top of the game profile to add controller outputs.",
   "动作输出": "Action outputs",
   "摇杆与扳机行程": "Analog sticks and triggers",

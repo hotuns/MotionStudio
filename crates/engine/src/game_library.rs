@@ -143,6 +143,7 @@ impl Settings {
     }
 
     pub fn forget_profile(&mut self, id: &str) {
+        self.device_profiles.retain(|_, profile| profile != id);
         let mut replacement = None;
         if let Some(game) = self.games.iter_mut().find(|game| game.contains(id)) {
             game.remove(id);

@@ -23,12 +23,12 @@ type Props = {
 };
 
 const tools: {page: StudioPage; tab?: GameTab; icon: StudioIconName; title: string; description: string}[] = [
-  {page:'games', tab:'actions', icon:'keybinds', title:'游戏配置', description:'设置按键、摇杆和游戏动作'},
-  {page:'games', tab:'motion', icon:'gyro', title:'调校体感', description:'调整方向、灵敏度和防抖'},
-  {page:'controllerStatus', icon:'controllerStatus', title:'设备与输入', description:'查看输入与校准'},
-  {page:'profiles', icon:'profiles', title:'配置库', description:'管理、导入游戏配置'},
-  {page:'switching', icon:'refresh', title:'自动切换', description:'设置配置切换规则'},
-  {page:'settings', icon:'settings', title:'设置与组件', description:'软件偏好、驱动与输出'},
+  {page:'games', tab:'actions', icon:'keybinds', title:'配置编辑', description:'改键位、调摇杆和扳机'},
+  {page:'games', tab:'motion', icon:'gyro', title:'调校体感', description:'调体感灵敏度、方向和防抖'},
+  {page:'controllerStatus', icon:'controllerStatus', title:'设备与输入', description:'测按键、看陀螺仪和校准'},
+  {page:'profiles', icon:'profiles', title:'配置库', description:'切换、导入或分享配置'},
+  {page:'switching', icon:'refresh', title:'自动切换', description:'按游戏窗口自动切配置'},
+  {page:'components', icon:'settings', title:'组件管理', description:'驱动安装、卸载与手柄隐藏'},
 ];
 
 export function StudioOverview({ profile, device, status, deviceCount, guideStep, onGuideStepChange, onNavigate, componentPlan, onOpenComponents }: Props) {
@@ -80,7 +80,7 @@ export function StudioOverview({ profile, device, status, deviceCount, guideStep
             <span className={styles.deviceState} data-live={!!live} data-error={!!device.open_error}>
               <i aria-hidden="true" />
               {device.open_error ? '接口不可用' : device.origin === 'virtual' ? '虚拟设备'
-                : live?.ui_navigation ? '手柄操作中' : live ? '输入监测中' : '输入未开始'}
+                : live?.ui_navigation ? '手柄操作中' : live ? '输入监测中' : '未开启监测'}
             </span>
           </div>
           {device.open_error && <p className={styles.error}>{device.open_error}</p>}
@@ -89,13 +89,13 @@ export function StudioOverview({ profile, device, status, deviceCount, guideStep
             {pressed.length ? <>
               {pressed.slice(0, 8).map(button => <span key={button}>{labels[button] ?? button}</span>)}
               {pressed.length > 8 && <span>+{pressed.length - 8}</span>}
-            </> : <p>{live ? '按下按键或转动摇杆，查看实时反馈。'
-              : '在「设备与输入」开始观察，查看实时读数。'}</p>}
+            </> : <p>{live ? '随便按几个键或推推摇杆，看看实时反馈。'
+              : '去「设备与输入」开启监测，就能看到实时按键反馈。'}</p>}
           </div>
           <details className={styles.telemetry}>
-            <summary>查看采样数据</summary>
-            {live?.ui_navigation ? <p className={styles.sensorHint}>手柄操作模式仅预览按键和摇杆。</p> : <dl className={styles.readout}>
-              <div><dt>体感事件</dt><dd>{sensorLive?.stats.gyro_hz ? Math.round(sensorLive.stats.gyro_hz) : '—'}<small>Hz</small></dd></div>
+            <summary>查看陀螺仪实时数据</summary>
+            {live?.ui_navigation ? <p className={styles.sensorHint}>手柄操控界面时只显示按键和摇杆。</p> : <dl className={styles.readout}>
+              <div><dt>陀螺仪频率</dt><dd>{sensorLive?.stats.gyro_hz ? Math.round(sensorLive.stats.gyro_hz) : '—'}<small>Hz</small></dd></div>
               {['X', 'Y', 'Z'].map((axis, i) => <div key={axis}>
                 <dt>陀螺仪 {axis}</dt><dd>{sensorLive?.gyro[i].toFixed(1) ?? '—'}<small>°/s</small></dd>
               </div>)}
@@ -104,8 +104,8 @@ export function StudioOverview({ profile, device, status, deviceCount, guideStep
         </> : <div className={styles.emptyState}>
           <div className={styles.emptyIcon}><StudioIcon name="controllerStatus" size={40} /></div>
           <h3>{deviceCount ? '选择映射使用的手柄' : '等待手柄连接'}</h3>
-          <p>{deviceCount ? '在设备页选择手柄接口并检查输入。'
-            : '连接手柄或 2.4G 接收器，然后检查设备与输入。'}</p>
+          <p>{deviceCount ? '去「设备与输入」挑一个手柄接口，测一下按键和体感。'
+            : '插上手柄、连好蓝牙或 2.4G 接收器，再去「设备与输入」看看。'}</p>
           <button type="button" className="secondary-btn" onClick={() => onNavigate('controllerStatus')}>设备与输入</button>
         </div>}
       </section>
@@ -123,7 +123,7 @@ export function StudioOverview({ profile, device, status, deviceCount, guideStep
           {profile ? <dl className={styles.profileValues}>
             <div><dt><StudioIcon name={profile.virtual_gamepad === 'none' ? 'keybinds' : 'games'} size={14} /><span>输出方式</span></dt><dd>{output}</dd></div>
             <div><dt><StudioIcon name="gyro" size={14} /><span>体感控制</span></dt><dd>{gyroMode}</dd></div>
-          </dl> : <p className={styles.profileHint}>从配置库选择配置，或新建自己的游戏配置。</p>}
+          </dl> : <p className={styles.profileHint}>去配置库挑一套现成的，或者新建你自己的配置。</p>}
           {session && status?.profile_name && <p className={styles.sessionNote}>
             <span>会话配置</span><strong translate="no">{status.profile_name}</strong>
           </p>}

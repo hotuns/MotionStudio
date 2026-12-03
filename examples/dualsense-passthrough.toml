@@ -1,0 +1,19 @@
+schema_version = 1
+name = "DualSense（PS5）直通"
+virtual_gamepad = "dualsense"
+stick_deadzone = 0.0
+
+[gyro]
+enabled = true
+activation = "always"
+output = "dualsense_imu"
+
+[touchpad]
+passthrough = true
+
+[feedback]
+rumble_enabled = false
+lightbar_enabled = true
+dualsense_triggers = true
+dualsense_bt_haptics = true
+dualsense_speaker = true

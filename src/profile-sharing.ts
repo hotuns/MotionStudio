@@ -3,6 +3,7 @@ import type {GamepadTarget, Profile} from './types';
 const catalogRoot = 'https://raw.githubusercontent.com/hotuns/MotionStudio/main/community-configs/';
 const maxBytes = 512 * 1024;
 export const gameCodePrefix = 'MSG1.';
+export const communityProfilesEnabled = false;
 const maxGameBytes = 8 * 1024 * 1024;
 export const maxShareCodeLength = gameCodePrefix.length + Math.ceil((maxGameBytes + maxGameBytes / 512) * 4 / 3);
 

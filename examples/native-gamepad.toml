@@ -1,9 +1,8 @@
 # 标准按键、方向键、双摇杆和双扳机会填入动作表，可以逐项编辑。
-# 输出需要 ViGEmBus。可将目标改为 "dualshock_4"。
 schema_version = 1
-name = "虚拟 Xbox 360"
+name = "Xbox 直通"
 virtual_gamepad = "xbox_360"
-stick_deadzone = 0.12
+stick_deadzone = 0.0
 
 [gyro]
 enabled = false

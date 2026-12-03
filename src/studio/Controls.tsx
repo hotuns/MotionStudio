@@ -99,6 +99,7 @@ export function Dialog({ title, onClose, onSubmit, actions, children, descriptio
   const titleId = useId();
   useLayoutEffect(() => {
     const dialog=ref.current;if(!dialog)return;
+    const opener=document.activeElement;
     if(!dialog.open)dialog.showModal();
     if(document.documentElement.dataset.gamepad==='on'){
       const body=dialog.querySelector('[data-pad-zone="dialog-body"]');
@@ -107,6 +108,11 @@ export function Dialog({ title, onClose, onSubmit, actions, children, descriptio
         target?.focus();
       }
     }
+    return ()=>{
+      if(!dialog.open)return;
+      dialog.close();
+      if(document.documentElement.dataset.gamepad==='on' && opener instanceof HTMLElement && opener.isConnected && !opener.matches(':disabled'))opener.focus({preventScroll:true});
+    };
   }, []);
   return <dialog className={[dialogStyles.dialog,className].filter(Boolean).join(' ')} ref={ref} aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}>
@@ -115,8 +121,8 @@ export function Dialog({ title, onClose, onSubmit, actions, children, descriptio
         <h2 id={titleId}>{title}</h2>
         <button type="button" className="ghost-btn" data-cancel-capture data-dialog-close onClick={onClose} aria-label="关闭"><StudioIcon name="close" size={17} /></button>
       </header>
+      <div data-pad-hints/>
       {description && <p>{description}</p>}
-      <p className="studio-pad-dialog-hint">方向移动 · A 确认／编辑 · B 返回 · LB／RB 切换区域</p>
       <div className={dialogStyles.body} data-pad-zone="dialog-body">
         {children}
         {error && <p className={dialogStyles.error} role="alert">{error}</p>}

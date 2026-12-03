@@ -1,6 +1,7 @@
 import {t} from '../i18n';
 import {componentNames,componentStateNames,type ComponentPlan,type InstallableComponent} from '../component-setup';
 import {Dialog} from './Controls';
+import {FirstRunSteps} from './FirstRun';
 import {StudioIcon} from './StudioIcon';
 import styles from './ComponentSetup.module.css';
 
@@ -18,19 +19,25 @@ export function ComponentSetupNotice({plan,checking,error,rebootRequired,blocked
 }
 
 type Props=StatusProps&{
+  wizard?:{back:()=>void;next:()=>void};
   profileName?:string;busy:boolean;outputActive:boolean;installing:InstallableComponent|null;
   result:{message:string;error:boolean}|null;
   onInstall:(kind:InstallableComponent)=>void;onInstallAll:()=>void;onRefresh:()=>void;onClose:()=>void;
   onRepairHidHide:()=>void;repairingHidHide:boolean;
   onSettings:()=>void;onUsbip:()=>void;onStop:()=>void;
 };
-export function ComponentSetup({plan,checking,error,rebootRequired,profileName,busy,outputActive,installing,result,onInstall,onInstallAll,onRefresh,onClose,onRepairHidHide,repairingHidHide,onSettings,onUsbip,onStop}:Props) {
+export function ComponentSetup({wizard,plan,checking,error,rebootRequired,profileName,busy,outputActive,installing,result,onInstall,onInstallAll,onRefresh,onClose,onRepairHidHide,repairingHidHide,onSettings,onUsbip,onStop}:Props) {
   const locked=busy||checking;
-  return <Dialog title="组件安装指引" className={styles.dialog} onClose={onClose} actions={<>
+  return <Dialog title={wizard?'欢迎使用 Motion Studio':'组件安装指引'} className={styles.dialog}
+    onClose={()=>{if(!busy)(wizard?.back??onClose)();}} actions={<>
+    {wizard&&<button type="button" className="ghost-btn" disabled={busy} onClick={onClose}>跳过向导</button>}
+    {wizard&&<button type="button" className="secondary-btn" disabled={busy} onClick={wizard.back}>上一步</button>}
     <button type="button" className="secondary-btn" disabled={locked} onClick={onRefresh}>重新检测组件</button>
-    <button type="button" className={plan.installable.length?'secondary-btn':'primary-btn'} disabled={busy} onClick={onClose}>{plan.ready&&!rebootRequired?'完成':'稍后设置'}</button>
+    {!wizard&&<button type="button" className={plan.installable.length?'secondary-btn':'primary-btn'} disabled={busy} onClick={onClose}>{plan.ready&&!rebootRequired?'完成':'稍后设置'}</button>}
+    {wizard&&!plan.installable.length&&<button type="button" className="primary-btn" disabled={locked||rebootRequired||!!plan.blocking.length||!plan.checked} onClick={wizard.next}>下一步</button>}
     {!!plan.installable.length&&<button type="button" className="primary-btn" disabled={locked||outputActive} onClick={onInstallAll}>{installing?t('正在安装：{0}').replace('{0}',componentNames[installing]):'一键安装所需组件'}</button>}
   </>}>
+    {wizard&&<FirstRunSteps step={2}/>}
     <div className={styles.intro}>
       <span className={styles.icon}><StudioIcon name="settings" size={26}/></span>
       <div><h3>{plan.ready&&!rebootRequired?'所需组件已就绪':'先准备组件，再开始映射'}</h3>
@@ -63,6 +70,6 @@ export function ComponentSetup({plan,checking,error,rebootRequired,profileName,b
     {!plan.items.length&&<p>当前输出方式无需额外安装组件，可以继续检查手柄输入和配置。</p>}
     {plan.ready&&!rebootRequired?<p className={styles.tip}>组件已就绪。连接手柄、选择配置后，可以启动映射。</p>
       :!!plan.installable.length&&<p className={styles.tip}>点击一键安装后，按 Windows 提示授权，软件会依次安装并检测所需组件。需要重启时会提示；取消授权后可以稍后继续。</p>}
-    <button type="button" className={styles.settings} disabled={busy} onClick={onSettings}>查看全部组件与输出设置<StudioIcon name="arrow" size={14}/></button>
+    <button type="button" className={styles.settings} disabled={busy} onClick={onSettings}>组件管理<StudioIcon name="arrow" size={14}/></button>
   </Dialog>;
 }

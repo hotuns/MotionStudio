@@ -14,8 +14,7 @@ fn interrupted_game_import_discards_only_uncommitted_profiles() {
     use motion_core::{game_library::Game, storage::{game_import_profile_ids, Settings}};
     let tmp = Sandbox::new();
     let store = Store::open(tmp.0.clone()).unwrap();
-    let current = Settings::default();
-    store.save_settings(&current).unwrap();
+    let current = store.settings().unwrap();
     let batch = uuid::Uuid::new_v4();
     let mut game = Game::new(batch.to_string(), "Imported".into());
     for id in game_import_profile_ids(batch, 2) { game.add(&id); }
@@ -29,7 +28,7 @@ fn interrupted_game_import_discards_only_uncommitted_profiles() {
     store.recover_game_import().unwrap();
     assert!(!first.exists() && !pending.exists());
     assert!(store.settings().unwrap().games.is_empty());
-    assert!(store.load("blank").is_ok());
+    assert!(store.load("gamepad").is_ok());
 
     // A backup failure occurs after writing both members and before committing the index.
     let backup = tmp.0.join("settings.json.bak");
@@ -76,6 +75,12 @@ fn game_rules_follow_the_running_profile_and_repair_deleted_members_on_restore()
     use motion_core::{game_library::Game, storage::Settings};
     let tmp = Sandbox::new();
     let store = Store::open(tmp.0.clone()).unwrap();
+    for (id, text) in [
+        ("gyro", include_str!("../../../examples/gyro-mouse.toml")),
+        ("blank", include_str!("../../../examples/blank.toml")),
+    ] {
+        std::fs::write(store.profile_path(id).unwrap(), text).unwrap();
+    }
     let original = std::fs::read(store.profile_path("keyboard").unwrap()).unwrap();
     let mut settings: Settings = serde_json::from_str(
         r#"{"selected_profile":"gyro","shortcut_profile":"cursor"}"#,
@@ -123,6 +128,7 @@ impl Drop for Sandbox {
 fn atomic_saves_keep_valid_backup_and_invalid_edits_are_rejected() {
     let tmp = Sandbox::new();
     let store = Store::open(tmp.0.clone()).unwrap();
+    std::fs::write(store.profile_path("gyro").unwrap(), include_str!("../../../examples/gyro-mouse.toml")).unwrap();
     let mut profile = store.load("gyro").unwrap();
     let original = profile.profile.name.clone();
     profile.profile.name = "重命名的游戏".into();

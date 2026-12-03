@@ -1,7 +1,8 @@
 import type { StudioIconName } from './StudioIcon';
 
 export const gameTabs = [
-  { id: 'actions', label: '动作映射', shortcut: '动作映射', icon: 'keybinds' },
+  { id: 'actions', label: '按键映射', shortcut: '按键映射', icon: 'keybinds' },
+  { id: 'gameActions', label: '游戏动作', shortcut: '游戏动作', icon: 'profiles' },
   { id: 'motion', label: '体感', shortcut: '体感调校', icon: 'gyro' },
   { id: 'sticks', label: '摇杆', shortcut: '摇杆设置', icon: 'games' },
   { id: 'triggers', label: '扳机', shortcut: '扳机设置', icon: 'controllerStatus' },

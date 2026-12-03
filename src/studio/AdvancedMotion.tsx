@@ -433,7 +433,7 @@ export function MotionOutputChoice({profile,update,vigemGamepad,disabled}: Props
   const help=profile.virtual_gamepad==='none'
     ?'在游戏配置页头选择虚拟手柄，即可使用右摇杆输出。'
     :isDs4&&!vigemGamepad
-    ?'请在「设置与组件」将虚拟手柄后端设为 ViGEm，再使用 DS4 传感器直通。'
+    ?'请在「全局输出」将虚拟手柄后端设为 ViGEm，再使用 DS4 传感器直通。'
     :!isDs4&&!isDualSense?'选择虚拟 DualSense（PS5）或使用 ViGEm 的虚拟 DualShock 4，即可直通六轴传感器。':undefined;
   return <SettingField label="体感输出" disabled={outputLocked}>
     <div className={settingStyles.row}><SettingLabel label="体感输出" htmlFor={id} help={help}/><select id={id} value={gyro.output}

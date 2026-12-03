@@ -33,6 +33,16 @@ dialog.dialog {
 }
 
 .steps svg { flex-shrink: 0; }
+.step { display:flex; align-items:center; justify-content:center; gap:6px; padding:8px 4px; color:var(--text-muted); font-size:12px; }
+.step[aria-current] { background:color-mix(in srgb,var(--accent) 12%,var(--bg-2)); color:var(--accent); border-radius:var(--control-radius); }
+.choice { display:flex; align-items:center; gap:14px; width:100%; text-align:start; padding:14px; background:var(--bg-1); color:var(--text-strong); border:1px solid var(--panel-border); border-radius:var(--section-radius); }
+.choice[aria-pressed="true"] { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 8%,var(--bg-2)); }
+.choice > svg { flex-shrink:0; }
+.choice > :nth-child(2) { flex:1; overflow-wrap:anywhere; }
+.choice small { display:block; margin-top:5px; color:var(--text-muted); }
+.choice b { color:var(--accent); font-size:12px; }
+.choice:disabled { opacity:.6; }
+.content h3 { margin:0; }
 .steps button:hover { background: var(--bg-btn-hover); }
 .steps button[aria-current='step'] {
   border-color: color-mix(in srgb, var(--accent) 25%, var(--border-1));

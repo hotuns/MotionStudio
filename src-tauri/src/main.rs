@@ -77,9 +77,15 @@ fn record_profile_use(state: &AppState, id: Option<&str>, device_path: Option<St
     state.switch_input_revision.fetch_add(1, std::sync::atomic::Ordering::Release);
     let mut current = state.settings.lock().map_err(text)?;
     let mut next = current.clone();
+    if !current.device_path.is_empty() && !current.selected_profile.is_empty() {
+        next.device_profiles.entry(current.device_path.to_lowercase())
+            .or_insert_with(|| current.selected_profile.clone());
+    }
     if let Some(id) = id {
         next.remember_manual_profile(id);
         next.selected_profile = id.into();
+        let path = device_path.as_deref().unwrap_or(&current.device_path);
+        if !path.is_empty() { next.device_profiles.insert(path.to_lowercase(), id.into()); }
     }
     if let Some(path) = device_path {
         next.device_path = path;
@@ -222,6 +228,7 @@ async fn create_profile(
             "shooter" => include_str!("../../examples/shooter.toml"),
             "adventure" => include_str!("../../examples/adventure.toml"),
             "gamepad" => include_str!("../../examples/native-gamepad.toml"),
+            "dualsense" => include_str!("../../examples/dualsense-passthrough.toml"),
             "gyro-gamepad" => include_str!("../../examples/gyro-gamepad.toml"),
             "cursor" => include_str!("../../examples/cursor.toml"),
             "blank" => include_str!("../../examples/blank.toml"),
@@ -444,6 +451,7 @@ async fn save_settings(
         settings.calibrations = current.calibrations.clone();
         settings.motion_calibrations = current.motion_calibrations.clone();
         settings.selected_profile = current.selected_profile.clone();
+        settings.device_profiles = current.device_profiles.clone();
         settings.games = current.games.clone();
         let running = state.client.snapshot.lock().map_err(text)?.status.profile_id.clone();
         let switching_changed = current.switching_history_changed(&settings, running.as_deref());
@@ -464,6 +472,7 @@ async fn save_settings(
             settings.calibrations = current.calibrations.clone();
             settings.motion_calibrations = current.motion_calibrations.clone();
             settings.selected_profile = current.selected_profile.clone();
+            settings.device_profiles = current.device_profiles.clone();
             settings.device_path = current.device_path.clone();
         }
         if let Err(error) = state.store.save_settings(&settings) {
@@ -489,10 +498,18 @@ async fn start_mapping(
     device_path: String,
     emit: bool,
     remember: Option<bool>,
+    resume_observation: Option<bool>,
 ) -> Result<Settings, String> {
     let state = state.inner().clone();
     background(move || {
         let _lock = state.operations.lock().map_err(text)?;
+        let resume = resume_observation.unwrap_or(false);
+        if resume {
+            let snapshot = state.client.snapshot.lock().map_err(text)?;
+            if emit || snapshot.status.state != "idle" || snapshot.status.ui_navigation {
+                return Err("当前输入状态已变化，请重新检测组件。".into());
+            }
+        }
         let entry = state.store.load(&id).map_err(text)?;
         let bias = state
             .settings
@@ -527,6 +544,9 @@ async fn start_mapping(
                 sensor_calibration,
             }),
         })?;
+        if resume {
+            return Ok(runtime_settings);
+        }
         record_profile_use(&state, remember.unwrap_or(true).then_some(id.as_str()), Some(device_path))
     })
     .await
@@ -574,6 +594,15 @@ async fn engine_action(state: State<'_, AppState>, action: String) -> Result<(),
         let _lock = state.operations.lock().map_err(text)?;
         match action.as_str() {
             "stop" => state.client.request(Command::Stop),
+            "pause_observation" => {
+                let snapshot = state.client.snapshot.lock().map_err(text)?;
+                let status = &snapshot.status;
+                if status.state != "observing" || status.emitting || status.binding_capture || status.ui_navigation {
+                    return Err("当前输入状态已变化，请重新检测组件。".into());
+                }
+                drop(snapshot);
+                state.client.request(Command::Stop)
+            }
             "scan" => state.client.request(Command::Scan),
             "calibrate" => state.client.request(Command::Calibrate),
             "recover" => state.client.restart(),

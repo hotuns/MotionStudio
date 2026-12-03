@@ -2,6 +2,7 @@ import {useId, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {t} from '../i18n';
 import type {CommunityProfile} from '../profile-sharing';
+import {communityProfilesEnabled} from '../profile-sharing';
 import {CommunityProfiles} from './CommunityProfiles';
 import {Dialog} from './Controls';
 import {OptionList} from './OptionPicker';
@@ -59,11 +60,11 @@ export function CurrentProfilePicker({profiles, games, value, disabled, onSelect
       <button type="button" className="secondary-btn" onClick={close}>取消选择</button>
       <button type="button" className="primary-btn" disabled={disabled} onClick={() => {close();onCreate(destination);}}>新建配置</button>
     </>}>
-      <div className={styles.sources} role="group" aria-label="配置来源">
+      {communityProfilesEnabled && <div className={styles.sources} role="group" aria-label="配置来源">
         <button type="button" className="secondary-btn" aria-pressed={view === 'local'} onClick={() => setView('local')}>本地配置</button>
         <button type="button" className="secondary-btn" aria-pressed={view === 'community'} onClick={() => setView('community')}>社区配置</button>
-      </div>
-      {view === 'local'
+      </div>}
+      {!communityProfilesEnabled || view === 'local'
         ? <div className={gameStyles.split}><GameGroups games={games} groups={byGame} value={browse} onChange={setBrowse}/>
           <div className={gameStyles.content}>
           {preferred && preferred.id !== value && <button type="button" className="secondary-btn" disabled={disabled}

@@ -39,8 +39,8 @@ export function QuickStartGuide({
   const selected = device?.gamepad && device.origin !== 'virtual' && !device.open_error ? device : undefined;
   const input = selected && live?.device?.path === selected.path ? live : undefined;
   const canPractice = input && !input.emitting && (input.state === 'observing' || input.state === 'navigating');
-  const observeHint = profile ? '在「设备与输入」开始观察，查看实时读数。'
-    : '先选择游戏配置，再到「设备与输入」开始观察。';
+  const observeHint = profile ? '先去「设备与输入」开启监测，就能看到实时按键反馈。'
+    : '先选一个游戏配置，再去「设备与输入」开启监测。';
 
   return <Dialog
     title="快速上手"
@@ -64,10 +64,10 @@ export function QuickStartGuide({
 
     {step === 'components' && <section className={styles.content} aria-label="准备组件">
       <div className={styles.readiness} role="status"><StudioIcon name="settings" size={21}/><div>
-        <strong>{componentPlan.ready?'所需组件已就绪':'先准备组件，再开始映射'}</strong>
+        <strong>{componentPlan.ready?'所需组件已就绪':'还差必要组件，装好就能开始映射'}</strong>
         <span translate="no">{componentPlan.items.map(item=>componentNames[item.kind]).join(' · ')}</span>
       </div></div>
-      <p>安装指引会按当前输出方式列出所需组件，显示安装状态，并提供安装入口。</p>
+      <p>根据你选的输出方式，这里会列出需要安装的驱动或组件，可以直接一键安装。</p>
       <button type="button" className="primary-btn" onClick={onOpenComponents}>组件安装指引<StudioIcon name="arrow" size={14}/></button>
     </section>}
 
@@ -77,14 +77,14 @@ export function QuickStartGuide({
         <div>
           {selected ? <>
             <strong translate="no">{selected.name}</strong>
-            <span data-live={!!input}>{input ? '输入监测中' : '输入未开始'}</span>
+            <span data-live={!!input}>{input ? '输入监测中' : '未开启监测'}</span>
           </> : <strong>请选择可用的实体手柄</strong>}
         </div>
       </div>
       {input ? <>
         <div className={styles.preview}><Controller device={selected} status={input} /></div>
-        {canPractice && <p>按下按键或转动摇杆，查看实时反馈。</p>}
-      </> : <p>{selected ? observeHint : '连接手柄后，点击重新检测。'}</p>}
+        {canPractice && <p>随便按几个键或推推摇杆，看看画面有没有反应。</p>}
+      </> : <p>{selected ? observeHint : '插上手柄或连上蓝牙后，点「重新检测」即可。'}</p>}
       <button type="button" className="secondary-btn" onClick={onOpenDevices}>
         设备与输入<StudioIcon name="arrow" size={14} />
       </button>
@@ -100,20 +100,20 @@ export function QuickStartGuide({
           </> : <strong>尚未选择配置</strong>}
         </div>
       </div>
-      <p>从配置库选择配置，或新建自己的游戏配置。</p>
+      <p>去配置库挑一套现成的，或者新建你自己的配置。</p>
       <button type="button" className="secondary-btn" onClick={onOpenProfiles}>
         配置库<StudioIcon name="arrow" size={14} />
       </button>
     </section>}
 
     {step === 'mapping' && <section className={styles.content} aria-label="启动映射">
-      <p>确认组件、手柄和配置后，点击顶栏的「启动映射」，再进入游戏。</p>
+      <p>组件、手柄和配置都备齐后，点右上角「启动映射」就能进游戏玩了。</p>
       <div className={styles.shortcut}>
         <kbd>F12</kbd><span>停止映射</span>
       </div>
-      <p>需要调整按键或摇杆时，打开游戏配置。</p>
+      <p>想改按键、摇杆或体感手感，随时进「配置编辑」调整。</p>
       <button type="button" className="secondary-btn" onClick={onOpenActions}>
-        游戏配置<StudioIcon name="arrow" size={14} />
+        配置编辑<StudioIcon name="arrow" size={14} />
       </button>
     </section>}
   </Dialog>;

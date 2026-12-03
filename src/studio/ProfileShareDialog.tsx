@@ -5,7 +5,7 @@ import {inputLabel, outputLabel, type Profile, type LibraryGame} from '../types'
 import {GameDestination} from './GameGroups';
 import {availableGameName, newGameValue} from '../game-library';
 import {
-  gameCodePrefix, loadCommunityProfile, maxShareCodeLength, resolveCommunityCode,
+  communityProfilesEnabled, gameCodePrefix, loadCommunityProfile, maxShareCodeLength, resolveCommunityCode,
   type CommunityProfile, type SharedGamePreview, type SharedPreview, type SharedSource,
 } from '../profile-sharing';
 import {Dialog, gamepadNames} from './Controls';
@@ -109,7 +109,7 @@ export function ProfileShareDialog({community, onClose, onImport, onImportGame, 
 
   function startLookup(value: string) {
     const trimmed = value.trim();
-    if (!trimmed.startsWith('MS1.') && !trimmed.startsWith(gameCodePrefix) && !/^MS-[a-f0-9]{8}$/i.test(trimmed)) {
+    if (!trimmed.startsWith('MS1.') && !trimmed.startsWith(gameCodePrefix) && !(communityProfilesEnabled && /^MS-[a-f0-9]{8}$/i.test(trimmed))) {
       setError('请输入有效的配置码');
       return;
     }
@@ -167,7 +167,7 @@ export function ProfileShareDialog({community, onClose, onImport, onImportGame, 
   const close = () => { if (operation !== 'save') onClose(); };
   return <Dialog title={result?.kind === 'game' ? '预览整组配置' : community ? '预览配置' : '输入配置码'} onClose={close} onSubmit={() => void submit()} error={error}
     description={result ? '添加后可在本地配置中编辑，由你决定何时应用。' :
-      community ? undefined : '粘贴好友分享的单份或整组配置码，也支持社区短码。'}
+      community ? undefined : communityProfilesEnabled ? '粘贴好友分享的单份或整组配置码，也支持社区短码。' : '粘贴好友分享的单份或整组配置码。'}
     actions={<>
       <button type="button" className="secondary-btn" disabled={operation === 'save'} onClick={close}>取消</button>
       {result && !community && <button type="button" className="secondary-btn" disabled={processing}

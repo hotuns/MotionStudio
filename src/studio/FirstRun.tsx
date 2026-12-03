@@ -1,0 +1,72 @@
+import type {Device,Entry} from '../types';
+import {Dialog} from './Controls';
+import {StudioIcon} from './StudioIcon';
+import styles from './QuickStartGuide.module.css';
+
+const steps=['连接手柄','选择用途','准备组件','开始使用'];
+export function FirstRunSteps({step}:{step:number}) {
+  return <ol className={styles.steps}>{steps.map((title,i)=>
+    <li key={title} className={styles.step} aria-current={i===step?'step':undefined}>
+      {i<step?<StudioIcon name="check" size={15}/>:i+1} {title}
+    </li>
+  )}</ol>;
+}
+
+const choices=[
+  {id:'gamepad',icon:'games',label:'Xbox 直通',detail:'将手柄映射为 Xbox 360，适合大多数 PC 游戏。'},
+  {id:'dualsense',icon:'controllerStatus',label:'DualSense 原生体验',detail:'透传体感和触摸板，回传自适应扳机、触觉和扬声器音频。'},
+  {id:'keyboard',icon:'keybinds',label:'键鼠与体感',detail:'左摇杆移动，按住左扳机用体感控制鼠标。'},
+] as const;
+
+type Props={
+  step:number;devices:Device[];device?:Device|null;profile?:Entry;profiles:Entry[];
+  recommended:string;busy:boolean;error?:string;ready:boolean;manual?:boolean;
+  onDevice:(path:string)=>void;onProfile:(entry:Entry)=>void;onBack:()=>void;
+  onNext:()=>void;onSkip:()=>void;onScan:()=>void;
+};
+export function FirstRun({step,devices,device,profile,profiles,recommended,busy,error,ready,manual,
+  onDevice,onProfile,onBack,onNext,onSkip,onScan}:Props) {
+  const connected=!!device&&devices.some(item=>item.path===device.path);
+  const incompatible=profile?.profile.gyro.enabled&&!device?.gyro;
+  const back=step===0?onSkip:onBack;
+  return <Dialog title="欢迎使用 Motion Studio" className={styles.dialog} error={error}
+    onClose={()=>{if(!busy)back();}} actions={<>
+      <button type="button" className="ghost-btn" disabled={busy} onClick={onSkip}>{manual?'关闭':step===3?'进入配置编辑':'跳过向导'}</button>
+      {step>0&&<button type="button" className="secondary-btn" disabled={busy} onClick={onBack}>上一步</button>}
+      <button type="button" className="primary-btn" disabled={busy||!connected||(step>0&&(!profile||incompatible))||(step===3&&!ready)}
+        onClick={onNext}>{step===3?'启动映射':'下一步'}</button>
+    </>}>
+    <FirstRunSteps step={step}/>
+    <div className={styles.content}>
+      {step===0?<><h3>连接手柄</h3>
+        <p>{devices.length?'选择要使用的实体手柄。':'请通过 USB、蓝牙或无线接收器连接手柄。'}</p>
+        {devices.map(item=><button type="button" key={item.path} className={styles.choice} disabled={busy}
+          aria-pressed={item.path===device?.path} onClick={()=>onDevice(item.path)}>
+          <StudioIcon name="games"/><strong translate="no">{item.name}</strong>
+          {item.path===device?.path&&<StudioIcon name="check"/>}
+        </button>)}
+        <button type="button" className="secondary-btn" disabled={busy} onClick={onScan}>重新扫描</button>
+      </>:step===1?<><h3>你想如何使用手柄？</h3>
+        {choices.map(choice=>{
+          const entry=(choice.id==='gamepad'?profiles.find(item=>item.id==='xbox-passthrough'):undefined)
+            ??profiles.find(item=>item.id===choice.id);
+          if(!entry)return null;
+          const needsGyro=entry.profile.gyro.enabled&&!device?.gyro;
+          return <button key={entry.id} type="button" className={styles.choice} aria-pressed={profile?.id===entry.id}
+            disabled={busy||needsGyro} onClick={()=>onProfile(entry)}>
+            <StudioIcon name={choice.icon}/><span><strong>{choice.label}</strong>
+              <small>{needsGyro?'当前手柄接口未提供体感数据。':choice.detail}</small></span>
+            {entry.id===recommended&&<b>推荐</b>}
+          </button>;
+        })}
+      </>:<>
+        <h3>{ready?'所需组件已就绪':'请重新检查组件'}</h3>
+        <div className={styles.readiness}><StudioIcon name="games"/><div>
+          <strong translate="no">{device?.name}</strong><span translate="no">{profile?.profile.name}</span>
+        </div></div>
+        <p>启动映射后，手柄输入将发送到游戏。按 F12 可以停止映射。</p>
+      </>}
+      {step>0&&!connected&&<p role="alert">手柄已断开，请重新连接或返回选择手柄。</p>}
+    </div>
+  </Dialog>;
+}

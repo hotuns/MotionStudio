@@ -4,8 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { save } from '@tauri-apps/plugin-dialog';
 import { StudioShell, type StudioPage } from './studio/StudioShell';
 import { useDevelopmentSupport } from './studio/useDevelopmentSupport';
-import { StudioOverview } from './studio/StudioOverview';
-import type { GuideStep } from './studio/QuickStartGuide';
+import { FirstRun } from './studio/FirstRun';
 import { GameProfilesPage } from './studio/GameProfilesPage';
 import { BatchBindings, addedDraftActions, emptyBatchProgress, type BatchProgress, type BatchScope, type BindingWindowState } from './studio/BatchBindings';
 import type { Capture, CaptureKind } from './studio/ActionMappings';
@@ -27,6 +26,7 @@ import { allGamesValue, gameOf, importDestination, newGameValue, noGames } from 
 import type {ComponentKind,ComponentRemoval,GameEdit} from './types';
 import { Dialog } from './studio/Controls';
 import {gamepadControlLabel,maxGamepadBindings,virtualGamepadControls} from './studio/GamepadBindingEditor';
+import {controllerModel} from './studio/controller-layout';
 import {ActionEditor} from './studio/ActionEditor';
 import {modifierOutputs} from './keyboard';
 import {listenForBindingInput} from './output-capture';
@@ -45,14 +45,9 @@ import dialogStyles from './studio/CreateProfileDialog.module.css';
 const DevicePage = lazy(() => import('./studio/DevicePage'));
 
 const templates = [
-  ['shooter', '射击与体感', '扳机瞄准和开火，左摇杆移动，配好常用动作后连续填键。'],
-  ['adventure', '动作与探索', '右摇杆控制视角，预设攻击、闪避和交互，创建后可以连续填键。'],
-  ['blank', '空白配置', '从头添加自己的动作'],
-  ['keyboard', '键鼠与体感', '左摇杆 WASD，扳机瞄准开火'],
-  ['gyro', '只使用体感', '按住左扳机控制鼠标视角'],
-  ['gamepad', '虚拟手柄', '预填标准按键、摇杆和扳机'],
-  ['gyro-gamepad', '手柄与体感', '按住左扳机，将体感输出到右摇杆'],
-  ['cursor', '光标操作', '左摇杆移动，A 确认，B 右键'],
+  ['gamepad', 'Xbox 直通', '将按键、摇杆和扳机原样映射到虚拟 Xbox 360 手柄。'],
+  ['dualsense', 'DualSense（PS5）直通', '透传按键、摇杆、扳机、触摸板和体感，并回传 DualSense 原生反馈。'],
+  ['keyboard', '键鼠与体感', '左摇杆 WASD 走位，扳机瞄准开火，用体感控制鼠标。'],
 ] as const;
 type Template = (typeof templates)[number][0];
 type Editor = { index: number | null; action: Action; previousPad?:number };
@@ -95,8 +90,10 @@ export default function App() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [draft, setDraft] = useState<Entry | null>(null);
-  const [page, setPage] = useState<StudioPage>('overview');
-  const [guideStep, setGuideStep] = useState<GuideStep>('components');
+  const [page, setPage] = useState<StudioPage>('games');
+  const [guideOpen,setGuideOpen] = useState(false);
+  const [guidePath,setGuidePath]=useState('');
+  const [guideProfile,setGuideProfile]=useState('');
   const [revealDeviceCalibration, setRevealDeviceCalibration] = useState(false);
   const [gameTab, setGameTab] = useState<GameTab>('actions');
   const [editingLayer,setEditingLayer]=useState('');
@@ -114,13 +111,17 @@ export default function App() {
   const [newGameName,setNewGameName] = useState('');
   const [libraryGame,setLibraryGame] = useState<string|null>(null);
   const [tomlImport,setTomlImport] = useState<{content:string;name:string}|null>(null);
-  const [template, setTemplate] = useState<Template>('blank');
+  const [template, setTemplate] = useState<Template>('gamepad');
   const [batch, setBatch] = useState<BatchScope | null>(null);
   const [batchProgress,setBatchProgress] = useState<BatchProgress|null>(null);
   const [bindingWindowId,setBindingWindowId] = useState<string|null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [capture, setCapture] = useState<ActiveCapture | null>(null);
   const [componentSetupOpen,setComponentSetupOpen]=useState(false);
+  const [setupStep,setSetupStep]=useState(0);
+  const [setupError,setSetupError]=useState('');
+  const firstRun=!!workspace?.settings.onboarding_pending;
+  const wizardOpen=firstRun||guideOpen;
   const [componentRestarts,setComponentRestarts]=useState<ComponentKind[]>([]);
   const [installingComponent,setInstallingComponent]=useState<InstallableComponent|null>(null);
   const [repairingHidHide,setRepairingHidHide]=useState(false);
@@ -137,6 +138,7 @@ export default function App() {
   const [gamepadPreference,setGamepadPreference]=useState(()=>localStorage.getItem('motion-studio-gamepad-ui')!=='off');
   const [windowFocused,setWindowFocused]=useState(document.hasFocus());
   const startupHandled=useRef(false),gestureSerial=useRef(0),snapshotEpoch=useRef(0);
+  const manualProfileSelection=useRef(false);
   const workspaceEpoch=useRef(0);
   const previousInput = useRef(0);
   const padPreview=useRef<string[]>([]);
@@ -162,7 +164,7 @@ export default function App() {
   const inFlight = useRef(false);
 
   const native = '__TAURI_INTERNALS__' in window;
-  const {components,checking:checkingComponents,error:componentError,refresh:refreshComponents}=useComponentStatus(native,page==='settings');
+  const {components,checking:checkingComponents,error:componentError,refresh:refreshComponents}=useComponentStatus(native,page==='components'||wizardOpen||componentSetupOpen);
   const setupPlan=useMemo(()=>componentPlan(workspace?.settings??{output_backend:'hid_maestro',auto_hide:true},draft?.profile.virtual_gamepad,components,componentRestarts),
     [workspace?.settings,draft?.profile.virtual_gamepad,components,componentRestarts]);
   const componentRebootRequired=setupPlan.items.some(item=>item.status==='restart_required');
@@ -201,6 +203,7 @@ export default function App() {
   measuringRef.current=measuring;
   const active = !!status && !status.ui_navigation && ['running', 'observing', 'waiting', 'preparing_output', 'calibrating', 'capturing', 'capture_release'].includes(status.state);
   const observing = status?.state === 'observing';
+  const canPauseObservation=observing&&!status.ui_navigation&&!status.emitting&&!captureActive&&!measuring&&!!status.device&&!!status.profile_id;
   const navigationOn = !!status?.ui_navigation || (observing && gamepadPreference);
   const waiting = !status?.ui_navigation && ['waiting','preparing_output'].includes(status?.state ?? '');
   const calibrating = status?.state === 'calibrating';
@@ -208,6 +211,14 @@ export default function App() {
   const profile = useMemo(() => baseProfile && editingProfile(baseProfile, editingLayer), [baseProfile, editingLayer]);
   const device = snapshot?.devices.find(entry => entry.path === devicePath) ??
     (status?.device?.path === devicePath ? status.device : null);
+  const setupDevices=(snapshot?.devices??[]).filter(item=>item.origin==='physical'&&item.gamepad&&item.path&&!item.open_error);
+  const setupDevice=guideOpen?setupDevices.find(item=>item.path===(guidePath||devicePath))??(!guidePath?setupDevices[0]:null):device;
+  const xboxId=entries.some(item=>item.id==='xbox-passthrough')?'xbox-passthrough':'gamepad';
+  const recommended=setupDevice?.gyro&&controllerModel(setupDevice)==='dualSense'?'dualsense':xboxId;
+  const setupEntry=guideOpen?entries.find(item=>item.id===(guideProfile||recommended)):draft;
+  const wizardPlan=guideOpen&&workspace
+    ?componentPlan(workspace.settings,setupEntry?.profile.virtual_gamepad,components,componentRestarts):setupPlan;
+  const wizardReboot=wizardPlan.items.some(item=>item.status==='restart_required');
   const canRecordGyro = !!snapshot?.engine_ready && !!device?.gamepad && device.origin !== 'virtual' && !device.open_error && !waiting;
   const canCalibrate = !!status?.device?.gyro && status.device.path===devicePath &&
     ['running','observing'].includes(status.state) && !captureActive && !measuring;
@@ -322,7 +333,12 @@ export default function App() {
         const data = await invoke<Snapshot>('snapshot');
         if (!disposed&&epoch===snapshotEpoch.current) {
           setSnapshot(data);
-          setDevicePath(path => path || suggestedDevicePath(data.devices));
+          setDevicePath(path => {
+            if(!path)return suggestedDevicePath(data.devices);
+            if(!startupHandled.current && data.status.state==='idle' && !data.devices.some(item=>item.path===path))
+              return suggestedDevicePath(data.devices)||path;
+            return path;
+          });
         }
       } catch {
         // The Tauri supervisor reports connection state when it becomes available.
@@ -385,11 +401,11 @@ export default function App() {
   }, [native, notify, revision, runningProfile]);
 
   useEffect(()=>{
-    if(!native||!workspace||!setupPlan.blocking.length||componentPrompted.current||active||busy||captureActive||creating||editor||batch||importingJsm||sharedImport||deleting||help||componentSetupOpen)return;
+    if(!native||!workspace||wizardOpen||!setupPlan.blocking.length||componentPrompted.current||active||busy||captureActive||creating||editor||batch||importingJsm||sharedImport||deleting||help||componentSetupOpen)return;
     if(document.querySelector('dialog[open]'))return;
     componentPrompted.current=true;
     setComponentSetupOpen(true);
-  },[native,workspace,setupPlan,active,busy,captureActive,creating,editor,batch,importingJsm,sharedImport,deleting,help,componentSetupOpen]);
+  },[native,workspace,wizardOpen,setupPlan,active,busy,captureActive,creating,editor,batch,importingJsm,sharedImport,deleting,help,componentSetupOpen]);
 
   const update = useCallback((change: (profile: Profile) => void) => {
     if(measuringRef.current)return;
@@ -447,7 +463,7 @@ export default function App() {
     if (lostScopedCapture || ['faulted','calibrating'].includes(status.state) || padPreview.current.length && !status.device) {
       padPreview.current = [];
       cancelCapture();
-      notify('手柄连接或观察状态已改变，录入已取消。', true);
+      notify('手柄连接或监测状态变了，已取消录键。', true);
       return;
     }
     const neutral = scoped && (outer ? outerRingNeutral(status) : padInputNeutral(status));
@@ -551,6 +567,10 @@ export default function App() {
     void run(async()=>{await invoke('set_ui_navigation',{active:false,devicePath});setSnapshot(await invoke<Snapshot>('snapshot'));});
   }
   function selectDevice(path:string) {
+    if(path && path!==devicePath && status?.state==='idle'){
+      manualProfileSelection.current=false;
+      startupHandled.current=false;
+    }
     setDevicePath(path);
     if(status?.ui_navigation&&path&&path!==devicePath)void run(async()=>{await invoke('set_ui_navigation',{active:true,devicePath:path});setSnapshot(await invoke<Snapshot>('snapshot'));});
   }
@@ -560,6 +580,7 @@ export default function App() {
     cancelCapture();setTargetGame(initialGame);setImportingJsm(true);
   }
   const selectProfile = (entry: Entry) => {
+    manualProfileSelection.current=true;
     if (entry.id === draft?.id || measuringRef.current) return;
     cancelCapture();
     if (dirty) setConfirmDiscard(entry);
@@ -588,7 +609,7 @@ export default function App() {
     await invoke('activate_profile', { id: draft.id, alreadyApplied });
     setFailedApplyId(null);
     await refresh();
-    notify(active ? '已应用当前配置' : '已设为下次启用输出的配置');
+    notify(active ? '已应用当前配置' : '已选中，下次启动映射时就会用这份配置');
   }
 
   async function syncEngineSnapshot() {
@@ -598,29 +619,50 @@ export default function App() {
     return current;
   }
 
-  async function startMapping(emit: boolean, remember = true) {
-    if (!draft) return false;
+  async function startMapping(emit: boolean, remember = true, selection?:{entry:Entry;path:string}) {
+    let entry=selection?.entry??draft;
+    if (!entry) return false;
+    const path=selection?.path??devicePath;
+    const input=selection?setupDevices.find(item=>item.path===path):device;
+    if(selection&&!input)throw new Error('手柄已断开，请重新连接或返回选择手柄。');
+    const settingsBefore=workspace?.settings;
+    if(!selection && draft && !manualProfileSelection.current && !dirty && device?.origin==='physical' && settingsBefore &&
+        settingsBefore.selected_profile===draft.id && settingsBefore.device_path!==devicePath){
+      // Upgraded workspaces keep their original, potentially customized "gamepad" profile.
+      const xbox=entries.find(item=>item.id==='xbox-passthrough') ??
+        entries.find(item=>item.id==='gamepad' && item.profile.name==='Xbox 直通');
+      const ds=entries.find(item=>item.id==='dualsense');
+      const remembered=settingsBefore.device_profiles?.[devicePath.toLowerCase()];
+      const match=entries.find(item=>item.id===remembered) ??
+        (controllerModel(device)==='dualSense'&&(!firstRun||device.gyro)?ds:xbox);
+      if(match && (settingsBefore.device_path || draft.id===xbox?.id || draft.id===ds?.id))entry=match;
+    }
+    const switching=entry.id!==draft?.id;
     if (emit) {
       let current=components;
       if(!current||setupPlan.issues.length)current=await refreshComponents().catch(()=>null);
-      if(componentPlan(workspace!.settings,draft.profile.virtual_gamepad,current,componentRestarts).blocking.length) {
-        setComponentSetupOpen(true);
+      if(componentPlan(workspace!.settings,entry.profile.virtual_gamepad,current,componentRestarts).blocking.length) {
+        if(switching&&!selection)setDraft(structuredClone(entry));
+        if(wizardOpen)setSetupStep(2);
+        else setComponentSetupOpen(true);
         return false;
       }
     }
-    if (emit && hasUnboundActions(draft.profile)) throw new Error('请先给待绑定的动作设置手柄输入。');
-    if (!devicePath) {
+    if (emit && hasUnboundActions(entry.profile)) throw new Error('请先给待绑定的动作设置手柄输入。');
+    if (!path) {
       navigate('controllerStatus');
       notify('请先选择一个手柄接口', true);
       return false;
     }
-    if (device?.origin === 'virtual') throw new Error('请选择实体手柄作为输入');
-    const configured = emit ? draft.profile : saved?.profile ?? draft.profile;
-    if (emit && configured.gyro.enabled && device && !device.gyro) {
+    if (input?.origin === 'virtual') throw new Error('请选择实体手柄作为输入');
+    const configured = emit || switching ? entry.profile : saved?.profile ?? entry.profile;
+    if (emit && configured.gyro.enabled && input && !input.gyro) {
       throw new Error('当前接口没有体感，请在「设备与输入」选择支持体感的接口，或关闭配置的体感。');
     }
     if (emit && dirty) await saveDraft();
-    const settings = await invoke<Settings>('start_mapping', { id: draft.id, devicePath, emit, remember });
+    const settings = await invoke<Settings>('start_mapping', { id: entry.id, devicePath:path, emit, remember:remember||switching });
+    if(selection){manualProfileSelection.current=true;setDevicePath(path);}
+    if(switching)setDraft(current=>current===draft?structuredClone(entry):current);
     workspaceEpoch.current++;
     if (settings) setWorkspace(current=>current && {...current,settings});
     await syncEngineSnapshot();
@@ -684,12 +726,12 @@ export default function App() {
     });
   }
 
-  function openCreate(initial: Template = 'blank', game = editingGameId || newGameValue) {
+  function openCreate(game = editingGameId || newGameValue) {
     if (!workspace || busy || calibrating || measuringRef.current) return;
     if (dirty) { notify('请先保存或撤销当前配置的修改。', true); return; }
     cancelCapture();
     setNotice(null);
-    setTemplate(initial);
+    setTemplate(device && controllerModel(device)==='dualSense' ? 'dualsense' : 'gamepad');
     setTargetGame(game);
     setNewGameName('');
     setNewName(game === newGameValue ? t('默认配置') : navigationOn ? t('新游戏配置 '+(entries.length+1)) : '');
@@ -834,7 +876,7 @@ export default function App() {
     if (calibrationBlocked) return;
     if (!canCalibrate) {
       navigate('controllerStatus');
-      notify('请先在「设备与输入」开始观察体感，再静止校准。');
+      notify('请先去「设备与输入」开启手柄监测，再做静止校准。');
       return;
     }
     void run(async () => {
@@ -922,6 +964,73 @@ export default function App() {
     localStorage.setItem('motion-studio-component-guide-v1','seen');
     setComponentSetupOpen(false);
   }
+  function wizardAction(task:()=>Promise<void>) {
+    setSetupError('');
+    void run(async()=>{
+      try {await task();}
+      catch(error){setSetupError(String(error));}
+    });
+  }
+  function openGuide() {
+    setGuidePath('');setGuideProfile('');setSetupError('');setSetupStep(0);
+    setGuideOpen(true);
+  }
+  async function finishSetup() {
+    if(guideOpen){setGuideOpen(false);setSetupError('');return;}
+    closeComponentSetup();
+    await changeSettings({onboarding_pending:false});
+  }
+  function chooseSetupDevice(path:string) {
+    if(guideOpen){setGuidePath(path);setGuideProfile('');setSetupError('');return;}
+    if(path===devicePath&&status?.device?.path===path)return;
+    const next=setupDevices.find(item=>item.path===path);
+    if(!next)return;
+    const preferred=workspace?.settings.device_profiles?.[path.toLowerCase()]??
+      (next.gyro&&controllerModel(next)==='dualSense'?'dualsense':'gamepad');
+    const entry=entries.find(item=>item.id===preferred);
+    if(!entry)return;
+    wizardAction(async()=>{
+      startupHandled.current=true;
+      const settings=await invoke<Settings>('start_mapping',{id:entry.id,devicePath:path,emit:false,remember:false});
+      setDevicePath(path);setDraft(structuredClone(entry));
+      setWorkspace(current=>current&&{...current,settings});
+      await syncEngineSnapshot();
+    });
+  }
+  function advanceSetup() {
+    wizardAction(async()=>{
+      if(setupStep===1&&setupEntry){
+        if(!guideOpen){
+          manualProfileSelection.current=true;
+          if(!await startMapping(false,true))return;
+        }
+        setComponentResult(null);
+        await refreshComponents().catch(()=>null);
+      }
+      if(setupStep===3){
+        if(guideOpen&&dirty)throw new Error('请先保存当前配置的修改，再从向导启动映射。');
+        if(!setupEntry||!setupDevice)return;
+        if(await startMapping(true,true,guideOpen?{entry:setupEntry,path:setupDevice.path}:undefined))await finishSetup();
+        return;
+      }
+      setSetupStep(setupStep+1);
+    });
+  }
+  async function pauseObservation() {
+    if(!canPauseObservation||!status?.device||!status.profile_id)return;
+    const path=status.device.path,id=status.profile_id;
+    await invoke('engine_action',{action:'pause_observation'});
+    return async()=>{
+      const current=await syncEngineSnapshot();
+      if(!current.engine_ready||current.status.state!=='idle'||current.status.ui_navigation)return;
+      try {
+        await invoke('start_mapping',{id,devicePath:path,emit:false,remember:false,resumeObservation:true});
+        await syncEngineSnapshot();
+      } catch(error) {
+        setComponentResult({message:String(error),error:true});
+      }
+    };
+  }
   function installComponent(kind:InstallableComponent) {
     installComponents([kind]);
   }
@@ -929,10 +1038,11 @@ export default function App() {
     setComponentRestarts(current=>current.includes(kind)?current:[...current,kind]);
   }
   function installComponents(kinds:InstallableComponent[]) {
-    if(active||checkingComponents||!kinds.length)return;
+    if((active&&!canPauseObservation)||checkingComponents||!kinds.length)return;
     void run(async()=>{
       setComponentResult(null);
       let needsRestart=kinds.some(kind=>componentRestarts.includes(kind));
+      let resume:Awaited<ReturnType<typeof pauseObservation>>;
       try {
         for(const kind of kinds) {
           if(componentRestarts.includes(kind))continue;
@@ -940,6 +1050,7 @@ export default function App() {
           // completed it already. Never install based on a stale missing state.
           const before=await refreshComponents();
           if(before[kind]?.status!=='missing')continue;
+          resume??=await pauseObservation();
           setInstallingComponent(kind);
           const result=await invoke<DriverResult>('install_component',{kind});
           if(result.rebootRequired){needsRestart=true;requireComponentRestart(kind);}
@@ -952,16 +1063,21 @@ export default function App() {
       } catch(error) {
         await refreshComponents().catch(()=>{});
         setComponentResult({message:String(error),error:true});throw error;
-      } finally {setInstallingComponent(null);}
+      } finally {
+        setInstallingComponent(null);
+        await resume?.();
+      }
     });
   }
 
   function repairHidHide() {
-    if (active || status?.visibility?.requested || checkingComponents || componentRestarts.includes('hidhide')) return;
+    if ((active&&!canPauseObservation) || status?.visibility?.requested || checkingComponents || componentRestarts.includes('hidhide')) return;
     void run(async () => {
       setRepairingHidHide(true);
       setComponentResult(null);
+      let resume:Awaited<ReturnType<typeof pauseObservation>>;
       try {
+        resume=await pauseObservation();
         const result = await invoke<{message: string; rebootRequired: boolean}>('repair_hidhide');
         if (result.rebootRequired) requireComponentRestart('hidhide');
         setComponentResult({message: result.message, error: false});
@@ -970,6 +1086,7 @@ export default function App() {
       } finally {
         await Promise.allSettled([refreshComponents(), syncEngineSnapshot()]);
         setRepairingHidHide(false);
+        await resume?.();
       }
     });
   }
@@ -1020,7 +1137,7 @@ export default function App() {
   function stop() {
     startupHandled.current=true;
     void run(async () => {
-      const offerSupport = page !== 'settings' && !dirty && !measuring && !captureActive &&
+      const offerSupport = !['settings','components','output','overlay'].includes(page) && !dirty && !measuring && !captureActive &&
         !document.querySelector('dialog[open]') && support.eligibleAfterSession();
       await invoke('engine_action', { action: 'stop' });
       const stopped = await syncEngineSnapshot();
@@ -1043,7 +1160,7 @@ export default function App() {
   const shellStatus = calibrating ? status.message :
     needsBindings ? '请先给待绑定的动作设置手柄输入。' :
     dirty ? '保存到文件，或应用为当前配置。' :
-    pending ? '点击应用修改可切换当前配置。' : status?.message || '连接设备后可开始测试。';
+    pending ? '点击应用修改可切换当前配置。' : status?.message || '插上手柄就可以开始测试了。';
 
   const splitTouchpad = (device?.touchpads ?? 0) >= 2;
   const captureLocked = locked || captureActive || measuring || !!batch || !!bindingWindowId;
@@ -1097,12 +1214,16 @@ export default function App() {
         navigate('games',target.tab);setSettingRequest({...target,serial:++settingSerial.current});
       }}
       controllerNavigation={<GamepadNavigation active={navigationOn} status={status} foreground={windowFocused} blocked={locked||captureActive||measuring}
+        onGameTab={tab=>navigate('games',tab)}
         canSave={canSave} canPlay={canObserve&&!locked&&!needsBindings}
         onSave={()=>{if(dirty&&!locked)void run(saveDraft);}} onPlay={()=>void run(()=>startMapping(true))} onDisable={disableGamepad}/>}
       profiles={profileOptions} games={games}
+      layerControls={workspace && draft && <LayerToolbar key={draft.id} profile={draft.profile} profileId={draft.id} selected={editingLayer} onSelect={setEditingLayer}
+        blocked={locked||!!capture&&!controlRecording||!!editor||!!batch||measuring} status={status}
+        onUpdate={change=>setDraft(current=>{if(!current)return current;const entry=structuredClone(current);change(entry.profile);return entry;})}/>}
       profileId={draft?.id ?? ''} onSelectProfile={id => { const entry = entries.find(item => item.id === id); if (entry) selectProfile(entry); }}
       onChooseCommunity={(community,gameId) => setSharedImport({community,gameId})}
-      onNewProfile={gameId => openCreate('blank',gameId === '' && !games.length ? newGameValue : gameId)} onOpenFolder={() => openLocation('profiles')} onHelp={() => setHelp(true)}
+      onNewProfile={gameId => openCreate(gameId === '' && !games.length ? newGameValue : gameId)} onOpenFolder={() => openLocation('profiles')} onGuide={openGuide} onHelp={() => setHelp(true)}
       onImportJsm={()=>openJsmImport()} onGamepad={()=>navigationOn?disableGamepad():enableGamepad()}
       gamepadOn={navigationOn} gamepadAvailable={!!devicePath&&!!snapshot?.engine_ready}
       outputOn={!!status?.emitting} waiting={waiting} preparing={status?.state==='preparing_output'}
@@ -1127,11 +1248,8 @@ export default function App() {
       {workspace?.warnings.map((warning, index) => <div className="studio-note studio-error" key={index}>{warning}</div>)}
       {(status?.reload_error || snapshot?.policy_error) && <div className="studio-note studio-error" role="alert">{status?.reload_error || snapshot?.policy_error}</div>}
 
-      {page === 'overview' && <StudioOverview profile={draft?.profile} status={status} device={device} deviceCount={deviceCount}
-        guideStep={guideStep} onGuideStepChange={setGuideStep} onNavigate={navigate} componentPlan={setupPlan}
-        onOpenComponents={()=>setComponentSetupOpen(true)} />}
       {!native && <p className="studio-note">请在 Motion Studio 桌面应用中连接引擎和设备。</p>}
-      {native && !workspace && page !== 'overview' && <p className="studio-note">正在打开工作区… <button type="button" className="secondary-btn" onClick={() => void run(() => refresh())}>重试</button></p>}
+      {native && !workspace && <p className="studio-note">正在打开工作区… <button type="button" className="secondary-btn" onClick={() => void run(() => refresh())}>重试</button></p>}
 
       {page === 'games' && workspace && (profile && draft
         ? <GameProfilesPage profileId={draft.id} key={draft.id} editingLayerKey={editingLayer} layerMode={!!editingLayer} tab={gameTab} profile={profile} baseProfile={draft.profile} device={device} status={status}
@@ -1140,12 +1258,9 @@ export default function App() {
             vigemGamepad={workspace.settings.output_backend==='legacy'||(workspace.settings.gamepad_backend??'vigem')==='vigem'}
             canMeasure={canMeasure} measuring={measuring} onOpenCalibration={openAngleCalibration}
             onMeasureCurve={canMeasureCurve ? openCurveMeasurement : undefined}
-            layerControls={<LayerToolbar key={draft.id} profile={draft.profile} profileId={draft.id} selected={editingLayer} onSelect={setEditingLayer}
-              blocked={locked||!!capture&&!controlRecording||!!editor||!!batch||measuring} status={status}
-              onUpdate={change=>setDraft(current=>{if(!current)return current;const entry=structuredClone(current);change(entry.profile);return entry;})}/>}
             blocked={locked} capture={actionRecording} onCapture={startCapture} onCancelCapture={cancelCapture} onAssignEscape={assignEscapeCapture}
             onUpdate={update} onEdit={openEditor} onBatch={openBatch} onTab={tab=>navigate('games',tab)}
-            onEditBase={()=>{cancelCapture();setEditingLayer('');}} onImportJsm={()=>openJsmImport()}
+            onEditBase={()=>{cancelCapture();setEditingLayer('');}}
             motion={{
               split:splitTouchpad, missingImu:!!device&&(!device.gyro||!device.accelerometer),
               deviceNoise:workspace.settings.motion_calibrations[devicePath]?.gyro_noise_dps,
@@ -1155,29 +1270,26 @@ export default function App() {
               onOpenDevice:openDeviceCalibration, onPreviewOutput:openOutputPreview,
               filtersRunning:status?.profile_id===draft.id&&['running','observing'].includes(status.state),
               filterStatuses:filterStatus?.length ? filterStatus : undefined, onMotionAction:motionAction,
-            }}
-            onExport={() => void run(() => exportProfile(draft))} onOpenFolder={() => openLocation('profiles')} onNavigate={navigate} />
+            }} />
         : <section className="app-card"><h2>创建你的第一份游戏配置</h2>
-            <p className="studio-muted">选择合适的模板后，就可以按游戏动作配置手柄。</p>
-            <div className="studio-actions"><button type="button" className="primary-btn" onClick={() => openCreate('shooter')}>新建游戏配置</button>
+            <p className="studio-muted">挑一个顺手的模板，马上就能给游戏配键。</p>
+            <div className="studio-actions"><button type="button" className="primary-btn" onClick={() => openCreate()}>新建游戏配置</button>
             <button type="button" className="secondary-btn" onClick={()=>openJsmImport()}>导入文本配置</button>
             <button type="button" className="secondary-btn" onClick={() => navigate('profiles')}>配置库</button></div>
           </section>)}
       {page === 'controllerStatus' && <Suspense fallback={<p className="studio-muted">正在载入设备状态…</p>}>
         <DevicePage snapshot={snapshot} devicePath={devicePath} device={device} active={active} revealCalibration={revealDeviceCalibration}
-          controllerOverlay={workspace&&<ControllerOverlaySettings value={workspace.settings.controller_overlay} busy={busy}
-            onChange={controller_overlay=>void run(()=>changeSettings({controller_overlay}))}/>}
         busy={busy} canObserve={canObserve} onSelect={selectDevice} onObserve={() => void run(() => startMapping(false))}
         calibration={device?.gyro && workspace && <DeviceCalibration key={device.path} device={device} status={status}
           sensor={workspace.settings.motion_calibrations[devicePath]} canCalibrate={canCalibrate}
           calibrating={calibrating&&status?.device?.path===devicePath} blocked={calibrationBlocked}
           onCalibrate={calibrate} onMotionAction={motionAction}
           onSaveSensor={calibration=>void run(async()=>{await invoke('save_sensor_calibration',{devicePath,calibration});await refresh();},'设备校准已保存')}/>}
-        onStop={stop} onScan={() => void run(() => invoke('engine_action', { action: 'scan' }))} onSettings={() => navigate('settings')} />
+        onStop={stop} onScan={() => void run(() => invoke('engine_action', { action: 'scan' }))} onSettings={() => navigate('components')} />
       </Suspense>}
       {page === 'profiles' && workspace && <ProfileLibrary entries={entries} selected={draft} activeId={active ? runningProfile : null}
         games={games} browse={browseId} onBrowse={setLibraryGame} onEdit={editGame} onDuplicate={duplicateProfile}
-        onNewGame={()=>openCreate('blank',newGameValue)}
+        onNewGame={()=>openCreate(newGameValue)}
         blocked={locked} dirty={dirty} view={libraryView} onView={setLibraryView}
         onChooseCommunity={community => setSharedImport({community,gameId:libraryDestination})} onImportCode={() => setSharedImport({gameId:libraryDestination})}
         onContribute={() => openLocation('community')}
@@ -1191,7 +1303,7 @@ export default function App() {
           await invoke('copy_game_code', {gameId: game.id, draft: edited});
         }, '整组配置码已复制')}
         onSelect={selectProfile} onRename={name => update(profile => { profile.name = name; })}
-        onCreate={() => openCreate('blank',games.length ? libraryDestination : newGameValue)} onImport={importTomlProfile}
+        onCreate={() => openCreate(games.length ? libraryDestination : newGameValue)} onImport={importTomlProfile}
         onImportJsm={()=>openJsmImport(libraryDestination)} onExport={entry => void run(() => exportProfile(entry))} onDelete={entry => { setNotice(null); setDeleting(entry); }}
         onRestore={entry => void run(async () => { await invoke('restore_backup', { id: entry.id }); await refresh(entry.id); }, '已恢复上一份有效配置')}
         onSwitching={() => navigate('switching')} onFolder={() => openLocation('profiles')} />}
@@ -1205,9 +1317,9 @@ export default function App() {
           snapshotEpoch.current++;
           const current=await invoke<Snapshot>('snapshot');setSnapshot(current);return current.status;
         }} />}
-      {page === 'settings' && workspace && <SystemPage components={components} snapshot={snapshot} dataDir={workspace.data_dir}
-        controllerOverlay={<ControllerOverlaySettings value={workspace.settings.controller_overlay} busy={busy}
-          onChange={controller_overlay=>void run(()=>changeSettings({controller_overlay}))}/>}
+      {page==='overlay' && workspace && <ControllerOverlaySettings value={workspace.settings.controller_overlay} busy={busy}
+        onChange={controller_overlay=>void run(()=>changeSettings({controller_overlay}))}/>}
+      {(page==='settings'||page==='components'||page==='output') && workspace && <SystemPage key={page} page={page} components={components} snapshot={snapshot} dataDir={workspace.data_dir}
         softwareUpdate={<SoftwareUpdate key={studioUpdate.source} update={studioUpdate} blocked={updateBlocked}
           preference={workspace.settings.update_source} busy={busy} onSourceChange={update_source=>void run(()=>changeSettings({update_source}))}
           onInstall={() => { if (!updateBlocked) void run(studioUpdate.install); }} onOpenReleases={() => openLocation('releases')}/>}
@@ -1222,7 +1334,7 @@ export default function App() {
         onAutoHide={enabled => void run(() => changeSettings({auto_hide: enabled}), '自动隐藏设置已保存，下次开始映射时生效')}
         onBackend={backend => void run(() => changeSettings({output_backend: backend}), '输出后端已保存，下次开始映射时生效')}
         busy={busy} onRefresh={() => void run(refreshComponents)} onOpen={openLocation} onComponent={componentAction}
-        onInstall={installComponent} onSetup={()=>setComponentSetupOpen(true)} installationBlocked={checkingComponents}
+        onInstall={installComponent} onSetup={()=>setComponentSetupOpen(true)} installationBlocked={checkingComponents} canPauseObservation={canPauseObservation}
         onRepairHidHide={repairHidHide} repairingHidHide={repairingHidHide}
         onUninstall={uninstallComponent} uninstalling={uninstallingComponent} componentResult={componentResult}
         checkError={componentError} pendingRestart={componentRestarts} requiredComponents={setupPlan.items} onStop={stop}
@@ -1232,19 +1344,27 @@ export default function App() {
         onDiagnostics={() => void run(exportDiagnostics)} onDevices={() => navigate('controllerStatus')} />}
     </StudioShell>
 
-    {componentSetupOpen&&<ComponentSetup plan={setupPlan} checking={checkingComponents} error={componentError}
-      rebootRequired={componentRebootRequired} profileName={draft?.profile.name} busy={busy} outputActive={active}
+    {wizardOpen&&setupStep!==2&&<FirstRun key={setupStep} step={setupStep} devices={setupDevices} device={setupDevice}
+      profiles={entries} profile={setupEntry??undefined} recommended={recommended} busy={busy} manual={guideOpen}
+      error={setupError} ready={wizardPlan.checked&&!wizardPlan.blocking.length&&!wizardReboot&&!checkingComponents}
+      onDevice={chooseSetupDevice} onProfile={entry=>{setSetupError('');if(guideOpen)setGuideProfile(entry.id);else selectProfile(entry);}}
+      onScan={()=>wizardAction(()=>invoke('engine_action',{action:'scan'}))}
+      onNext={advanceSetup} onBack={()=>{setSetupError('');setSetupStep(setupStep-1);}}
+      onSkip={()=>wizardAction(finishSetup)}/>}
+    {(wizardOpen?setupStep===2:componentSetupOpen)&&<ComponentSetup plan={wizardPlan} checking={checkingComponents} error={componentError||setupError||null}
+      wizard={wizardOpen?{back:()=>{setSetupError('');setSetupStep(1);},next:advanceSetup}:undefined}
+      rebootRequired={wizardReboot} profileName={setupEntry?.profile.name} busy={busy} outputActive={active&&!canPauseObservation}
       installing={installingComponent} result={componentResult} onInstall={installComponent} onRefresh={()=>void run(refreshComponents)}
       onRepairHidHide={repairHidHide} repairingHidHide={repairingHidHide}
-      onInstallAll={()=>installComponents(setupPlan.installable)}
-      onClose={closeComponentSetup} onStop={stop} onUsbip={()=>openLocation('usbip')}
-      onSettings={()=>{closeComponentSetup();navigate('settings');}}/>}
+      onInstallAll={()=>installComponents(wizardPlan.installable)}
+      onClose={()=>wizardOpen?wizardAction(finishSetup):closeComponentSetup()} onStop={stop} onUsbip={()=>openLocation('usbip')}
+      onSettings={()=>{if(wizardOpen)wizardAction(async()=>{await finishSetup();navigate('components');});else{closeComponentSetup();navigate('components');}}}/>}
 
     {importingJsm&&<ImportJsm games={games} initialGame={targetGame} onClose={()=>setImportingJsm(false)} onImported={async entry=>{
       await refresh(entry.id);
       setImportingJsm(false);
       navigate('games');
-      notify('已导入为新的游戏配置，请核验转换结果后启用输出');
+      notify('已导入为新配置，先检查一下转换后的按键和灵敏度，没问题再启动映射。');
     }}/>}
     {sharedImport && <ProfileShareDialog games={games} initialGame={sharedImport.gameId} community={sharedImport.community} onClose={() => setSharedImport(null)}
       onImport={importSharedProfile} onImportGame={importSharedGame}/>}
@@ -1259,13 +1379,12 @@ export default function App() {
       <strong translate="no">{tomlImport.name}</strong>
       <GameDestination games={games} value={targetGame} onChange={setTargetGame} newName={newGameName} onNewName={setNewGameName} allowNew disabled={busy}/>
     </Dialog>}
-    {creating && <Dialog title={targetGame === newGameValue ? '新建游戏' : '新建配置'} description={targetGame === newGameValue ? '为这个游戏创建第一份配置。' : '选择一个起点，为游戏建立独立配置。'} onClose={() => {if(!busy)setCreating(false);}} error={dialogError}
+    {creating && <Dialog title={targetGame === newGameValue ? '新建游戏' : '新建配置'} description={targetGame === newGameValue ? '为这个游戏创建第一份配置。' : '挑一个模板作为起点，新建一份独立配置。'} onClose={() => {if(!busy)setCreating(false);}} error={dialogError}
       onSubmit={() => void run(async () => {
         const entry = await invoke<Entry>('create_profile', { name: newName.trim(), template, ...importDestination(targetGame,newGameName) });
         await refresh(entry.id);
         setCreating(false);
         navigate('games');
-        if (template === 'shooter' || template === 'adventure') prepareBatch(batchScope(entry, ''));
       }, '配置已创建')}
       actions={<>
         <button type="button" className="secondary-btn" disabled={busy} onClick={() => setCreating(false)}>取消</button>
@@ -1326,7 +1445,10 @@ export default function App() {
       <p>切换到「{confirmDiscard.profile.name}」将丢弃当前编辑。</p>
     </Dialog>}
     {help && <Dialog title="帮助与快捷键" onClose={() => setHelp(false)}
-      actions={<button type="button" className="secondary-btn" onClick={() => setHelp(false)}>关闭</button>}>
+      actions={<>
+        <button type="button" className="secondary-btn" onClick={() => { setHelp(false); openGuide(); }}>快速上手</button>
+        <button type="button" className="secondary-btn" onClick={() => setHelp(false)}>关闭</button>
+      </>}>
       <dl className="studio-shortcuts">
         <div><dt><kbd>Ctrl K</kbd></dt><dd>搜索页面和操作</dd></div>
         <div><dt><kbd>Ctrl S</kbd></dt><dd>保存当前配置</dd></div>
@@ -1335,9 +1457,9 @@ export default function App() {
         <div><dt><kbd>F12</kbd></dt><dd>停止映射并释放输出</dd></div>
         <div><dt><kbd>方向 / 左摇杆</kbd></dt><dd>移动界面焦点；右摇杆滚动页面</dd></div>
         <div><dt><kbd>A / B</kbd></dt><dd>确认或编辑／返回或取消调整</dd></div>
-        <div><dt><kbd>LB / RB</kbd></dt><dd>切换工具栏、内容和底部操作区域</dd></div>
+        <div><dt><kbd>LB / RB</kbd></dt><dd>游戏配置中切换标签；弹窗内切换区域</dd></div>
         <div><dt><kbd>X / Y / Menu</kbd></dt><dd>编辑当前控件／保存配置／手柄快捷操作</dd></div>
-        <div><dt><kbd>View + Menu</kbd></dt><dd>窗口前台暂停映射并切回界面；手柄界面录入时取消录入</dd></div>
+        <div><dt><kbd>View + Menu</kbd></dt><dd>在本窗口按可暂停映射并切回手柄操控；录键时按可取消录入</dd></div>
       </dl>
     </Dialog>}
   </PadInputCaptureContext.Provider>;

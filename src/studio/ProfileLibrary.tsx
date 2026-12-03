@@ -3,6 +3,7 @@ import type { Entry, GameEdit, LibraryGame } from '../types';
 import {allGamesValue, gameOf, groupProfiles, newGameValue} from '../game-library';
 import {t} from '../i18n';
 import type { CommunityProfile } from '../profile-sharing';
+import {communityProfilesEnabled} from '../profile-sharing';
 import { CommunityProfiles } from './CommunityProfiles';
 import { StudioIcon } from './StudioIcon';
 import { Dialog, gamepadNames } from './Controls';
@@ -61,10 +62,10 @@ export function ProfileLibrary({ entries, games, browse, onBrowse, onEdit, onDup
 
   return <div className={styles.libraryPage}>
     <div className={styles.libraryToolbar}>
-      <div className={styles.libraryViews} role="group" aria-label="配置来源">
+      {communityProfilesEnabled && <div className={styles.libraryViews} role="group" aria-label="配置来源">
         <button type="button" className="secondary-btn" aria-pressed={view === 'local'} onClick={() => onView('local')}>本地配置</button>
         <button type="button" className="secondary-btn" aria-pressed={view === 'community'} onClick={() => onView('community')}>社区配置</button>
-      </div>
+      </div>}
       <button type="button" className="secondary-btn" disabled={blocked} onClick={onImportCode}>输入配置码</button>
       <button type="button" className="secondary-btn" disabled={blocked} onClick={onNewGame}>新建游戏</button>
       <button type="button" className="primary-btn" disabled={blocked} onClick={onCreate}>新建配置</button>
@@ -80,7 +81,7 @@ export function ProfileLibrary({ entries, games, browse, onBrowse, onEdit, onDup
         </div>
       </details>
     </div>
-    {view === 'community' ? <CommunityProfiles onChoose={onChooseCommunity} onContribute={onContribute} blocked={blocked}/> :
+    {communityProfilesEnabled && view === 'community' ? <CommunityProfiles onChoose={onChooseCommunity} onContribute={onContribute} blocked={blocked}/> :
     <section className={styles.profileCard} aria-label="本地配置">
       <div className={gameStyles.split}>
         <GameGroups games={games} groups={byGame} value={browse} onChange={browseGame}/>

@@ -2,7 +2,6 @@ import {t,type Language} from '../i18n';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { version } from '../../package.json';
 import { StudioIcon, type StudioIconName } from './StudioIcon';
 import { Dialog } from './Controls';
 import {CurrentProfilePicker} from './CurrentProfilePicker';
@@ -16,15 +15,22 @@ import wechatPay from '../assets/support/wechat-pay.png';
 import alipay from '../assets/support/alipay.jpg';
 
 const pages = {
-  overview: { label: '工作台', description: '连接设备、选择配置，然后开始调校。', icon: 'overview' },
-  games: { label: '游戏配置', description: '在同一份配置里设置动作、摇杆、扳机、触控和体感。', icon: 'games' },
-  controllerStatus: { label: '设备与输入', description: '检查连接、按键与传感器的实时输入。', icon: 'controllerStatus' },
-  profiles: { label: '配置库', description: '为不同游戏管理、导入和恢复配置。', icon: 'profiles' },
-  switching: { label: '自动切换', description: '为游戏菜单、战斗和快捷键指定要使用的配置。', icon: 'refresh' },
-  settings: { label: '设置与组件', description: '检查驱动、管理手柄输出和查看引擎状态。', icon: 'settings' },
+  games: { label: '配置编辑', description: '集中调整按键、摇杆、扳机、触摸板和体感手感。', icon: 'games' },
+  controllerStatus: { label: '设备与输入', description: '测试手柄按键、摇杆，校准陀螺仪和漂移。', icon: 'controllerStatus' },
+  profiles: { label: '配置库', description: '管理不同游戏的配置，支持导入导出和恢复。', icon: 'profiles' },
+  switching: { label: '自动切换', description: '切进游戏自动换配置，也支持快捷键手动切换。', icon: 'refresh' },
+  overlay: { label: '悬浮显示与录制', description: '桌面悬浮窗与 OBS 浏览器源', icon: 'overview' },
+  output: { label: '全局输出', description: '输出后端、轮询频率与显示同步', icon: 'keybinds' },
+  components: { label: '组件管理', description: '驱动安装、卸载与手柄隐藏', icon: 'settings' },
+  settings: { label: '更新与诊断', description: '软件更新、诊断日志与恢复', icon: 'code' },
 } as const;
 
 export type StudioPage = keyof typeof pages;
+const navGroups: {heading?:string; pages:StudioPage[]}[] = [
+  {pages:['games','controllerStatus','overlay']},
+  {heading:'配置管理', pages:['profiles','switching']},
+  {heading:'系统', pages:['output','components','settings']},
+];
 
 type Command = { label: string; icon: StudioIconName; run: () => void; disabled?: boolean; keywords?: string; context?: string };
 type Props = {
@@ -36,6 +42,7 @@ type Props = {
   onSetting: (target: SettingTarget) => void;
   settingsBlocked: boolean;
   children: ReactNode;
+  layerControls?: ReactNode;
   controllerNavigation: ReactNode;
   profileId: string;
   profiles: { id: string; name: string }[];
@@ -48,6 +55,7 @@ type Props = {
   gamepadOn: boolean;
   gamepadAvailable: boolean;
   onOpenFolder: () => void;
+  onGuide: () => void;
   onHelp: () => void;
   outputOn: boolean;
   waiting: boolean;
@@ -132,16 +140,20 @@ export function StudioShell(props: Props) {
   const tools: Command[] = [
     { label: '新建配置', icon: 'profiles', run: props.onNewProfile, disabled: blocked },
     { label: '导入文本配置', icon: 'folder', keywords: 'JSM JoyShockMapper TXT CFG', run: props.onImportJsm, disabled: outputBlocked },
-    { label: '搜索设置和操作', icon: 'search', run: openSearch },
     { label: props.gamepadOn ? '停用手柄界面操作' : '手柄操作界面', icon: 'games', run: props.onGamepad, disabled: outputBlocked || !props.gamepadAvailable },
     { label: '软件更新', icon: 'settings', run: openUpdates },
     { label: '打开配置文件夹', icon: 'folder', run: props.onOpenFolder },
+    { label: '快速上手', icon: 'help', run: props.onGuide },
     { label: '帮助与快捷键', icon: 'help', run: props.onHelp },
   ];
   const allCommands: Command[] = searchOpen ? [
-    ...(Object.keys(pages) as StudioPage[]).map(page => ({ ...pages[page], run: () => props.onNavigate(page) })),
+    ...navGroups.flatMap(group=>group.pages.map(page=>{
+      const alias=page==='games'?'游戏配置':page==='output'?'输出设置':'';
+      const description=pages[page].description;
+      return {...pages[page],keywords:[description,t(description),alias,t(alias),group.heading,t(group.heading??'')].join(' '),run:()=>props.onNavigate(page)};
+    })),
     ...gameTabs.map(tab => ({ label: tab.shortcut, icon: tab.icon, run: () => props.onGameTab(tab.id) })),
-    ...tools.filter(command => command.label !== '搜索设置和操作'),
+    ...tools,
     ...(query.trim()?settingsCatalog.map(target=>({label:target.label,icon:'settings' as const,
       keywords:[target.path,target.keywords??'',t(target.keywords??'')].join(' '),context:gameTabs.find(tab=>tab.id===target.tab)?.label,
       run:()=>props.onSetting(target),disabled:props.settingsBlocked})):[]),
@@ -154,7 +166,6 @@ export function StudioShell(props: Props) {
   });
   const runCommand = (command: Command) => { if (command.disabled) return; palette.current?.close(); command.run(); };
   const heading = pages[props.page];
-  const overview = props.page === 'overview';
   const light = theme === 'light';
   const outputLabel = props.preparing ? '正在准备输出' : props.waiting ? '等待手柄连接' : props.outputOn ? '映射运行中'
     : props.calibrating || props.capturing ? '输出已暂停' : '映射已停止';
@@ -162,35 +173,69 @@ export function StudioShell(props: Props) {
   const actionLabel = props.preparing ? '取消启动' : props.waiting ? '取消等待' : stopAction ? '停止映射' : '启动映射';
   const calibration = props.stationaryCalibration;
   const calibrationHint = props.calibrating ? props.status
-    : calibration.ready ? '放稳手柄，2 秒后开始采样，约 5 秒完成。'
-    : '先开始观察输入，再进行校准。';
+    : calibration.ready ? '把手柄平放在桌上别动，2 秒后开始校准，约 5 秒完成。'
+    : '请先连接手柄并开启输入监测，再做静止校准。';
 
   return (
     <div className={styles.shell}>
+      <aside className={styles.sidebar} data-pad-zone="sidebar">
+        <nav className={styles.nav}>{navGroups.map(group=><div className={styles.navGroup} key={group.pages[0]} role="group" aria-label={t(group.heading??'工作区')}>
+          {group.heading&&<span className={styles.navHeading} aria-hidden="true">{group.heading}</span>}
+          {group.pages.map(page=>
+          <button type="button" key={page} data-workbench-home={page==='games'?true:undefined}
+            aria-current={props.page===page?'page':undefined} aria-label={t(pages[page].label)} title={t(pages[page].label)}
+            onClick={()=>props.onNavigate(page)}><StudioIcon name={pages[page].icon} size={18}/><span>{pages[page].label}</span></button>)}
+        </div>)}</nav>
+        <div className={styles.sidebarBottom}>
+          <div className={styles.utilityActions}>
+            <button type="button" title={t('搜索设置和操作') + ' · Ctrl K'} aria-haspopup="dialog" onClick={openSearch}>
+              <StudioIcon name="search" size={16}/>搜索
+            </button>
+            <button type="button" aria-haspopup="dialog" onClick={props.onGuide}>
+              <StudioIcon name="play" size={16}/>快速上手
+            </button>
+            <button type="button" title={t('帮助与快捷键')} aria-haspopup="dialog" onClick={props.onHelp}>
+              <StudioIcon name="help" size={16}/>帮助
+            </button>
+            <button type="button" className={styles.supportButton} aria-haspopup="dialog" onClick={props.support.show}>
+              <StudioIcon name="heart" size={16} />支持开发
+            </button>
+          </div>
+                <div className={styles.preferences}>
+                  <label title="Language / 语言">
+                    <span className="language-select-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18 M12 3c5 5 5 13 0 18 M12 3c-5 5-5 13 0 18"/></svg></span>
+                    <span lang="en" translate="no">Language</span>
+                    <select aria-label="Language / 语言" value={props.language} disabled={props.languageDisabled} onChange={event=>props.onLanguage(event.target.value as Language)}>
+                      <option value="zh-CN" translate="no">中文</option><option value="en" translate="no">English</option>
+                    </select>
+                  </label>
+                  <button type="button" className={[themeStyles.themeToggle, themeStyles.compact, light ? themeStyles.on : ''].join(' ')}
+                    aria-label={light ? '切换为深色主题' : '切换为浅色主题'} aria-pressed={light}
+                    title={light ? '切换为深色主题' : '切换为浅色主题'} onClick={() => setTheme(light ? 'dark' : 'light')}>
+                    <span className={themeStyles.labelGroup}><span className={themeStyles.icon} aria-hidden="true">{light ? '☀' : '☾'}</span></span>
+                    <span className={themeStyles.switch} aria-hidden="true"><span className={themeStyles.thumb} /></span>
+                  </button>
+                </div>
+        </div>
+      </aside>
       <div className={styles.workspace}>
         <header className={styles.toolbar} data-pad-zone="toolbar">
           <div className={styles.profileTools}>
-            <button type="button" className={styles.homeButton + ' secondary-btn'} data-workbench-home
-              aria-current={overview ? 'page' : undefined} title={overview ? t('工作台') : t('返回工作台')}
-              onClick={() => props.onNavigate('overview')}>
-              <span className={overview ? undefined : styles.backIcon}><StudioIcon name={overview ? 'overview' : 'arrow'} size={16} /></span>
-              工作台
-            </button>
-            <h1 className={overview ? styles.srOnly : styles.pageTitle}>{heading.label}</h1>
+            <h1 className={styles.srOnly}>{heading.label}</h1>
             <div className={styles.profileSelect} data-profile-picker>
               <StudioIcon name="profiles" size={18} /><span>当前配置</span>
               <CurrentProfilePicker value={props.profileId} profiles={props.profiles} games={props.games} disabled={blocked}
                 onSelect={props.onSelectProfile} onChooseCommunity={props.onChooseCommunity} onCreate={props.onNewProfile}/>
               {props.dirty && <span className={styles.dirtyDot} title="有未保存的修改" />}
             </div>
+            {props.layerControls}
           </div>
           <div className={styles.toolbarActions}>
-            <button type="button" className="ghost-btn" aria-label="搜索设置和操作" title="搜索设置和操作 · Ctrl K"
-              disabled={outputBlocked} onClick={openSearch}><StudioIcon name="search" size={17}/></button>
-            {props.gamepadOn && <button type="button" className="secondary-btn" aria-label="手柄操作界面" aria-pressed
-              disabled={outputBlocked} onClick={props.onGamepad} title="方向移动，A 确认，B 返回；View + Menu 切回界面">
-              <StudioIcon name="games" size={16}/>手柄操作中
-            </button>}
+            <label className={styles.gamepadMode}>
+              <input type="checkbox" checked={props.gamepadOn} onChange={props.onGamepad}
+                disabled={outputBlocked || (!props.gamepadOn && !props.gamepadAvailable)}/>
+              手柄操作界面
+            </label>
             <button type="button" className={styles.calibrationAction + ' secondary-btn'}
               aria-label="陀螺仪静止校准" title={calibrationHint}
               disabled={calibration.blocked} onClick={calibration.onStart}>
@@ -203,48 +248,18 @@ export function StudioShell(props: Props) {
                 <StudioIcon name={stopAction ? 'stop' : 'play'} size={16}/>{actionLabel}
               </button>
             </div>
-            <details className={styles.tools}>
-              <summary aria-label="更多工具" title={props.updateVersion ? t('发现新版本 v{0}').replace('{0}', props.updateVersion) : t('更多工具')}>
-                <StudioIcon name="more" size={18} />更多工具{props.updateVersion && <span className={styles.updateDot} />}
-              </summary>
-              <div className={styles.toolsMenu}>{tools.map(command => (
-                <button key={command.label} type="button" disabled={command.disabled} onClick={event => {
-                  event.currentTarget.closest('details')?.removeAttribute('open');
-                  command.run();
-                }}><StudioIcon name={command.icon} size={16} />{command.label}</button>
-              ))}
-                <div className={styles.preferences}>
-                  <label title="界面语言">
-                    <span className="language-select-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18 M12 3c5 5 5 13 0 18 M12 3c-5 5-5 13 0 18"/></svg></span>
-                    <select aria-label="界面语言" value={props.language} disabled={props.languageDisabled} onChange={event=>props.onLanguage(event.target.value as Language)}>
-                      <option value="zh-CN" translate="no">简体中文</option><option value="en" translate="no">English</option>
-                    </select>
-                  </label>
-                  <button type="button" className={[themeStyles.themeToggle, themeStyles.compact, light ? themeStyles.on : ''].join(' ')}
-                    aria-label={light ? '切换为深色主题' : '切换为浅色主题'} aria-pressed={light}
-                    title={light ? '切换为深色主题' : '切换为浅色主题'} onClick={() => setTheme(light ? 'dark' : 'light')}>
-                    <span className={themeStyles.labelGroup}><span className={themeStyles.icon} aria-hidden="true">{light ? '☀' : '☾'}</span></span>
-                    <span className={themeStyles.switch} aria-hidden="true"><span className={themeStyles.thumb} /></span>
-                  </button>
-                </div>
-                {props.updateVersion && <button type="button" className={styles.updateLink} onClick={event => {
-                  event.currentTarget.closest('details')?.removeAttribute('open');
-                  openUpdates();
-                }}>{t('发现新版本 v{0}').replace('{0}', props.updateVersion)}</button>}
-                <div className={styles.version}>Motion Studio <span>v{version}</span></div>
-              </div>
-            </details>
           </div>
           {props.updateVersion && <aside className={styles.updateNotice} aria-label="软件更新提醒">
             <span className={styles.updateNoticeIcon}><StudioIcon name="refresh" size={20}/></span>
             <div className={styles.updateNoticeText} role="status" aria-live="polite">
               <strong>{t('发现新版本 v{0}').replace('{0}', props.updateVersion)}</strong>
-              <p>查看版本说明，下载并安装更新。</p>
+              <p>看看更新了什么，可直接下载安装。</p>
             </div>
             <button type="button" className="primary-btn" onClick={openUpdates}>查看更新<StudioIcon name="arrow" size={16}/></button>
           </aside>}
           {props.setupNotice}
         </header>
+        {props.controllerNavigation}
         <div className={styles.scrollArea} ref={scrollArea} data-pad-scroll>
           <main className={styles.main} id="studio-workspace" data-pad-zone="content">
             {props.children}
@@ -262,11 +277,8 @@ export function StudioShell(props: Props) {
               <button type="button" className="primary-btn" disabled={!props.canApply || outputBlocked} onClick={props.onApply}>应用修改<kbd>Ctrl ↵</kbd></button>
             </div>
           </div>}
-          {props.controllerNavigation}
           <div className={styles.footerRow}>
-            <button type="button" className={styles.supportButton} aria-haspopup="dialog" onClick={props.support.show}>
-              <StudioIcon name="heart" size={14} />支持开发
-            </button>
+
             <div className={styles.statusBar} role="status">
               <span className={styles.outputStatus} data-running={props.outputOn}>
                 <span className={styles.statusDot} aria-hidden="true" />{outputLabel}
@@ -301,6 +313,7 @@ export function StudioShell(props: Props) {
         </div>
       </Dialog>}
       {searchOpen && <dialog className={styles.palette} ref={palette} aria-labelledby="studio-search-title" onClose={() => setSearchOpen(false)}>
+        <div data-pad-hints/>
         <h2 className={styles.srOnly} id="studio-search-title">搜索设置和操作</h2>
         <div className={styles.paletteHeader}>
           <StudioIcon name="search" />
@@ -311,7 +324,7 @@ export function StudioShell(props: Props) {
             }} />
           <button type="button" className={styles.closeButton} aria-label="关闭搜索" onClick={() => palette.current?.close()}><StudioIcon name="close" size={18} /></button>
         </div>
-        <p className={styles.paletteHint}>搜索参数后直接定位，自动展开所在分组。</p>
+        <p className={styles.paletteHint}>输入想找的设置名，选中后直接跳转过去。</p>
         <div className={styles.commandList}>
           {commands.map(command => <button type="button" data-command key={command.label} disabled={command.disabled} onClick={() => runCommand(command)}>
             <StudioIcon name={command.icon} size={18} /><span>{command.label}{command.context&&<small>{command.context}</small>}</span><StudioIcon name="arrow" size={16} />

@@ -21,6 +21,7 @@ export type CaptureKind = 'key' | 'pad';
 export type Capture = {kind: CaptureKind; index: number | null; preview?: string[]; outerRing?: boolean; replaceOutput?: boolean};
 
 export type ActionMappingsProps = {
+  view: 'actions' | 'gameActions';
   profileId?: string;
   profile: Profile;
   baseProfile?: Profile;
@@ -48,7 +49,7 @@ type InputGroup = {input: string; rows: MappingRow[]};
 const actionCountLabel = (count: number) => count === 1
   ? t('1 个动作') : t('{0} 个动作').replace('{0}', String(count));
 
-export function ActionMappings({profile, baseProfile, layerId='', onEditBase, onOverviewSetting, profileId, status, device, blocked, capture,
+export function ActionMappings({view, profile, baseProfile, layerId='', onEditBase, onOverviewSetting, profileId, status, device, blocked, capture,
   touchOnly, onClearTouch, onUpdate, onEdit, onCapture, onCancelCapture, onAssignEscape, onBatch}: ActionMappingsProps) {
   const [query,setQuery] = useState('');
   const [controlFilter,setControlFilter] = useState<string | null>(null);
@@ -220,17 +221,16 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
     </tr>;
   }
 
-  return <div className={styles.actionLayout}>
-    <aside className={styles.preview} aria-label="手柄映射概览" data-pad-zone="mapping-overview">
+  return <>
+    {view==='actions' ? <section className={styles.preview} aria-label="手柄映射概览" data-pad-zone="mapping-overview">
+      <MappingStatusPanel status={status} profileId={profileId}/>
       <div className={styles.overviewHeading}>
         <h3>手柄映射详图</h3>
-        <button type="button" className="ghost-btn" onClick={()=>actionList.current?.scrollIntoView({block:"start"})}>游戏动作</button>
       </div>
       <MappingOverview profile={overview.profile} layerId={layerId} layerName={overview.layer?.name} entries={overview.entries}
         device={device} status={live} blocked={locked} canAdd={canAdd} onAdd={addAction}
         onOpen={openOverviewEntry}/>
-      <MappingStatusPanel status={status} profileId={profileId}/>
-    </aside>
+    </section> :
     <section ref={actionList} className={styles.tableCard} aria-label="游戏动作" data-pad-zone="mapping-actions">
       <div className={styles.tableIndex}>
         {mappedControls.length > 0 ? <div className={styles.controlIndex} role="group" aria-label="有映射的手柄控件">
@@ -294,7 +294,7 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
             virtual ? '添加手柄映射，或填入标准布局。' : '添加第一个动作，例如“跳跃 → 空格 → A”。'}
         </p>}
       </div>
-    </section>
+    </section>}
     {extra&&(!passthrough||extra.action.kind==='turn')&&<MotionActionEditor inputLayout={layout} action={extra.action} blocked={blocked} onClose={()=>setExtra(null)}
       onSave={action=>{
         onUpdate(draft=>{
@@ -309,5 +309,5 @@ export function ActionMappings({profile, baseProfile, layerId='', onEditBase, on
         });
         setExtra(null);
       }}/>}
-  </div>;
+  </>;
 }
