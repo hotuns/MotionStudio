@@ -45,7 +45,7 @@ export function StudioOverview({ profile, device, status, deviceCount, guideStep
   const smooth = gyro&&usesJsmAim(gyro)?nativeSmoothing(gyro):undefined;
   const sensorOutput = isSensorOutput(gyro?.output);
   const windowMs = sensorOutput ? gyro?.ds4_imu_filter?.smoothing_ms??0
-    : smooth?(smooth.threshold>0?smooth.window:0):gyro?.smoothing_ms??0;
+    : smooth?(smooth.enabled?smooth.window:0):gyro?.smoothing_ms??0;
   const output = profile?.virtual_gamepad === 'dualsense' ? 'DualSense'
     : profile?.virtual_gamepad === 'dualshock_4' ? 'DualShock 4'
     : profile?.virtual_gamepad === 'xbox_360' ? 'Xbox 360' : '键盘与鼠标';

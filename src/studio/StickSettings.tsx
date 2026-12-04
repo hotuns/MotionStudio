@@ -42,7 +42,7 @@ function StickMouseCurve({stick, update}: {stick: Profile['stick_mouse']; update
     {points && <CurveEditor kind="stick" points={points} sampled={custom?undefined:sampled}
       onChange={next=>update(p=>{p.stick_mouse.response_points=next;})}/>}
     {custom ? <button type="button" className="ghost-btn" onClick={()=>update(p=>{delete p.stick_mouse.response_points;})}>恢复指数曲线</button>
-      : points ? <p className={styles.hint}>首次编辑控制点时切换为分段响应，可随时恢复原指数。</p>
+      : points ? <p className={styles.hint}>拖动控制点后会自动切换为分段曲线，随时可以恢复回指数曲线。</p>
       : <p className={styles.hint} role="status">{reply?.key===key?'曲线暂未更新，请检查当前参数。':'正在计算响应曲线…'}</p>}</>}
   </SettingField>;
 }
@@ -58,7 +58,7 @@ export const StickSettings = memo(function StickSettings({profile,update,onMeasu
     <SettingSection id="stick-game-response" title="虚拟右摇杆响应" lazy>
       <Toggle label="矫正实体摇杆输出" value={profile.gyro.right_stick_curve?.linearize_stick??false}
         onChange={value=>update(p=>{p.gyro.right_stick_curve={...p.gyro.right_stick_curve,linearize_stick:value};})}/>
-      <p className={styles.hint}>将实体摇杆映射到虚拟右摇杆后，有效推杆量 50% 对应满杆转速的 50%。可以单独使用，也可以与体感和快速转向共用这条游戏曲线。</p>
+      <p className={styles.hint}>让实体右摇杆也走下面的补偿曲线，推到一半就刚好是半速。可单独开，也可以和体感、拨动共用。</p>
       <GameStickResponse profile={profile} update={update} onMeasureCurve={onMeasureCurve}/>
     </SettingSection>
     <FlickStickSettings profile={profile} update={update}/>
@@ -74,7 +74,7 @@ export const StickSettings = memo(function StickSettings({profile,update,onMeasu
           <Range label="最大移动速度" value={stick.speed} min={100} max={10000} step={100} unit=" 计数/s"
             onChange={value=>update(draft=>{draft.stick_mouse.speed=value;})}/>
           {!stick.response_points && stick.response_model!=='bezier' && <Range label="摇杆鼠标响应" value={stick.exponent} min={1} max={4} step={0.1}
-            onChange={value=>update(draft=>{draft.stick_mouse.exponent=value;})} help="1 为线性。数值越大，小幅拨动时移动越慢。"/>}
+            onChange={value=>update(draft=>{draft.stick_mouse.exponent=value;})} help="1 表示线性；数值越大，轻推摇杆越慢、更容易精细瞄准。"/>}
         </div>
         <StickMouseCurve stick={stick} update={update}/>
       </>}
@@ -86,7 +86,7 @@ export const StickSettings = memo(function StickSettings({profile,update,onMeasu
         <Range label="右摇杆外圈阈值" value={zones.right_outer} min={0.1} max={1} step={0.01} onChange={value=>update(p=>{p.stick_zones={...zones,right_outer:value};})}/>
       </div>
       <Range label="区域切换回差" value={zones.hysteresis} min={0} max={0.09} step={0.01} onChange={value=>update(p=>{p.stick_zones={...zones,hysteresis:value};})}/>
-      <p className={styles.hint}>在「动作映射」中可绑定整个外圈，也可分别绑定上、下、左、右外圈。四个方向各占 90°，沿外圈转动即可切换方向。整圈和四向共用这里的阈值与回差。内圈从中心死区之外开始。</p>
+      <p className={styles.hint}>可在「动作映射」里绑定整个外圈（比如推到底自动冲刺），或分别绑定上下左右四个外圈方向。内圈从中心死区之外开始算。</p>
     </SettingSection>
     <StickCalibrationSettings profile={profile} update={update}/>
   </div>;

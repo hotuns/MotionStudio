@@ -451,18 +451,20 @@ impl MotionRuntime {
         // Positive screen Y points down; the canonical pitch is nose-up.
         let mut rate = Vec2::new(raw.x, -raw.y);
         if apply_custom && self.custom_filters.has_stage(FilterStage::BeforeBuiltin) {
-            rate = filter_screen_rate(
+            rate = m.script_axis.select(rate, filter_screen_rate(
                 &mut self.custom_filters,
                 FilterStage::BeforeBuiltin,
                 custom_sample,
                 rate,
-            );
+            ));
         }
-        rate = suppress_idle(g, rate, sensor_noise);
+        rate = m.idle_axis.select(rate, suppress_idle(g, m.idle_axis.select(Vec2::ZERO, rate), sensor_noise));
         let settings = cc_settings(g);
-        rate = self.smoothing.tick(g, rate, dt);
-        let speed = rate.length();
-        rate = cutoff_recovery(g, rate, speed, dt, &mut self.recovery);
+        let axis = if m.smoothing == crate::motion_config::Smoothing::OneEuro { m.euro_axis } else { m.smooth_axis };
+        rate = axis.select(rate, self.smoothing.tick(g, axis.select(Vec2::ZERO, rate), dt));
+        let speed = m.brake_axis.select(Vec2::ZERO, rate).length();
+        let gated = m.idle_axis.select(Vec2::ZERO, rate);
+        rate = m.idle_axis.select(rate, cutoff_recovery(g, gated, gated.length(), dt, &mut self.recovery));
         // A 125 ms, time-weighted history keeps trackball behavior independent of Hz.
         self.history.push_back((rate, dt));
         let mut total: f32 = self.history.iter().map(|(_, t)| *t).sum();
@@ -494,9 +496,10 @@ impl MotionRuntime {
         self.was_tracking = tracking;
         let speed_after = rate.length();
         let gain = acceleration_gain(&g.acceleration, &settings, speed_after);
-        rate *= gain * self.brake.tick(&settings, dt, speed, speed_after);
+        let brake = self.brake.tick(&settings, dt, speed, m.brake_axis.select(Vec2::ZERO, rate).length());
+        rate = m.brake_axis.select(rate * gain, rate * (gain * brake));
         let (x, y) = cc::angle_snap(&settings, rate.x, rate.y);
-        rate = Vec2::new(x, y);
+        rate = m.snap_axis.select(rate, Vec2::new(x, y));
         if m.invert_x {
             rate.x = -rate.x;
         }
@@ -504,12 +507,12 @@ impl MotionRuntime {
             rate.y = -rate.y;
         }
         if apply_custom && self.custom_filters.has_stage(FilterStage::AfterBuiltin) {
-            rate = filter_screen_rate(
+            rate = m.script_axis.select(rate, filter_screen_rate(
                 &mut self.custom_filters,
                 FilterStage::AfterBuiltin,
                 custom_sample,
                 rate,
-            );
+            ));
         }
         MotionSample {
             rate,
@@ -560,6 +563,11 @@ fn acceleration_gain(a: &GyroAcceleration, settings: &cc::Settings, speed: f32) 
 pub(crate) fn cc_settings(g: &Gyro) -> cc::Settings {
     let m = &g.motion;
     cc::Settings {
+        smooth_axis: m.smooth_axis.mask(),
+        euro_axis: m.euro_axis.mask(),
+        idle_axis: m.idle_axis.mask(),
+        snap_axis: m.snap_axis.mask(),
+        brake_axis: m.brake_axis.mask(),
         angle_snap: m.angle_snap,
         angle_snap_ease: m.angle_snap_ease,
         brake_strength: m.brake_strength,

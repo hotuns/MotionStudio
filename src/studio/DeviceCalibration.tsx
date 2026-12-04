@@ -31,18 +31,18 @@ export function DeviceCalibration({device,status,sensor,canCalibrate,calibrating
       .map(radians=>radians*180/Math.PI));
   },[sensor]);
   return <div className={motionStyles.panel + ' ' + styles.body}>
-    <p className={motionStyles.notice}>校准结果按设备保存在本机，同一手柄的游戏配置共用。</p>
+    <p className={motionStyles.notice}>校准数据跟手柄绑定，同一把手柄的所有游戏配置共用。</p>
     <fieldset className={styles.columns + ' studio-content'} disabled={blocked}>
       <div className={styles.column}>
         <Group title="陀螺仪静止校准">
-          <p className={motionStyles.hint}>放稳手柄，2 秒后开始采样，约 5 秒完成。</p>
-          <p className="studio-muted">校准成功后会自动保存陀螺仪零偏和噪声底。</p>
+          <p className={motionStyles.hint}>把手柄平放桌面别动，2 秒后开始采样，约 5 秒完成。</p>
+          <p className="studio-muted">完成后自动保存陀螺仪零偏和底噪，用来消除静止漂移。</p>
           <button type="button" className="secondary-btn" disabled={!canCalibrate || calibrating}
             onClick={onCalibrate}>静止校准与噪声测量</button>
-          {!canCalibrate && !calibrating && <p className={motionStyles.hint}>先开始观察输入，再进行校准。</p>}
+          {!canCalibrate && !calibrating && <p className={motionStyles.hint}>先点上方「开始观察输入」，再进行校准。</p>}
         </Group>
         <Group title="加速度计六面校准">
-          <p className={motionStyles.hint}>依次将指定方向朝上并放稳，采集每个轴的正反两面。每个轴两面都记录后，会计算该轴的偏移与比例。X 指向右握把，Y 指向手柄正面，Z 指向身体。</p>
+          <p className={motionStyles.hint}>依次把指定面朝上放稳，每轴测完正反两面会自动算出偏差。X 指向右握把，Y 指向手柄正面，Z 指向自己。</p>
           <div className={styles.faceGrid}>
             {axes.flatMap((name, axis) => [false, true].map(positive => {
               const saved = sensor?.accel_faces[axis]?.[positive ? 1 : 0] != null;

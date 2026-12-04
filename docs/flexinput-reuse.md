@@ -581,3 +581,15 @@ FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be, crates/hidmaestro/src/instal
 ## Physical controller groups for automatic hiding
 
 FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be, crates/devices/src/devnode.rs (interface_instance_id, ancestors, xinput_devnodes, strings_property and container_of_instance) and crates/hidmaestro/src/hidhide.rs. Studio groups physical gaming nodes by device ancestry, persists an optional representative per input path and resolves it again in the host and helper. A logical slot is not evidence of device identity. Recheck saved choices when slots are reassigned. Shared receiver roots with unrelated inputs and ambiguous multiple gamepads are excluded. The existing lease, virtual output verification and journal still own rule changes.
+
+## Screen-axis filtering
+
+FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be, crates/engine/src/eval/modules/jsm/{cc,aim}.rs. Upstream exposes only paired controls. Add default-both axis masks at existing smoothing, One Euro, cutoff, snap and brake stages. Studio selects screen-script channels after projection. Keep original timing, projection, gain, blocking, Flick and raw IMU processing.
+
+## Button-edge stabilization
+
+FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be crates/devices/src/click_gate.rs: expose SampleClickGate as a thin entry point to the existing Gate::begin_hold and Gate::emit. The public ClickGates::apply consumes a polled pin map and cannot take separate timestamped edges and samples. Keep the native reference median, overlapping holds and release ramp. Studio supplies its validated hold/release durations directly (including longer Studio windows), with no lookahead, and handles trigger hysteresis, press/release selection and screen-axis strength blending. The estimator continues to observe unmodified physical samples.
+
+Pre-smoothing switch: FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be crates/engine/src/eval/modules/jsm/aim.rs and cc.rs already bypass rolling and decay smoothing with zero window and threshold. Studio applies those zeros only to runtime settings and preview, preserving saved parameters and independent One Euro and button stabilization settings.
+
+Mouse and virtual stick aiming use the same native ClickGate at every nonzero strength. At full strength the selected axes use the complete gated signal. The obsolete until_release flag is accepted on load and omitted on save.

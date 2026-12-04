@@ -37,11 +37,11 @@ export function FeedbackSettings({profile,device,status,layerMode,update}:Props)
   }
  });
  return <div className={styles.group}>
-  <p className={styles.hint}>把游戏发给虚拟手柄的震动／灯光交回当前所选实体手柄。Xbox 主要提供震动，DualShock 4 还可以提供灯光；实际能力取决于实体接口。</p>
+  <p className={styles.hint}>把游戏发给虚拟手柄的震动和灯光传回实体手柄。Xbox 支持震动，DualShock 4 / DualSense 还支持灯光，实际效果取决于手柄硬件。</p>
   <div className={settingStyles.fieldGrid}>
    {profile.virtual_gamepad==='dualsense'&&<div>
     <Toggle label="DualSense 原生反馈" settingPath="feedback.dualsense_bt_haptics" disabled={layerMode} value={native} onChange={setNative}/>
-    <p className={styles.hint}>跟随游戏切换普通震动与原生触觉，同时回传自适应扳机和手柄扬声器音效。</p>
+    <p className={styles.hint}>蓝牙直连也能获得插线级体验：自动适配游戏震动与触觉反馈，同时完整回传自适应扳机和手柄扬声器音效。</p>
     {native&&<Range label="音圈触觉强度" settingPath="feedback.audio_haptics_gain" value={config.audio_haptics_gain} min={0} max={2} step={0.05} unit="×" onChange={v=>set('audio_haptics_gain',v)}/>}
    </div>}
    {!native&&<div>
@@ -53,10 +53,10 @@ export function FeedbackSettings({profile,device,status,layerMode,update}:Props)
   {profile.virtual_gamepad==='dualsense'&&<>
    <Toggle label="APEX 6 Pro 音圈触觉（实验性）" settingPath="feedback.audio_haptics_enabled" disabled={layerMode} value={config.audio_haptics_enabled} onChange={v=>set('audio_haptics_enabled',v)}/>
    {layerMode&&<p className={styles.hint}>音圈输出开关在基础层设置，配置层可以调整触觉强度。</p>}
-   <p className={styles.hint}>转发游戏原生 DualSense 触觉到 APEX 6 Pro 握把。支持有线和接收器，启动时检查型号与音圈能力。</p>
+   <p className={styles.hint}>把游戏原生 DualSense 触觉震动转给飞智八爪鱼 6 Pro 握把（支持有线和无线接收器）。</p>
    {config.audio_haptics_enabled && /APEX command 0xa1 timed out/i.test(runtime?.haptics?.error || (status?.state==='faulted' && status.message) || '') &&
     <p role="alert">读取八爪鱼配置槽超时。请关闭飞智空间站网页并退出 xHaptics Engine，再启动映射。若仍超时，请退出 Motion Studio，将手柄关机再开机，然后只打开 Motion Studio 重试。</p>}
-   <p className={styles.hint}>需要先安装 usbip-win2 虚拟 USB 主控制器。游戏声音请选择原有扬声器或耳机。</p>
+   <p className={styles.hint}>需先在「设置与组件」安装 usbip-win2 驱动；游戏音频输出仍选你原来的耳机或音箱即可。</p>
    {config.audio_haptics_enabled&&<Range label="音圈触觉强度" settingPath="feedback.audio_haptics_gain" value={config.audio_haptics_gain} min={0} max={2} step={0.05} unit="×" onChange={v=>set('audio_haptics_gain',v)}/>}
    {runtime?.haptics&&<div role="status">
     <p>{runtime.haptics.error?'音圈输出异常':runtime.haptics.state==='streaming'?'音圈输出已建立':runtime.haptics.state==='starting'?'正在检查音圈接口':runtime.haptics.state==='paused'?'音圈输出已暂停':'音圈输出已停止'}</p>
@@ -66,7 +66,7 @@ export function FeedbackSettings({profile,device,status,layerMode,update}:Props)
   </>}
   {device&&<p className={styles.hint}>所选接口：{device.rumble?'支持震动':'未报告震动支持'} · {device.lightbar?'支持灯光':'未报告灯光支持'}</p>}
   {profile.virtual_gamepad==='none'?<p className={styles.hint}>选择虚拟手柄输出后，游戏反馈回传才会运行。</p>:runtime?.active?<p role="status">{runtime.awaiting_new_command?'等待新的游戏反馈':'正在回传游戏反馈'} · <span translate="no">{Math.round(runtime.rumble[0]*100)}% / {Math.round(runtime.rumble[1]*100)}%</span></p>:null}
-  <p className={styles.hint}>录入、停止、断线和切换时释放震动，恢复后等待新的游戏命令。停止灯光回传时取消待发送颜色，设备保留最后颜色。</p>
+  <p className={styles.hint}>停止映射、断连或录键时会自动停震，防止手柄一直震不停。</p>
  </div>;
 }
 
@@ -88,17 +88,17 @@ export function TouchpadSettings({profile,device,status,update}:Props){
    const current=touchpadConfig(p);
    p.touchpad={...current,passthrough:v,enabled:v?false:current.enabled};
   })}/>}
-  {native && <p className={styles.hint}>将双指触点和触摸板按下直接发送至虚拟 DualSense。透传期间暂停触摸板鼠标与触控动作。</p>}
+  {native && <p className={styles.hint}>把双指触控和触摸板按下原样传给虚拟 DualSense（透传时会暂停触摸板鼠标与滑动手势）。</p>}
   {!native && <><Toggle label="启用触摸板鼠标" value={config.enabled} onChange={v=>set('enabled',v)}/>
-  <p className={styles.hint}>单指移动光标，双指滚动。单指轻点为左键，双指轻点为右键，按住触摸板可拖动。双触摸板使用左板滚动、右板移动，双板同时按下为中键。</p>
+  <p className={styles.hint}>单指移光标、轻点左键，双指滚动、轻点右键，按住触摸板可拖动。双触摸板手柄默认左板滚、右板移，双板同按为中键。</p>
   {config.enabled&&<><div className={settingStyles.fieldGrid}>
    <Range label="触摸板指针速度" value={config.pointer_speed} min={0.1} max={5} step={0.05} unit="×" onChange={v=>set('pointer_speed',v)}/>
    <Range label="触摸板滚动速度" value={config.scroll_speed} min={0.1} max={5} step={0.05} unit="×" onChange={v=>set('scroll_speed',v)}/>
   </div><Toggle label="自然滚动" value={config.natural_scroll} onChange={v=>set('natural_scroll',v)}/>
-  <p className={styles.hint}>保存后应用。启用或切换时手指已在触摸板上，会等待全部抬起再开始，避免误点击。动作列表中的触摸板按键映射仍会执行。</p></>}
+  <p className={styles.hint}>保存后生效。开启时如果手指正好放在板上，抬起再放才会响应，避免误触。动作映射里的触摸板按键照常生效。</p></>}
   <details><summary>触摸板方向手势</summary>
-   <p className={styles.hint}>在动作映射中添加动作，输入选择「触摸板上滑／下滑／左滑／右滑」，即可分别绑定按键。无需开启触摸板鼠标。</p>
-   <p className={styles.hint}>沿主要方向滑动超过触摸板约 18% 的距离后，该方向保持触发，手指停住或移回也会继续，抬手时释放；再次落指可重新滑动。双指或双触摸板的同方向手势会合并，最后一根触发该方向的手指抬起才释放。建议使用默认的按住触发方式。</p>
+   <p className={styles.hint}>在动作映射里选「触摸板上滑／下滑／左滑／右滑」就能把滑动绑成任意按键，不需要开启触摸板鼠标。</p>
+   <p className={styles.hint}>手指划过约 1/5 面板距离就会触发该方向，并一直按住直到松手抬指，适合绑成翻页、切武器等（建议用默认的按住触发）。</p>
   </details></>}
   <details><summary>实时触摸预览</summary>
    <p className={styles.hint}>{device?.touchpads?'当前接口已报告触摸板，预览保留原始触点。':'当前接口未报告触摸板。可以先保存设置，连接支持触摸坐标的接口后使用。'}</p>

@@ -111,7 +111,7 @@ export function MotionActionEditor({action, onClose, onSave, blocked,inputLayout
     : within(draft.value.degrees,-720,720) && within(draft.value.duration_ms,0,5000));
 
   return <Dialog title={draft.kind==='motion'?'设置体感动作':'设置定角转身'}
-    description="动作在体感开启后生效，暂停体感时会停止输出。"
+    description="这些动作在体感开启时生效；按住暂停体感时会暂时停止。"
     onClose={onClose} onSubmit={()=>{if (ready && !blocked && !recording) onSave(draft);}}
     actions={<>
       <button type="button" className="secondary-btn" onClick={onClose}>取消</button>

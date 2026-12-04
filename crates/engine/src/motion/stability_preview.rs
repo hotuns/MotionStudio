@@ -134,6 +134,7 @@ fn smoothing(gyro: &Gyro) -> Vec<Point> {
             counts_per_degree: 1.,
             smoothing_ms: gyro.smoothing_ms,
             jsm_response: crate::profile::JsmResponse {
+                smoothing_enabled: gyro.jsm_response.smoothing_enabled,
                 smooth_time_ms: gyro.jsm_response.smooth_time_ms,
                 smooth_threshold_dps: gyro.jsm_response.smooth_threshold_dps,
                 decay_smoothing: gyro.jsm_response.decay_smoothing,

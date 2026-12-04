@@ -82,8 +82,8 @@ export function ControllerOverlaySettings({value,busy,onChange}:{
       </div>
       {content!=='key_mouse'&&<label className={styles.check}><input type="checkbox" aria-label="悬浮手柄跟随姿态" checked={settings.follow_motion} disabled={busy}
         onChange={event=>change({follow_motion:event.target.checked})}/>跟随手柄姿态</label>}
-      {content!=='controller'&&<p className="studio-muted">启动映射后，亮色表示按住，淡色表示刚松开。鼠标轨迹显示最近 300 毫秒的相对位移。</p>}
-      {settings.enabled&&<p className="studio-muted">桌面悬浮窗置顶并允许鼠标穿透，适合在无边框游戏中校对。</p>}
+      {content!=='controller'&&<p className="studio-muted">启动映射后，亮色代表正按着，淡色代表刚松手；鼠标轨迹显示最近 0.3 秒的移动路线。</p>}
+      {settings.enabled&&<p className="studio-muted">桌面悬浮窗始终置顶且鼠标可穿透，不会挡操作，适合无边框窗口游戏。</p>}
     </>}
   </section>;
 }

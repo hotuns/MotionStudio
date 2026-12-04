@@ -26,6 +26,7 @@ function stabilityArgs(gyro: Gyro, deviceNoise?: number) {
       output: gyro.output,
       jsm_response: {
         cutoff_recovery_dps:gyro.jsm_response?.cutoff_recovery_dps,
+        smoothing_enabled:gyro.jsm_response?.smoothing_enabled,
         smooth_time_ms:gyro.jsm_response?.smooth_time_ms,
         smooth_threshold_dps:gyro.jsm_response?.smooth_threshold_dps,
         decay_smoothing:gyro.jsm_response?.decay_smoothing,
@@ -92,8 +93,9 @@ export function StabilityCurve({kind, curves, gyro, deviceNoise, onChange}: {
     case 'smoothing': {
       if (native) {
         const smooth = nativeSmoothing(gyro);
-        controls.push(parameter('smooth_time_ms','平滑窗口',smooth.window,0,2000,1,' ms'),
-          parameter('smooth_threshold_dps','平滑阈值',smooth.threshold,0,2000,0.1,' °/s','y'));
+        if(!smooth.enabled)break;
+        controls.push(parameter('smooth_time_ms','平滑窗口',smooth.window,1,2000,1,' ms'),
+          parameter('smooth_threshold_dps','平滑阈值',smooth.threshold,0.1,2000,0.1,' °/s','y'));
       } else if (m.smoothing!=='one_euro') {
         controls.push(parameter('smoothing_ms','平滑时间',gyro.smoothing_ms,0,50,1,' ms'));
         if (m.smoothing==='decay') controls.push(parameter('decay_threshold','退出平滑的转速',m.decay_threshold,0.1,2000,0.1,' °/s','y'));

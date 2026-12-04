@@ -15,6 +15,9 @@ export const settingsCatalog: SettingTarget[] = [
   ...group('motion','motion-sensitivity','gyro.',[
     ['sensitivity','体感灵敏度'], ['vertical_ratio','垂直灵敏度比例'],
   ]),
+  ...group('motion','motion-smoothing','gyro.motion.button_stability.',[
+    ['enabled','按键扰动抑制'],['strength','扰动抑制强度'],['axis','抑制作用轴'],
+  ]),
   ...group('motion','motion-idle','gyro.jsm_response.',[['cutoff_recovery_dps','完全恢复转速']]),
   ...group('motion','motion-direction','gyro.jsm_response.',[
     ['mouse_x_axes','水平瞄准输入轴','MOUSE_X_FROM_GYRO_AXIS'], ['mouse_y_axes','垂直瞄准输入轴','MOUSE_Y_FROM_GYRO_AXIS'],
@@ -42,7 +45,7 @@ export const settingsCatalog: SettingTarget[] = [
   ]),
   ...group('motion','motion-smoothing','gyro.',[['smoothing_ms','平滑时间']]),
   ...group('motion','motion-smoothing','gyro.jsm_response.',[
-    ['decay_smoothing','前置平滑方式'], ['smooth_time_ms','平滑窗口'], ['smooth_threshold_dps','平滑阈值'], ['one_euro','叠加 One Euro 滤波'],
+    ['decay_smoothing','前置平滑方式'], ['smooth_time_ms','平滑窗口'], ['smooth_threshold_dps','平滑阈值'], ['smoothing_enabled','前置平滑'], ['one_euro','One Euro 自适应滤波'],
   ]),
   ...group('motion','motion-smoothing','gyro.motion.',[
     ['smoothing','平滑方式','One Euro 自适应滤波'], ['decay_threshold','退出平滑的转速'], ['one_euro_cutoff','最低截止频率'], ['one_euro_beta','速度响应系数'],

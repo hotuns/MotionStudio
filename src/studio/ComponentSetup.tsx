@@ -40,8 +40,8 @@ export function ComponentSetup({wizard,plan,checking,error,rebootRequired,profil
     {wizard&&<FirstRunSteps step={2}/>}
     <div className={styles.intro}>
       <span className={styles.icon}><StudioIcon name="settings" size={26}/></span>
-      <div><h3>{plan.ready&&!rebootRequired?'所需组件已就绪':'先准备组件，再开始映射'}</h3>
-        <p>安装 Motion Studio 后，还需要为所用功能准备系统组件。下方只列出当前配置需要的项目。</p></div>
+      <div><h3>{plan.ready&&!rebootRequired?'所需组件已就绪':'先装好组件，再开始映射'}</h3>
+        <p>下面只列出当前配置用得到的驱动组件，装完就能直接开玩。</p></div>
     </div>
     <div className={styles.scope}><span>当前配置</span><strong translate="no">{profileName??t('尚未选择配置')}</strong>
       <span>{t('已就绪 {0} / {1}').replace('{0}',String(plan.items.length-plan.issues.length)).replace('{1}',String(plan.items.length))}</span></div>
@@ -68,8 +68,8 @@ export function ComponentSetup({wizard,plan,checking,error,rebootRequired,profil
         </button>}
     </li>)}</ol>
     {!plan.items.length&&<p>当前输出方式无需额外安装组件，可以继续检查手柄输入和配置。</p>}
-    {plan.ready&&!rebootRequired?<p className={styles.tip}>组件已就绪。连接手柄、选择配置后，可以启动映射。</p>
-      :!!plan.installable.length&&<p className={styles.tip}>点击一键安装后，按 Windows 提示授权，软件会依次安装并检测所需组件。需要重启时会提示；取消授权后可以稍后继续。</p>}
+    {plan.ready&&!rebootRequired?<p className={styles.tip}>组件都已就绪，连上手柄、选好配置就能启动映射。</p>
+      :!!plan.installable.length&&<p className={styles.tip}>点「一键安装」后按提示同意管理员授权即可，软件会自动依次安装并检查。如需重启会提前提醒。</p>}
     <button type="button" className={styles.settings} disabled={busy} onClick={onSettings}>组件管理<StudioIcon name="arrow" size={14}/></button>
   </Dialog>;
 }

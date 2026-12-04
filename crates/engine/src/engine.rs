@@ -1027,6 +1027,14 @@ impl Engine {
                 flick.enabled && self.stick_value_radial(flick.stick).length() >= self.jsm.flick_threshold();
         }
         self.eval_controls(true, self.action_time_ns);
+        let guard = &self.profile.gyro.motion.button_stability;
+        if guard.enabled {
+            let mut levels = [0.; 8];
+            for (value, key) in levels.iter_mut().zip(&guard.inputs) {
+                *value = self.input_value(key);
+            }
+            self.jsm.guard_buttons(levels, 0, false);
+        }
         if touch_changed {
             self.advance_touch((self.stick_time * 1e9) as u64, true);
         }
@@ -1826,6 +1834,14 @@ impl Engine {
             InputEvent::Touch { .. } | InputEvent::Button { .. } | InputEvent::Axis { .. }
         ) {
             self.advance_touch(now_ns, !allow_toggle);
+            let g = &self.profile.gyro;
+            if g.motion.button_stability.enabled && g.uses_jsm_aim() && self.measuring.is_none() {
+                let mut levels = [0.; 8];
+                for (value, key) in levels.iter_mut().zip(&g.motion.button_stability.inputs) {
+                    *value = self.input_value(key);
+                }
+                self.jsm.guard_buttons(levels, now_ns, allow_toggle && self.active);
+            }
         }
         &self.frame
     }

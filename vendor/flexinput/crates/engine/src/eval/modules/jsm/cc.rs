@@ -49,6 +49,11 @@ pub struct Settings {
     pub sigmoid_width: f32,
     pub jump_tau: f32,
     /// `GYRO_SMOOTHING_DECAY`: swap the rolling-average smoother for a decaying one.
+    pub smooth_axis: [bool; 2],
+    pub euro_axis: [bool; 2],
+    pub idle_axis: [bool; 2],
+    pub snap_axis: [bool; 2],
+    pub brake_axis: [bool; 2],
     pub decay_smoothing: bool,
     /// `ONE_EURO_MIN_CUTOFF` / `ONE_EURO_SPEED_COEFF`. The filter itself is switched
     /// on by the `ONE_EURO_FILTER` *command*, not by a setting — see `enabled`.
@@ -82,6 +87,11 @@ impl Default for Settings {
             sigmoid_mid: 20.0,
             sigmoid_width: 8.0,
             jump_tau: 1.5,
+            smooth_axis: [true; 2],
+            euro_axis: [true; 2],
+            idle_axis: [true; 2],
+            snap_axis: [true; 2],
+            brake_axis: [true; 2],
             decay_smoothing: false,
             one_euro_min_cutoff: 6.0,
             one_euro_speed_coeff: 0.3,

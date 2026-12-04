@@ -33,9 +33,9 @@ export function TriggerSettings({profile, layerMode, update, onEditBase}: {
   const skipping = [stage.left_mode, stage.right_mode].some(mode => mode.startsWith('may_skip') || mode.startsWith('must_skip'));
   return <div className={settingStyles.page}>
     <SettingSection id="trigger-stages" title="扳机轻拉与全拉" defaultOpen summary={layerMode?'基础层共用':'轻拉与全拉'}>
-      <p className={styles.hint}>在动作里分别选择 LT 或 RT 的轻拉和全拉。全拉点取决于校准后的最大行程。</p>
+      <p className={styles.hint}>在动作映射里可以分别给 LT / RT 的「轻拉」和「全拉」绑不同按键（比如轻拉瞄准、按到底屏息）。全拉点按校准后的最大行程判定。</p>
       {layerMode && <div className="studio-actions">
-        <p className={styles.hint}>轻拉和全拉规则在基础层设置，所有配置层共用。</p>
+        <p className={styles.hint}>双段扳机规则只在基础层设置，所有配置层共用。</p>
         <button type="button" className="secondary-btn" onClick={onEditBase}>编辑基础层</button>
       </div>}
       <fieldset className="studio-content" disabled={layerMode}>

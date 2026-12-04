@@ -24,7 +24,7 @@ export function StickInputSettings({profile,update}:Props) {
       onChange={enabled=>update(p=>{p.stick_rebound_ms=enabled?40:null;})}/>
     {profile.stick_rebound_ms!=null&&<Range label="防回弹窗口" value={profile.stick_rebound_ms} min={10} max={150} step={5} unit=" ms" slider={false}
       onChange={ms=>update(p=>{p.stick_rebound_ms=ms;})}/>}
-    <p className={styles.hint}>抑制快速松杆时越过中心造成的短暂反向输入。默认关闭，可按手柄手感启用。</p>
+    <p className={styles.hint}>抑制快速松杆时摇杆弹过中心引起的反向误触（默认关闭，有回弹漂移再开）。</p>
   </SettingSection>;
 }
 
@@ -58,8 +58,8 @@ export function StickDirectionSettings({profile,update}:Props) {
         </div>;
       })}
     </div>
-    <p className={styles.hint}>八向重叠：斜推同时触发相邻两键，例如 W+D；映射阈值按摇杆整体推离中心的幅度判断。按轴阈值：水平和垂直方向分别达到阈值才触发。</p>
-    {(c.lstick_directions==='eight_way'||c.rstick_directions==='eight_way')&&<p className={styles.hint}>重叠角度越大，同时触发相邻两方向的范围越宽。0° 只触发单方向，90° 时除正方向外均触发相邻两方向。默认约 36.87°。</p>}
+    <p className={styles.hint}>八向重叠：斜推可同时按住两个方向键（如 W+D，适合移动）；按轴阈值：水平和垂直各自达到阈值才触发。</p>
+    {(c.lstick_directions==='eight_way'||c.rstick_directions==='eight_way')&&<p className={styles.hint}>重叠角度越大，越容易斜向同时按住两键。0° 只触发单方向，默认约 36.87°。</p>}
   </SettingSection>;
 }
 
@@ -124,7 +124,7 @@ export function TriggerInputSettings({profile, update}: Props) {
         {number('trig_hysteresis','扳机数字回差',0,0.5)}
         {number('trig_debounce_ms','扳机松开防抖时间',native.trigger_debounce_ms,5000,1)}
       </div>}
-      <p className={styles.hint}>数字扳机达到阈值时输出满行程。轻拉与全拉仍根据实际行程区分。</p>
+      <p className={styles.hint}>开启后，扳机一过阈值就直接输出满行程（类似微动扳机）。轻拉与全拉仍按实际按压深度区分。</p>
     </SettingSection>
   </>;
 }

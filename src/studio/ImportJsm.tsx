@@ -81,7 +81,7 @@ export function ImportJsm({onClose, onImported, games, initialGame}: {onClose: (
     || (filter === 'review' && ['approximate', 'skipped'].includes(line.status)) || filter === line.status) ?? [];
   return <Dialog title="导入文本配置" onClose={onClose} error={error}
     onSubmit={() => { if (!busy) void (report ? create() : preview()); }}
-    description="选择文本文件或粘贴映射命令，预览后保存为可编辑的游戏配置。"
+    description="导入 JSM 等文本配置或直接粘贴映射命令，预览转换结果后再保存成新配置。"
     actions={<>
       <button type="button" className="secondary-btn" onClick={onClose}>取消导入</button>
       {report

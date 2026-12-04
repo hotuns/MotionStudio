@@ -166,8 +166,8 @@ export function ProfileShareDialog({community, onClose, onImport, onImportGame, 
 
   const close = () => { if (operation !== 'save') onClose(); };
   return <Dialog title={result?.kind === 'game' ? '预览整组配置' : community ? '预览配置' : '输入配置码'} onClose={close} onSubmit={() => void submit()} error={error}
-    description={result ? '添加后可在本地配置中编辑，由你决定何时应用。' :
-      community ? undefined : communityProfilesEnabled ? '粘贴好友分享的单份或整组配置码，也支持社区短码。' : '粘贴好友分享的单份或整组配置码。'}
+    description={result ? '导入后会保存到本地配置库，随时可以编辑和启用。' :
+      community ? undefined : communityProfilesEnabled ? '粘贴朋友发来的单份或整组配置码，也可以直接输社区短码。' : '粘贴朋友发来的单份或整组配置码。'}
     actions={<>
       <button type="button" className="secondary-btn" disabled={operation === 'save'} onClick={close}>取消</button>
       {result && !community && <button type="button" className="secondary-btn" disabled={processing}
@@ -215,7 +215,7 @@ export function ProfileShareDialog({community, onClose, onImport, onImportGame, 
       <ProfilePreview profile={result.preview.profile}/>
     </>}
     {result && result.preview.custom_filters > 0 && <p className="studio-note">
-      此配置包含自定义滤波脚本。导入后脚本为关闭状态，可在进阶设置中查看。
+      这份配置带有自定义滤波脚本。为安全起见，导入后默认关闭，确认无误再手动开启。
     </p>}
   </Dialog>;
 }

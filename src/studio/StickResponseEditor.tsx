@@ -31,7 +31,7 @@ function PasteCurve({points, onSave, onClose}: {
     error={parsed.error} className={styles.stickCurveDialog}
     actions={<><button type="button" className="secondary-btn" onClick={onClose}>取消</button>
       <button type="submit" className="primary-btn" disabled={!parsed.points}>使用这条曲线</button></>}>
-    <p className={styles.hint}>每行填推杆量、游戏转速，可选第三列为到下一点的指数。支持逗号、空格和制表符，可整表粘贴 0–100 或 0–1 的数据。</p>
+    <p className={styles.hint}>每行填「推杆量, 游戏转速」，可选第三列填到下一点的指数。支持逗号、空格或制表符，直接粘贴 0–100 或 0–1 的表格都行。</p>
     <textarea ref={textarea} aria-label="曲线数据" className={styles.stickCurveText} spellCheck={false}
       value={text} onChange={e=>setText(e.currentTarget.value)}/>
     {parsed.points && <ResponseCurve title="游戏摇杆曲线" points={preview?.data?.[0]} xLabel="右摇杆推杆量（%）" yLabel="游戏转速（%）"/>}
@@ -79,7 +79,7 @@ export function StickResponseEditor({points = linearStickResponse, onChange}: {
     onChange(updated);
   }
   return <SettingField label="游戏曲线点">
-    <p className={styles.hint}>填入游戏从中心到满杆的原始响应，包含内外死区。转速按满杆转速的百分比填写，软件会反算所需推杆量。</p>
+    <p className={styles.hint}>描绘游戏里推杆幅度与实际转速的对应关系（含内外死区），软件会自动反推补偿，让体感模拟右摇杆更线性。</p>
     <div className={styles.stickCurveActions}>
       <button type="button" className="secondary-btn" disabled={dragging || visible.length>=maxStickResponsePoints} onClick={addPoint}>添加控制点</button>
       <button type="button" className="ghost-btn" disabled={dragging} onClick={()=>setPaste(true)}>粘贴曲线数据</button>

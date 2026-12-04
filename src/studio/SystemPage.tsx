@@ -115,7 +115,7 @@ export function SystemPage(props: Props) {
           <div className={styles.driverInfo}>
             <div className={styles.driverTitle}><h3>{componentNames[kind]}</h3>
               <span className={styles.badge} data-ready={!pendingRestart && state?.status === 'running'}>{pendingRestart?'等待重启':state ? componentStateNames[state.status] ?? state.status : '等待检测'}</span></div>
-            <p>{kind === 'usbip'?'创建支持六轴传感器直通、USB 音频与高清触觉的虚拟 DualSense。':kind === 'hidmaestro' ? '提供虚拟键盘、鼠标、Xbox 360 和 DualShock 4。安装时会在本机生成签名证书，Windows 会请求管理员授权。' : hidhide ? '安装后由软件自动管理：开始映射时隐藏实体手柄，停止后恢复，无需手动配置。' : '安装此驱动后可使用 ViGEm 虚拟手柄。'}</p>
+            <p>{kind === 'usbip'?'用来模拟支持六轴体感、自适应扳机、触觉震动和扬声器的虚拟 DualSense 手柄。':kind === 'hidmaestro' ? '提供虚拟键盘、鼠标、Xbox 360 和 DualShock 4 输出。安装时会在本机生成签名证书，需同意管理员授权。' : hidhide ? '装好后全自动管理：开始映射时自动隐藏实体手柄防双识别，停止映射自动恢复，无需手动折腾。' : '装好后可使用 ViGEm 虚拟 Xbox / DS4 手柄。'}</p>
             {state?.error && <p className={styles.error} role="alert">{state.error}</p>}
           </div>
           <div className={styles.actions}>
@@ -158,7 +158,7 @@ export function SystemPage(props: Props) {
         <div><strong>隐藏目标</strong><p><span translate="no">{props.hideInput}</span> · {props.manualHide==='off'?'此输入不隐藏':props.manualHide?'已手动关联':'自动匹配当前手柄'}</p></div>
         <button type="button" className="secondary-btn" disabled={busy||!props.hideInput||!!visibility?.requested} onClick={props.onHideTarget}>选择实体手柄</button>
       </div>}
-      {props.autoHide && components?.hidhide.status === 'missing' && <p className={styles.notice}>请先安装 HidHide；自动隐藏未就绪时不会开始输出。也可以停止后关闭此设置，自行管理设备隐藏。</p>}
+      {props.autoHide && components?.hidhide.status === 'missing' && <p className={styles.notice}>自动隐藏需要先装 HidHide 驱动；未装好前无法启动映射。如果不想用自动隐藏，可先取消勾选。</p>}
       {visibility?.active && <p role="status">实体手柄已隐藏 · 映射会话管理中</p>}
       {visibility?.error && <p className={styles.error} role="alert">{visibility.error}</p>}
       {components?.error && <p className={styles.error} role="alert">{components.error}</p>}
@@ -204,7 +204,7 @@ export function SystemPage(props: Props) {
             onChange={event => props.onMouseDisplaySync(event.target.checked)}/>
           输出跟随显示刷新
         </label>
-        <p>连续鼠标位移和虚拟手柄轴值跟随前台窗口所在的显示器，每帧安排 4 个输出时隙。等待显示时钟时，按显示器的标称刷新率安排固定节拍。</p>
+        <p>跟随游戏所在显示器的刷新率均匀发包（每帧 4 次），画面拉枪更丝滑。还没锁定刷新率时，先按显示器标称刷新率发包。</p>
         {props.mouseDisplaySync && snapshot?.status.emitting && <p role="status">
           {displaySync?.live
             ? <>{t('已同步到 {0} Hz · 每帧 {1} 次').replace('{0}', String(displaySync.frame_hz)).replace('{1}', String(displaySync.reports_per_frame))}
@@ -213,11 +213,11 @@ export function SystemPage(props: Props) {
               ? t('等待显示同步 · 当前固定 {0} Hz').replace('{0}', String(displaySync.fallback_hz))
               : '等待显示同步'}
         </p>}
-        <p>首次启用映射时，Windows 会请求管理员授权来创建虚拟设备；同一引擎会话中的暂停和配置切换会复用辅助进程。</p>
-        {props.outputActive && <p className={styles.notice}>停止映射或观察后可以切换输出后端。</p>}
-        <p>当前键鼠输出：{snapshot?.status.emitting ? snapshot.status.output_backend === 'hid_maestro' ? 'HIDMaestro' : snapshot.status.output_backend==='legacy'?'SendInput':'状态未知' : '未发送输入'}。所选后端不可用时会暂停并报告原因。</p>
+        <p>第一次启动映射时会弹窗请求管理员权限来创建虚拟设备；后续暂停或切配置不用重复授权。</p>
+        {props.outputActive && <p className={styles.notice}>先停止映射或观察，才能切换输出后端。</p>}
+        <p>当前键鼠输出：{snapshot?.status.emitting ? snapshot.status.output_backend === 'hid_maestro' ? 'HIDMaestro' : snapshot.status.output_backend==='legacy'?'SendInput':'状态未知' : '未发送输入'}（后端不可用时会自动暂停并提示）。</p>
         <p>当前虚拟手柄：{snapshot?.status.output_gamepad?<span translate="no">{gamepadNames[snapshot.status.output_gamepad.target]} · {snapshot.status.output_gamepad.backend==='usb_ip'?'USB/IP':snapshot.status.output_gamepad.backend==='vigem'?'ViGEm':'HIDMaestro'}</span>:'当前没有运行中的虚拟手柄输出'}</p>
-        <p>游戏是否接受虚拟设备仍取决于游戏本身，HID 输出不能保证通过反作弊检查。</p>
+        <p>是否接受虚拟设备取决于游戏本身，HID 输出不保证能过所有反作弊。</p>
       </div>
     </section>}
     {props.page==='components'&&<details className={styles.advanced}>
@@ -232,7 +232,7 @@ export function SystemPage(props: Props) {
         <p>自动隐藏不依赖官方管理工具。此处仅供手动维护已有规则。</p>
         <button type="button" className="secondary-btn" disabled={busy||automaticBusy} onClick={()=>props.onOpen('hidhide')}>官方管理工具</button>
         {components?.hidhide.status==='running'&&!components.cliAvailable&&<p>未检测到手动管理工具，自动隐藏仍可正常使用。</p>}
-        <p>开始映射时隐藏所选实体手柄，保留虚拟输出可见。断线等待和配置切换期间保持隐藏。停止、F12 或退出后撤销本次新增的规则。</p>
+        <p>启动映射时自动藏起实体手柄，只让游戏看到虚拟手柄；停止、按 F12 或退出软件后自动恢复。</p>
         {automaticBusy && <p className={styles.notice}>自动隐藏会话运行期间，请先停止映射，再手动修改隐藏规则。</p>}
         {components?.devices.map(device => <div className="studio-device-rule" key={device.id}>
           <div><strong>{device.name || device.description}</strong>

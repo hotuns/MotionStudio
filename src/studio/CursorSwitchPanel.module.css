@@ -1,4 +1,4 @@
-.panel { min-width: 0; border: 1px solid var(--panel-border); border-radius: var(--panel-radius); padding: var(--panel-padding); margin: 0 0 var(--section-gap); background: var(--bg-2); box-shadow: var(--panel-shadow); }
+.panel { min-width: 0; max-inline-size: var(--page-max-width); margin: 0 auto var(--section-gap); border: 1px solid var(--panel-border); border-radius: var(--panel-radius); padding: var(--panel-padding); background: var(--bg-2); box-shadow: var(--panel-shadow); }
 .heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
 .heading > div { min-width: 0; }
 .heading h4 { margin: 0 0 5px; font-size: 15px; font-weight: 600; color: var(--text-strong); }

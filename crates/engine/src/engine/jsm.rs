@@ -31,8 +31,10 @@ impl StickResponse for StickCarrier<'_> {
 
 #[derive(PartialEq)]
 struct Settings {
+    stability: crate::motion_config::ButtonStability,
     aim: jsm::Settings,
     motion: jsm::MotionSettings,
+    script_axis: crate::motion_config::FilterAxis,
     curves: jsm_motion_curves::Settings,
     analog: jsm::AnalogSettings,
     pad: jsm::PadSettings,
@@ -86,8 +88,8 @@ impl Settings {
             ),
             mouse_y_from: axis_mask(response.mouse_y_axes.unwrap_or(1)),
             real_world_calibration: g.counts_per_degree,
-            smooth_time: response.smooth_time_ms.unwrap_or(window_ms) / 1000.,
-            smooth_threshold: response.smooth_threshold_dps.unwrap_or(threshold),
+            smooth_time: if response.smoothing_enabled == Some(false) { 0. } else { response.smooth_time_ms.unwrap_or(window_ms) / 1000. },
+            smooth_threshold: if response.smoothing_enabled == Some(false) { 0. } else { response.smooth_threshold_dps.unwrap_or(threshold) },
             cutoff_speed: m.cutoff_dps,
             cutoff_recovery: g.jsm_response.cutoff_recovery_dps,
             trackball_decay: m.trackball.decay,
@@ -182,6 +184,8 @@ impl Settings {
         Self {
             aim,
             motion,
+            stability: m.button_stability.clone(),
+            script_axis: m.script_axis,
             curves,
             analog,
             pad,
@@ -196,7 +200,10 @@ impl Settings {
     }
 }
 
+#[path = "button_stability.rs"]
+mod button_stability;
 pub(crate) struct JsmAim {
+    guard: button_stability::Guard,
     settings: Settings,
     aim: jsm::Aim,
     motion: GamepadMotion,
@@ -213,6 +220,7 @@ pub(crate) struct JsmAim {
 impl JsmAim {
     pub fn new(g: &Gyro, inner_deadzone: f32) -> Self {
         Self {
+            guard: Default::default(),
             settings: Settings::from_profile(g, inner_deadzone),
             aim: Default::default(),
             motion: Default::default(),
@@ -229,7 +237,18 @@ impl JsmAim {
 
     pub fn configure(&mut self, g: &Gyro, inner_deadzone: f32) {
         let next = Settings::from_profile(g, inner_deadzone);
-        if next.motion.space != self.settings.motion.space
+        if next.stability != self.settings.stability
+            || next.aim.smooth_time != self.settings.aim.smooth_time
+            || next.aim.smooth_threshold != self.settings.aim.smooth_threshold
+            || next.curves.one_euro_enabled != self.settings.curves.one_euro_enabled
+            || next.curves.decay_smoothing != self.settings.curves.decay_smoothing
+            || next.motion.space != self.settings.motion.space
+            || next.curves.smooth_axis != self.settings.curves.smooth_axis
+            || next.curves.euro_axis != self.settings.curves.euro_axis
+            || next.curves.idle_axis != self.settings.curves.idle_axis
+            || next.curves.snap_axis != self.settings.curves.snap_axis
+            || next.curves.brake_axis != self.settings.curves.brake_axis
+            || next.script_axis != self.settings.script_axis
             || next.pad.gyro_dest != self.settings.pad.gyro_dest
             || next.aim.mouse_x_from != self.settings.aim.mouse_x_from
             || next.aim.mouse_y_from != self.settings.aim.mouse_y_from
@@ -252,13 +271,19 @@ impl JsmAim {
         self.clear_rate();
     }
 
+    pub fn guard_buttons(&mut self, levels: [f32; 8], time: u64, live: bool) {
+        self.guard.buttons(&self.settings.stability, levels, time, live);
+    }
+
     pub fn clear_rate(&mut self) {
+        self.guard.clear_motion();
         self.aim.reset_sampled_gyro();
         self.has_sample = false;
         self.right = None;
     }
 
     pub fn block_gyro(&mut self) {
+        self.guard.clear_motion();
         self.aim.block_sampled_gyro();
         self.has_sample = false;
         self.right = None;
@@ -331,8 +356,23 @@ impl JsmAim {
         let gain = s.bezier_gain.as_deref()
             .map(|path| move |speed| crate::bezier::sample(path, speed, 0));
         let gain = gain.as_ref().map(|f| f as &dyn Fn(f32) -> f32);
+        let host_ns = filters.as_ref().map_or(0, |(_, time)| time.host_ns);
+        let project = |g| jsm::Aim::project_motion(&s.aim, &s.motion, &s.curves, self.gravity, g);
+        let mut stabilize = |g: jsm::Gyro| {
+            let live = project(g);
+            if !active || !s.stability.enabled || s.stability.strength == 0. || host_ns == 0 {
+                return live;
+            }
+            let a = accel.unwrap_or_default();
+            let imu = [g.pitch, g.yaw, g.roll, a.x, a.y, a.z];
+            let held = self.guard.sample(&s.stability, imu, host_ns);
+            if held[..3] == imu[..3] { return live; }
+            let corrected = project(jsm::Gyro { pitch: held[0], yaw: held[1], roll: held[2] });
+            let rate = Vec2::from(live);
+            s.stability.axis.select(rate, rate.lerp(corrected.into(), s.stability.strength)).into()
+        };
         let Some((chain, time)) = filters.filter(|(chain, _)| active && chain.has_active()) else {
-            let projected = jsm::Aim::project_motion(&s.aim, &s.motion, &s.curves, self.gravity, gyro);
+            let projected = stabilize(gyro);
             return self.aim.sample_projected_motion_with_gain(
                 &s.aim,
                 &s.pad,
@@ -359,11 +399,10 @@ impl JsmAim {
                 roll: -roll,
             };
         }
-        let mut projected =
-            jsm::Aim::project_motion(&s.aim, &s.motion, &s.curves, self.gravity, gyro);
+        let mut projected = stabilize(gyro);
         if chain.has_stage(Stage::BeforeBuiltin) {
             projected =
-                filter_screen_rate(chain, Stage::BeforeBuiltin, sample, projected.into()).into();
+                s.script_axis.select(projected.into(), filter_screen_rate(chain, Stage::BeforeBuiltin, sample, projected.into())).into();
         }
 
         // The original script API places after_builtin after the acceleration
@@ -386,7 +425,7 @@ impl JsmAim {
             gain,
             |rate| {
                 if after {
-                    filter_screen_rate(chain, Stage::AfterBuiltin, sample, rate)
+                    s.script_axis.select(rate, filter_screen_rate(chain, Stage::AfterBuiltin, sample, rate))
                         * Vec2::from(s.aim.min_sens)
                 } else {
                     rate

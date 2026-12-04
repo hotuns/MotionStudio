@@ -70,7 +70,7 @@ export function GameProfilesPage(props: Props) {
         for(let parent:HTMLElement|null=target;parent&&parent!==page;parent=parent.parentElement){
           if(parent instanceof HTMLDetailsElement)parent.open=true;
         }
-        if(!field)setSearchHint(t('已定位「{0}」。此参数随功能或模式显示，请先检查该分组的启用条件。').replace('{0}',t(request.label)));
+        if(!field)setSearchHint(t('已定位「{0}」。这项设置只在对应功能或模式开启时显示，请先检查上面的开关。').replace('{0}',t(request.label)));
         focusFrame=requestAnimationFrame(()=>{
           target.scrollIntoView({block:'start'});
           const focusTarget=field
@@ -123,7 +123,7 @@ export function GameProfilesPage(props: Props) {
           <div className={styles.gameOutput}>
             <label htmlFor={outputModeId}>输出方式</label>
             <select id={outputModeId} className={styles.outputSelect} value={profile.virtual_gamepad}
-              title={sensorsRequired?t('当前配置使用传感器直通，可切换到支持六轴输出的虚拟手柄。'):undefined}
+              title={sensorsRequired?t('当前开启了传感器直通，只能切换到支持六轴传感器的虚拟手柄。'):undefined}
               disabled={blocked || layerMode || !!capture || measuring}
               onChange={event=>{
                 const target = event.currentTarget.value as GamepadTarget;
@@ -140,12 +140,12 @@ export function GameProfilesPage(props: Props) {
       </section>
 
     </div>
-    {tab==='actions'&&<p className={styles.profileContext}>{virtual ? '在动作映射中编辑虚拟手柄按键，可填入标准布局。' : '用手柄操作游戏中的键盘与鼠标动作。'}</p>}
+    {tab==='actions'&&<p className={styles.profileContext}>{virtual ? '点击手柄按键即可改键，也可以一键填入标准手柄布局。' : '把手柄按键映射成游戏里的键盘或鼠标操作。'}</p>}
     {searchHint&&<div className={settingStyles.shared}><p className={settingStyles.notice} role="status">{searchHint}</p>
       <button type="button" className="ghost-btn" onClick={()=>setSearchHint(null)}>关闭提示</button></div>}
-    {measuring&&<div className={settingStyles.shared}><p className={settingStyles.notice}>正在进行游戏内测量，结束或取消后可继续编辑。</p>
+    {measuring&&<div className={settingStyles.shared}><p className={settingStyles.notice}>正在游戏里测曲线，完成后再回来编辑。</p>
       <button type="button" className="secondary-btn" onClick={props.onOpenCalibration}>返回校准悬浮窗</button></div>}
-    {conflicts && <div className={styles.warning}>当前体感使用虚拟右摇杆。请为游戏配置选择虚拟手柄，或在「体感」改用鼠标输出。</div>}
+    {conflicts && <div className={styles.warning}>体感正输出到虚拟右摇杆，但当前未选虚拟手柄。请在上方选一个虚拟手柄，或去「体感」里改成鼠标输出。</div>}
     {feedbackOpen&&<Dialog title="游戏震动与灯光" onClose={()=>setFeedbackOpen(false)}
       actions={<button type="button" className="primary-btn" onClick={()=>setFeedbackOpen(false)}>完成</button>}>
       <fieldset disabled={blocked || !!capture || measuring} className="studio-content">

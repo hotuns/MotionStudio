@@ -16,7 +16,52 @@ impl Space {
     }
 }
 choices!(MotionMode, Pointer, Steering, StickRotation);
+choices!(FilterAxis, Both, Horizontal, Vertical);
+impl FilterAxis {
+    pub fn mask(self) -> [bool; 2] {
+        [self != Self::Vertical, self != Self::Horizontal]
+    }
+    pub fn select(self, original: glam::Vec2, processed: glam::Vec2) -> glam::Vec2 {
+        match self {
+            Self::Both => processed,
+            Self::Horizontal => glam::Vec2::new(processed.x, original.y),
+            Self::Vertical => glam::Vec2::new(original.x, processed.y),
+        }
+    }
+}
 choices!(Smoothing, Ema, Decay, OneEuro);
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ButtonStability {
+    pub enabled: bool,
+    pub inputs: Vec<String>,
+    pub axis: FilterAxis,
+    pub press: bool,
+    pub release: bool,
+    pub strength: f32,
+    pub hold_ms: f32,
+    pub recover_ms: f32,
+    #[serde(skip_serializing)]
+    pub history_ms: f32,
+    #[serde(skip_serializing)]
+    pub early_exit: bool,
+    #[serde(skip_serializing, rename = "until_release")]
+    pub legacy_until_release: bool,
+    // Accept transient development profiles without re-enabling the old global lock.
+    #[serde(skip_serializing, rename = "click_lock")]
+    pub legacy_click_lock: bool,
+    #[serde(skip_serializing, rename = "click_lock_ms")]
+    pub legacy_click_ms: u16,
+}
+impl Default for ButtonStability {
+    fn default() -> Self {
+        Self {
+            enabled: false, inputs: vec!["right_shoulder".into()], axis: FilterAxis::Both,
+            press: true, release: true, strength: 0.8, hold_ms: 25., recover_ms: 35.,
+            history_ms: 20., early_exit: true, legacy_until_release: false, legacy_click_lock: false, legacy_click_ms: 0,
+        }
+    }
+}
 choices!(Curve, Linear, Natural, Power, Quadratic, Sigmoid, Jump, Custom, Bezier);
 choices!(EdgeMode, Off, Ramp, Momentum, Both);
 choices!(Stick, Right, Left);
@@ -28,6 +73,7 @@ choices!(FlickSnap, None, Four, Eight);
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MotionConfig {
+    pub button_stability: ButtonStability,
     pub space: Space,
     pub mode: MotionMode,
     pub hold_angles: [f32; 3],
@@ -40,6 +86,12 @@ pub struct MotionConfig {
     pub recenter_strength: f32,
     pub reset_ease_ms: f32,
     pub drift_correction: bool,
+    pub smooth_axis: FilterAxis,
+    pub euro_axis: FilterAxis,
+    pub idle_axis: FilterAxis,
+    pub snap_axis: FilterAxis,
+    pub brake_axis: FilterAxis,
+    pub script_axis: FilterAxis,
     pub smoothing: Smoothing,
     pub decay_threshold: f32,
     pub one_euro_cutoff: f32,
@@ -74,6 +126,13 @@ impl Default for MotionConfig {
             recenter_strength: 0.0,
             reset_ease_ms: 250.0,
             drift_correction: false,
+            button_stability: Default::default(),
+            smooth_axis: FilterAxis::Both,
+            euro_axis: FilterAxis::Both,
+            idle_axis: FilterAxis::Both,
+            snap_axis: FilterAxis::Both,
+            brake_axis: FilterAxis::Both,
+            script_axis: FilterAxis::Both,
             smoothing: Smoothing::Ema,
             decay_threshold: 60.0,
             one_euro_cutoff: 6.0,
@@ -378,6 +437,14 @@ impl MotionConfig {
     }
     pub fn validate(&self) -> Result<()> {
         motion_filters::validate_configs(&self.custom_filters)?;
+        let guard = &self.button_stability;
+        if guard.inputs.len() > 8 || guard.inputs.iter().any(|key| input_pin(key).is_none())
+            || (guard.enabled && (guard.inputs.is_empty() || !(guard.press || guard.release))) {
+            bail!("Invalid button stabilization triggers");
+        }
+        range("扰动抑制强度", guard.strength, 0., 1.)?;
+        range("扰动抑制时间", guard.hold_ms, 1., 500.)?;
+        range("扰动恢复时间", guard.recover_ms, 0., 120.)?;
         use crate::profile::{input_pin, valid_output};
         for input in [
             &self.reset_input,

@@ -98,7 +98,7 @@ export function ActionEditor({action,isNew,profile,index,previousPad,stickRecord
             onChange={chooseInput}
             onRecordOuter={()=>onCapture('pad', true)}/>
           {target!=='none'&&<button type="button" className="secondary-btn" disabled={!canRecordStick} onClick={()=>onRecordStick(chooseInput)}>监听摇杆</button>}
-          {analog&&!travel&&<Range label="触发阈值" value={action.threshold} min={0} max={0.95} step={0.05} onChange={threshold=>onChange({threshold})} help="扳机或摇杆方向超过该比例时，触发对应键鼠操作。"/>}
+          {analog&&!travel&&<Range label="触发阈值" value={action.threshold} min={0} max={0.95} step={0.05} onChange={threshold=>onChange({threshold})} help="扳机或摇杆推到这个比例时才算按下。"/>}
         </fieldset>
       </section>
       <section className={styles.panel} aria-label={t("动作输出")} data-pad-zone="binding-output">
@@ -124,7 +124,7 @@ export function ActionEditor({action,isNew,profile,index,previousPad,stickRecord
             </div>
           </div>)}
           {triggerPair&&<Toggle label="模拟量" value={continuousTrigger} onChange={setContinuousTrigger}/>}
-          {travel&&<p className={styles.hint}>{occupied(padOutput)?'同一个虚拟摇杆或扳机只能绑定一条映射':'模拟量映射连续传递摇杆位置或扳机行程。轻拉、全拉与摇杆方向可作为数字输入单独设置触发方式。'}</p>}
+          {travel&&<p className={styles.hint}>{occupied(padOutput)?'同一个虚拟摇杆或扳机只能绑定一条映射':'模拟量映射会连续传递摇杆推力或扳机深度。如果要给轻拉/全拉或摇杆方向单独绑动作，请关闭模拟量。'}</p>}
           </>:<><OptionPicker label="搜索全部键鼠键位" placeholder="搜索全部键鼠键位" value={null}
             groups={outputChoices().map(group=>({...group,options:group.options.map(option=>({...option,disabled:nextOutput(option.value).length>4}))}))}
             onChange={value=>{chooseOutput(value);setTab(isMouseOutput(value)?'mouse':'keyboard');setKeyboardSection(sectionForOutput(value));}}/>

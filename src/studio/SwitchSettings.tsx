@@ -121,8 +121,8 @@ function SwitchSettings({ entries, settings, busy, onChange, onSaveRules, status
         </div></label>
       </div>
       {delayError&&<p className={styles.error} role="alert">请输入 0–5000 毫秒之间的整数。</p>}
-      <p className={styles.hint}>光标状态连续保持该时间后才切换。设为 0 可取消额外等待；检测仍受约 50 ms 检查周期和配置加载时间影响。输入后按回车或移开焦点保存。</p>
-      <p className={styles.hint}>「恢复切换前的配置」会回到本轮自动切换前使用的配置。</p>
+      <p className={styles.hint}>鼠标光标连续显示/隐藏达到这个时间后才切换，防止切菜单瞬间误触发。设为 0 立即切换；输入后按回车或点空白处保存。</p>
+      <p className={styles.hint}>「恢复切换前的配置」会切回触发自动切换前正在用的配置。</p>
     </section>
     <section className={styles.panel}>
       <div className={styles.heading}>
@@ -177,7 +177,7 @@ function SwitchSettings({ entries, settings, busy, onChange, onSaveRules, status
       <div className={styles.overlayPreview} aria-label="配置提示样式示例">
         <strong translate="no">{entries.find(entry=>entry.id===settings.selected_profile)?.profile.name??'体感瞄准'}</strong>
       </div>
-      <p className={styles.hint}>提示会自动消失，不抢焦点、不接收鼠标点击。连续切换会显示最新配置。支持窗口化和无边框全屏；独占全屏可能无法显示，可尝试改为无边框全屏。</p>
+      <p className={styles.hint}>提示会自动消失，不抢游戏焦点、不影响点击。支持窗口化和无边框全屏（独占全屏可能不显示，建议改用无边框全屏）。</p>
     </section>}
   </div>;
 }
@@ -344,7 +344,7 @@ function ShortcutRuleEditor({initial, otherRules, profiles, busy, status, onPrep
           onChange={next => { setTarget(next);setError(null); }}/>
       </div>
       <Toggle label="再次触发时返回" value={returnOnRepeat} onChange={setReturnOnRepeat} disabled={locked}
-        help="开启后，在目标配置下再次触发此快捷键，会回到本轮自动切换前的配置。"/>
+        help="开启后，再按一次同一个快捷键就能切回原来的配置。"/>
     </div>
   </Dialog>;
 }

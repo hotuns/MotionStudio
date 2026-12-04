@@ -5,7 +5,7 @@ import {applyJsmResponse,isJsmResponse,nativeSmoothing,usesJsmAim} from '../moti
 import type {ImuFilter, FilterStatus, Gyro, Profile} from '../types';
 import {useLanguage} from '../i18n';
 import styles from './MotionControls.module.css';
-import {MotionBehavior, AccelerationSettings, StabilitySettings, MotionChoice, MotionOutputChoice, MotionOutputSettings} from './AdvancedMotion';
+import {FilterAxisChoice, MotionBehavior, AccelerationSettings, StabilitySettings, MotionChoice, MotionOutputChoice, MotionOutputSettings} from './AdvancedMotion';
 import {CustomFilters} from './CustomFilters';
 import type {GyroBindingField, GyroBindingRecording} from '../pad-capture';
 import {GyroBindingInput} from './GyroBindingInput';
@@ -49,14 +49,14 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
   const activation=gyro.activation==='always'?'always':gyro.activation_mode;
   const smooth=nativeSmoothing(gyro);
   const preset=smoothingPresets.find(([,ms])=>ms===0?isJsmResponse(gyro):jsm
-    ?smooth.window===ms&&smooth.threshold===60&&!smooth.decay&&!smooth.oneEuro
+    ?smooth.enabled&&smooth.window===ms&&smooth.threshold===60&&!smooth.decay&&!smooth.oneEuro
     :gyro.motion.smoothing==='ema'&&gyro.smoothing_ms===ms);
 
   return <div className={settingStyles.page}>
     <section className={styles.gyroHeader} data-enabled={gyro.enabled} data-setting-section="motion-main" aria-label="体感设置">
       <div className={styles.gyroMaster}>
         <Toggle label="启用体感" value={gyro.enabled} disabled={bindingLocked} onChange={value=>setGyro('enabled',value)}
-          help={passthrough?'按所选开启方式，将设备校准后的传感器数据发送给虚拟手柄。':undefined}/>
+          help={passthrough?'开启后按所选方式，把校准后的体感数据直接传给虚拟手柄。':undefined}/>
       </div>
       <MotionOutputChoice profile={profile} update={update} vigemGamepad={vigemGamepad} disabled={bindingLocked}/>
       <button type="button" className="secondary-btn" onClick={passthrough?onOpenDevice:onPreviewOutput}>
@@ -100,23 +100,24 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
           <Range label="垂直灵敏度比例" value={gyro.vertical_ratio} min={0.1} max={2} step={0.05} unit="×"
             onChange={value=>setGyro('vertical_ratio',value)}/>
         </div>
-        <SettingField label="防抖预设"><div className={settingStyles.row}><SettingLabel label="防抖预设" help="线性预设使用固定灵敏度，并关闭平滑、低速抑制、吸附和刹车。"/><div className={styles.activationModes} role="group" aria-label="防抖预设">
+        <FilterAxisChoice profile={profile} update={update} field={!jsm&&gyro.motion.smoothing==='one_euro'?'euro_axis':'smooth_axis'} label="平滑作用轴"/>
+        <SettingField label="防抖预设"><div className={settingStyles.row}><SettingLabel label="防抖预设" help="线性预设：关闭所有平滑、防抖、吸附和刹车，体感直接跟手。"/><div className={styles.activationModes} role="group" aria-label="防抖预设">
           {smoothingPresets.map(([label,ms])=><button key={ms} type="button" className="secondary-btn" aria-pressed={preset?.[1]===ms}
             onClick={()=>update(draft=>{
               if(ms===0)applyJsmResponse(draft.gyro);
-              else if(jsm)draft.gyro.jsm_response={...draft.gyro.jsm_response,smooth_time_ms:ms,smooth_threshold_dps:60,decay_smoothing:false,one_euro:false};
+              else if(jsm)draft.gyro.jsm_response={...draft.gyro.jsm_response,smoothing_enabled:true,smooth_time_ms:ms,smooth_threshold_dps:60,decay_smoothing:false,one_euro:false};
               else {draft.gyro.motion.smoothing='ema';draft.gyro.smoothing_ms=ms;}
             })}>{label}</button>)}
         </div></div></SettingField>
         {jsm&&gyro.motion.edge.mode!=='off'&&
-          <p className={settingStyles.notice}>此配置的边缘转向设置仅在旧版角速度瞄准中生效。</p>}
+          <p className={settingStyles.notice}>此配置的边缘自动转身只在旧版角速度瞄准下生效。</p>}
       </SettingSection>}
     </>}
     {passthrough&&<SettingSection id="motion-sensor" title={sensorOutputLabel(output)} defaultOpen>
       <p className={styles.hint}>{output==='dualsense_imu'
-        ?'通过 USB/IP 向虚拟 DualSense 发送校准后的陀螺仪和加速度计数据。可在支持 DualSense 体感的游戏或 Steam 输入中设置瞄准。'
-        :'向虚拟 DualShock 4 发送经设备校准的陀螺仪和加速度计数据。请在支持读取 DS4 传感器的游戏或 Steam 输入中设置体感。'}</p>
-      {missingImu&&<p className={settingStyles.notice}>传感器直通需要同时支持陀螺仪和加速度计的手柄接口</p>}
+        ?'把校准后的体感数据直接传给虚拟 DualSense，适合原生支持 DualSense 体感的游戏或 Steam 输入。'
+        :'把校准后的体感数据直接传给虚拟 DualShock 4，适合原生支持 DS4 体感的游戏或 Steam 输入。'}</p>
+      {missingImu&&<p className={settingStyles.notice}>传感器直通需要手柄同时提供陀螺仪和加速度计数据。</p>}
       <SampleClock value={gyro.timestamp_source} onChange={value=>setGyro('timestamp_source',value)}/>
     </SettingSection>}
     <MotionOutputSettings profile={profile} update={update} tab="motion" vigemGamepad={vigemGamepad}
@@ -131,22 +132,23 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
         title={passthrough?'直通滤波':'采样与扩展滤波'} defaultOpen={passthrough} lazy={!passthrough}
         summary={!passthrough&&<>{gyro.motion.custom_filters?.length??0} 个滤波器</>}>
         {passthrough?<>
-          <p className={styles.hint}>发送给虚拟手柄前可处理三轴角速度。加速度计数据沿用设备校准。</p>
+          <p className={styles.hint}>数据发给虚拟手柄前，可以先对陀螺仪做平滑或降噪；加速度计保持设备校准结果。</p>
           <div className={settingStyles.fieldGrid}>
             <Range label="直通平滑时间" value={sensorFilter?.smoothing_ms??0} min={0} max={120} step={1} unit=" ms"
             onChange={smoothing_ms=>setSensorFilter({smoothing_ms})}
-            help="平滑值越大，角速度越平稳，快速转动的响应也会变慢。0 关闭平滑。"/>
+            help="数值越大越稳，但快速甩手会略微发黏。设为 0 关闭。"/>
             <Range label="直通噪声抑制倍率" value={sensorFilter?.noise_gate??0} min={0} max={5} step={0.1} unit="×"
             onChange={noise_gate=>setSensorFilter({noise_gate})}
-            help="按设备静止校准得到的噪声底抑制小幅波动。0 关闭噪声抑制。"/>
+            help="根据静止校准测出的底噪过滤手部微抖。设为 0 关闭。"/>
           </div>
           <Toggle label="直通应用原始角速度脚本" value={sensorFilter?.use_custom_filters??false}
             onChange={use_custom_filters=>setSensorFilter({use_custom_filters})}
-            help="在直通时应用下方已启用的 Rhai 脚本。"/>
+            help="直通时启用下方勾选的 Rhai 自定义滤波脚本。"/>
         </>:<SampleClock value={gyro.timestamp_source} onChange={value=>setGyro('timestamp_source',value)}/>}
         {jsm&&<Toggle label="自动校准陀螺仪偏移" value={gyro.jsm_response?.auto_calibrate_gyro??false}
           onChange={v=>update(p=>{p.gyro.jsm_response={...p.gyro.jsm_response,auto_calibrate_gyro:v};})}
-          help="手柄静止时自动估计陀螺仪的残余偏移。默认关闭。"/>}
+          help="手柄静止时自动修正残留漂移（默认关闭）。"/>}
+        {!passthrough&&<FilterAxisChoice profile={profile} update={update} field="script_axis" label="屏幕坐标脚本作用轴"/>}
         <SettingField label="自定义滤波" path="gyro.motion.custom_filters"><SettingLabel label="自定义滤波"/>
           <CustomFilters key={profileId} profile={profile} update={update} embedded rawGyroOnly={passthrough}
             running={(!passthrough||!!sensorFilter?.use_custom_filters)&&filtersRunning}

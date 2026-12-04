@@ -11,7 +11,7 @@ export function LayerToolbar({profile,profileId,selected,onSelect,onUpdate,block
   const active=status?.profile_id===profileId&&status.emitting;
   const hasLayers=!!profile.layers?.length;
   return <div className={styles.tools}>
-    <label className={styles.selector} title="选择要编辑的层；游戏中由该层的启用方式控制。">
+    <label className={styles.selector} title="切换当前正在编辑的层；进游戏后由各层自己的按键触发。">
       <span>编辑层</span>
       <select aria-label="正在编辑的配置层" data-layer-selector value={selected} disabled={blocked||recording} onChange={event=>{
         if(event.target.selectedOptions[0]?.hasAttribute('data-manage')) setManaging(true);
@@ -24,7 +24,7 @@ export function LayerToolbar({profile,profileId,selected,onSelect,onUpdate,block
     </label>
     {active&&hasLayers&&<span className={styles.active} role="status">运行：{status.active_layers?.length?<span translate="no">{status.active_layers.join(' + ')}</span>:'基础层'}</span>}
     {managing&&<Dialog title="管理配置层" className={styles.dialog} onClose={()=>setManaging(false)}
-      description="配置层与当前配置一起保存。选择编辑层不会立即启用它，游戏中由按住或切换输入控制。"
+      description="配置层会随当前配置一起保存。在这里切换只是方便编辑，游戏里靠按住或切换按键触发。"
       actions={<button type="button" className="primary-btn" disabled={(profile.layers??[]).some(layer=>!layer.name.trim())} onClick={()=>setManaging(false)}>完成</button>}>
       <LayerPanel profile={profile} selected={selected} onSelect={onSelect} onUpdate={onUpdate} blocked={blocked} status={status?.profile_id===profileId?status:undefined}/>
     </Dialog>}

@@ -125,7 +125,7 @@ export function BezierCurveEditor({domain,points,onChange}: {
       <CurvePlot plot={plot} title={title} xLabel={xLabel} yLabel={yLabel} formatX={format} formatY={format}
         label={i=>pointName(i)+' · '+coordinate(i)} valueText={coordinate} fixed={i=>fixed(i,visible)}
         showPoint={i=>i%3===0 || i===first+1 || i===first+2} tangent={i=>i%3!==0}
-        hint="点图添加锚点，曲线会保持原形。拖动锚点改变响应值，拖动菱形手柄调整弯曲程度。">
+        hint="点空白处新增锚点（不会改变曲线形状）。拖圆点改数值，拖菱形手柄调弧度。">
         <path className={styles.curveReference} d={normalized?'M0 100L100 0':'M0 '+(100-100/height)+'H100'}/>
         <path className={styles.curveProcessed} data-series="processed" d={path}/>
         <path className={styles.bezierTangents} d={'M'+xy(first)+' L'+xy(first+1)+' M'+xy(first+2)+' L'+xy(first+3)}/>

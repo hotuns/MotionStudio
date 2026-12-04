@@ -13,9 +13,9 @@ export function FirstRunSteps({step}:{step:number}) {
 }
 
 const choices=[
-  {id:'gamepad',icon:'games',label:'Xbox 直通',detail:'将手柄映射为 Xbox 360，适合大多数 PC 游戏。'},
-  {id:'dualsense',icon:'controllerStatus',label:'DualSense 原生体验',detail:'透传体感和触摸板，回传自适应扳机、触觉和扬声器音频。'},
-  {id:'keyboard',icon:'keybinds',label:'键鼠与体感',detail:'左摇杆移动，按住左扳机用体感控制鼠标。'},
+  {id:'gamepad',icon:'games',label:'Xbox 手柄直通',detail:'把当前手柄模拟成 Xbox 360，兼容绝大多数 PC 游戏。'},
+  {id:'dualsense',icon:'controllerStatus',label:'DualSense 原生体验',detail:'蓝牙也能用全功能：体感、触摸板、自适应扳机、触觉震动和扬声器全保留。'},
+  {id:'keyboard',icon:'keybinds',label:'键鼠 + 体感瞄准',detail:'左摇杆走位，按住左扳机即可用手柄体感控制鼠标瞄准。'},
 ] as const;
 
 type Props={
@@ -55,7 +55,7 @@ export function FirstRun({step,devices,device,profile,profiles,recommended,busy,
           return <button key={entry.id} type="button" className={styles.choice} aria-pressed={profile?.id===entry.id}
             disabled={busy||needsGyro} onClick={()=>onProfile(entry)}>
             <StudioIcon name={choice.icon}/><span><strong>{choice.label}</strong>
-              <small>{needsGyro?'当前手柄接口未提供体感数据。':choice.detail}</small></span>
+              <small>{needsGyro?'这个手柄当前没有提供体感数据。':choice.detail}</small></span>
             {entry.id===recommended&&<b>推荐</b>}
           </button>;
         })}

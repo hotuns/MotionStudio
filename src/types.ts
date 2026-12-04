@@ -25,7 +25,11 @@ export type FilterPreview={points:{t:number;input:number[];output:number[]}[];st
 export type TurnBinding={name:string;input:string;degrees:number;duration_ms:number;output:AimOutput};
 export type SensorCalibration={accel_offset:number[];accel_scale:number[];gyro_sign:number[];accel_sign:number[];mounting:number[];gyro_noise_dps:number;accel_noise_g:number;accel_faces:(number|null)[][]};
 export type MotionTelemetry={filters?:FilterStatus[];accel_g:number[];accel_fresh:boolean;orientation:number[];orientation_quat?:[number,number,number,number]|null;quantities:number[];rotation_offset:number;rotation_taken:boolean;measured_degrees:number;measurement_peak:number;measuring:string|null;measurement_error:string|null};
+export type FilterAxis='both'|'horizontal'|'vertical';
+export type ButtonStability={enabled:boolean;inputs:string[];axis:FilterAxis;press:boolean;release:boolean;strength:number;hold_ms:number;recover_ms:number};
 export type MotionConfig={
+  button_stability?:ButtonStability;
+  smooth_axis?:FilterAxis; euro_axis?:FilterAxis; idle_axis?:FilterAxis; snap_axis?:FilterAxis; brake_axis?:FilterAxis; script_axis?:FilterAxis;
   space:'pitch_yaw'|'pitch_roll'|'yaw_plus_roll'|'player'|'player_lean'|'world'|'world_lean';mode:'pointer'|'steering'|'stick_rotation';
   hold_angles:number[];roll_contribution:number;invert_x:boolean;reset_input:string|null;neutral_input:string|null;
   steering_range:number;steering_exclude_y:boolean;recenter_strength:number;reset_ease_ms:number;drift_correction:boolean;
@@ -42,7 +46,7 @@ export type Gyro = {
   right_stick_curve?:{enabled?:boolean;linearize_stick?:boolean;model?:'points'|'bezier';points?:StickResponsePoint[];bezier_points?:ResponsePoint[]};
   jsm_response?:{
     auto_calibrate_gyro?:boolean; mouse_x_axes?:number|null; mouse_y_axes?:number|null;
-    smooth_time_ms?:number; smooth_threshold_dps?:number; decay_smoothing?:boolean; one_euro?:boolean;
+    smoothing_enabled?:boolean; smooth_time_ms?:number; smooth_threshold_dps?:number; decay_smoothing?:boolean; one_euro?:boolean;
     cutoff_recovery_dps?:number; right_undeadzone_inner?:number; right_undeadzone_outer?:number; right_unpower?:number;
   };
   output:'mouse'|'right_stick'|'ds4_imu'|'dualsense_imu';

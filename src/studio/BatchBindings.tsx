@@ -361,6 +361,6 @@ export function BatchBindings({scope,progress,onProgress,busy=false,captureLease
   </main>;
 
   return <Dialog title="批量填键" className={styles.dialog}
-    description="按游戏里的键位依次填写。跳过的项目保留当前输出，录入结果先留在这张表。"
+    description="照着游戏键位表挨个按一遍就能批量录完；跳过的会保留原键位，确认无误再点「写入配置草稿」。"
     error={localError??error} onClose={close} actions={actionsBar}>{body}</Dialog>;
 }

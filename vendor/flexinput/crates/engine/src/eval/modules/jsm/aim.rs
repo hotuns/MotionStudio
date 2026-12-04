@@ -643,6 +643,8 @@ impl Aim {
         let (mut gx, mut gy) = projected;
 
         // ── smoothing ────────────────────────────────────────────────────────
+        if !c.smooth_axis[0] { gx = 0.; }
+        if !c.smooth_axis[1] { gy = 0.; }
         if c.decay_smoothing {
             // The fork's alternative: one exponential smoother whose time constant
             // shrinks as the pad speeds up, instead of a rolling average.
@@ -659,6 +661,9 @@ impl Aim {
         }
 
         // ── the one-euro filter, when the command has switched it on ──────────
+        if !c.smooth_axis[0] { gx = projected.0; }
+        if !c.smooth_axis[1] { gy = projected.1; }
+        let before_euro = (gx, gy);
         if c.one_euro_enabled {
             gx = self.one_euro_x.filter(gx, dt, c.one_euro_min_cutoff, c.one_euro_speed_coeff);
             gy = self.one_euro_y.filter(gy, dt, c.one_euro_min_cutoff, c.one_euro_speed_coeff);
@@ -671,14 +676,21 @@ impl Aim {
         // the cutoff and before anything synthetic is added. The fork records it
         // exactly here, and the order matters — a cutoff fading the tail of a flick
         // out would read as braking all by itself.
-        let brake_speed = (gx * gx + gy * gy).sqrt();
+        if !c.euro_axis[0] { gx = before_euro.0; }
+        if !c.euro_axis[1] { gy = before_euro.1; }
+        let axis_speed = |x: f32, y: f32, axes: [bool; 2]| match axes {
+            [true, false] => x.abs(),
+            [false, true] => y.abs(),
+            _ => (x * x + y * y).sqrt(),
+        };
+        let brake_speed = axis_speed(gx, gy, c.brake_axis);
 
         // ── cutoff: ignore a slow drift, fade back in over the recovery band ──
-        let length = (gx * gx + gy * gy).sqrt();
+        let length = axis_speed(gx, gy, c.idle_axis);
         let factor = cutoff_factor(s, length);
         if factor != 1.0 {
-            gx *= factor;
-            gy *= factor;
+            if c.idle_axis[0] { gx *= factor; }
+            if c.idle_axis[1] { gy *= factor; }
         }
 
         // ── trackball: let the last of the movement carry on, decaying ───────
@@ -722,12 +734,12 @@ impl Aim {
         // BEFORE the snap, so a snap-induced slowdown is not mistaken for the hands
         // stopping, and the speed is recomputed afterwards for the curve. Implement
         // it the other way round and the two features fight each other.
-        let speed_for_brake = (vel_x * vel_x + vel_y * vel_y).sqrt();
+        let speed_for_brake = axis_speed(vel_x, vel_y, c.brake_axis);
         let brake = self.brake.tick(c, dt, brake_speed, speed_for_brake);
 
         let (sx, sy) = super::cc::angle_snap(c, vel_x, vel_y);
-        vel_x = sx;
-        vel_y = sy;
+        if c.snap_axis[0] { vel_x = sx; }
+        if c.snap_axis[1] { vel_y = sy; }
 
         // ── the sensitivity ramp ─────────────────────────────────────────────
         let speed = (vel_x * vel_x + vel_y * vel_y).sqrt();
@@ -753,8 +765,8 @@ impl Aim {
             vel_y *= super::cc::sensitivity(c, magnitude, ramp, s.max_threshold, s.min_sens.1, s.max_sens.1);
         }
         if brake < 1.0 {
-            vel_x *= brake;
-            vel_y *= brake;
+            if c.brake_axis[0] { vel_x *= brake; }
+            if c.brake_axis[1] { vel_y *= brake; }
         }
         GyroAim {
             velocity: Vec2::new(vel_x, vel_y),

@@ -1,7 +1,7 @@
 /* Studio's shared desktop design tokens. Existing controls consume these too. */
 :root, :root[data-theme='dark'] {
   --panel-radius: 12px; --section-radius: 8px; --control-radius: 7px; --dialog-radius: 12px;
-  --panel-padding: 20px; --section-gap: 16px;
+  --panel-padding: 20px; --section-gap: 16px; --page-max-width: 68rem;
   --panel-border: color-mix(in srgb, var(--border-1) 72%, transparent);
   --panel-shadow: 0 2px 6px #0000000a;
   --popover-shadow: 0 8px 24px #00000040;
@@ -13,8 +13,17 @@
   --text-muted: #a2aea0; --text-dim: #929b90; --border-1: #41483f;
   --border-strong: #74806f; --accent: #8bd12a; --accent-primary: #76b900; --btn-primary-text: #111a05;
   --telemetry-green: #67dfab; --live-input: #f4b969; --live-label: #261905;
+  --warn-accent: #d49a3a; --warn-bg: color-mix(in srgb, var(--warn-accent) 11%, var(--bg-2));
+  --warn-border: color-mix(in srgb, var(--warn-accent) 45%, var(--border-1)); --warn-text: #f3d28e;
+  --danger-accent: #e06c75; --danger-bg: color-mix(in srgb, var(--danger-accent) 13%, var(--bg-2));
+  --danger-border: color-mix(in srgb, var(--danger-accent) 48%, var(--border-1)); --danger-text: #f7b6bc;
+  --pill-warn-bg: var(--warn-bg); --pill-warn-border: var(--warn-border); --pill-warn-text: var(--warn-text);
+  --pill-error-bg: var(--danger-bg); --pill-error-border: var(--danger-border); --pill-error-text: var(--danger-text);
   --pill-success-bg: #253316; --pill-success-border: #5a8426; --pill-success-text: #c4e99b;
   --toast-success-bg: #1e2a13; --toast-success-border: #5a8426; --toast-success-text: #b1df75;
+  --toast-warn-bg: #312512; --toast-warn-border: var(--warn-accent); --toast-warn-text: var(--warn-text);
+  --toast-error-bg: #35191d; --toast-error-border: var(--danger-accent); --toast-error-text: var(--danger-text);
+  --support-bg: #2c431e; --support-text: #e6efdf;
   --touchpad-grid-bg: #131613; --touchpad-grid-border: #394236;
   --touchpad-grid-cell-bg: #212520; --touchpad-grid-cell-border: #495345;
   --touchpad-grid-muted: #a2aea0; --touchpad-grid-hint: #d9dfd6; --touchpad-grid-limit: #aeb9aa;
@@ -33,6 +42,15 @@
   --text-strong: #202c40; --text-mid: #526079; --text-muted: #69788e; --text-dim: #75839a;
   --border-1: #d1d5dc; --border-strong: #7296ed; --accent: #315fd1; --accent-primary: #315fd1;
   --btn-primary-text: #fff; --sidebar-bg: #f5f5f6; --toolbar-bg: #f5f5f6;
+  --warn-accent: #b7791f; --warn-bg: color-mix(in srgb, var(--warn-accent) 9%, var(--bg-2));
+  --warn-border: color-mix(in srgb, var(--warn-accent) 42%, var(--border-1)); --warn-text: #7c4d0f;
+  --danger-accent: #c53b46; --danger-bg: color-mix(in srgb, var(--danger-accent) 9%, var(--bg-2));
+  --danger-border: color-mix(in srgb, var(--danger-accent) 42%, var(--border-1)); --danger-text: #9d2430;
+  --pill-warn-bg: var(--warn-bg); --pill-warn-border: var(--warn-border); --pill-warn-text: var(--warn-text);
+  --pill-error-bg: var(--danger-bg); --pill-error-border: var(--danger-border); --pill-error-text: var(--danger-text);
+  --toast-warn-bg: #f8efde; --toast-warn-border: var(--warn-accent); --toast-warn-text: var(--warn-text);
+  --toast-error-bg: #f8e6e8; --toast-error-border: var(--danger-accent); --toast-error-text: var(--danger-text);
+  --support-bg: #2f5e24; --support-text: #f3faef;
 }
 body { background: var(--bg-0); font-size: 13px; }
 button, input, select, textarea { font: inherit; }

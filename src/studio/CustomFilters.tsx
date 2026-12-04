@@ -55,13 +55,13 @@ export function CustomFilters({profile,update,statuses=[],running=false,onReset,
   const Container=embedded?'div':'details';
   return <Container className={styles.root+(embedded?' '+styles.embedded:'')} {...(!embedded?{open:hasShownFilters}:{})}>
     {embedded?<h3>自定义处理链（Rhai）</h3>:<summary>高级：自定义处理链（Rhai）</summary>}
-    <p>添加自己的防抖和滤波脚本。按传感器样本处理，状态与参数独立；修改随当前配置保存。</p>
+    <p>写自己的 Rhai 防抖或滤波脚本，按传感器采样实时处理；每个脚本状态独立，随当前配置保存。</p>
     <div className={styles.toolbar}>
       <button type="button" className="secondary-btn" disabled={filters.length>=4} onClick={()=>open({api_version:1,id:crypto.randomUUID(),name:t('自定义滤波'),enabled:true,stage:rawGyroOnly?'raw_gyro':'before_builtin',source:filterTemplates[0].source,params:{}})}>添加滤波器</button>
       <button type="button" className="ghost-btn" disabled={!running||!hasShownFilters} onClick={onReset}>重置脚本状态</button>
     </div>
-    <p>{rawGyroOnly?'直通启用脚本后，原始角速度脚本按列表顺序执行。每个配置最多保存 4 个滤波器。':'不同阶段按管线顺序执行，同阶段按列表顺序执行。最多添加 4 个。'}</p>
-    {!rawGyroOnly&&profile.gyro.motion.mode==='steering'&&<p>姿态控制模式只经过原始角速度阶段。</p>}
+    <p>{rawGyroOnly?'开启直通脚本后，会按列表顺序依次处理原始角速度。每份配置最多加 4 个。':'按阶段先后和列表顺序依次执行，每份配置最多加 4 个。'}</p>
+    {!rawGyroOnly&&profile.gyro.motion.mode==='steering'&&<p>姿态控制模式下，只有「原始角速度」阶段的脚本会生效。</p>}
     {shownStages.map(([stage,label])=>{
       const items=filters.filter(filter=>filter.stage===stage);
       const inactive=rawGyroOnly?!profile.gyro.ds4_imu_filter?.use_custom_filters:profile.gyro.motion.mode==='steering'&&stage!=='raw_gyro';
@@ -81,7 +81,7 @@ export function CustomFilters({profile,update,statuses=[],running=false,onReset,
         </article>;
       })}</section>;
     })}
-    {!!statuses.length&&running&&<p>运行耗时显示上次与峰值，状态来自已应用配置。脚本出错或超过预算时自动旁路，重置状态或应用修改后可重试。</p>}
+    {!!statuses.length&&running&&<p>耗时显示最近一次与峰值（来自当前生效的配置）。脚本报错或超时会自动跳过，重置状态或重新应用即可恢复。</p>}
     {editing&&<Dialog title="编辑自定义滤波器" className={styles.editor} onClose={close} onSubmit={submit} error={error??undefined}
       actions={<><button type="button" className="secondary-btn" onClick={close}>取消</button><button type="submit" className="primary-btn" disabled={previewing}>完成</button></>}>
       <div className={styles.fields}><label>滤波器名称<input aria-label="滤波器名称" autoFocus value={editing.filter.name} maxLength={100} onChange={event=>patch({name:event.target.value})}/></label>
@@ -103,7 +103,7 @@ export function CustomFilters({profile,update,statuses=[],running=false,onReset,
       <div className={styles.preview} ref={previewArea}><div className={styles.editorTools}><select aria-label="滤波预览信号" value={signal} onChange={event=>{setSignal(event.target.value);setPreview(null);}}><option value="noise">静止抖动</option><option value="step">阶跃转动</option><option value="sine">连续转动</option></select>
         <select aria-label="预览轴" value={axis} onChange={event=>setAxis(Number(event.target.value))}><option value={0}>X</option><option value={1}>Y</option><option value={2}>Z</option></select>
         <button type="button" className="secondary-btn" disabled={previewing} onClick={()=>void runPreview()}>{previewing?'正在验证…':'验证并预览'}</button></div>
-        <p className={styles.hint}>预览只运行当前滤波器和合成信号，不占用手柄。完成后仍需保存配置才能应用。</p>
+        <p className={styles.hint}>预览用模拟信号跑一遍当前脚本，不占用手柄。改完记得保存配置才会生效。</p>
         {preview&&<><div className={styles.legend}><span>输入</span><span>滤波后</span></div><svg viewBox="0 0 900 180" role="img" aria-label="自定义滤波预览曲线"><line x1="20" x2="880" y1="90" y2="90" stroke="var(--border-1)"/><polyline points={line(false)} fill="none" stroke="var(--text-muted)" strokeWidth="1.3"/><polyline points={line(true)} fill="none" stroke="var(--accent)" strokeWidth="2"/></svg>
           <p className={styles.hint}>500 Hz · {preview.points.length} 个样本 · {preview.status.last_us} µs / {preview.status.max_us} µs</p>{preview.status.error&&<p className={styles.error} role="alert" translate="no">{preview.status.error}</p>}</>}
       </div>

@@ -384,6 +384,8 @@ pub struct JsmResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mouse_y_axes: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub smoothing_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub smooth_time_ms: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub smooth_threshold_dps: Option<f32>,

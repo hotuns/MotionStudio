@@ -230,6 +230,27 @@ impl Gate {
     }
 }
 
+/// Event-driven entry for callers with separate timestamped button and IMU
+/// streams. No poll map, synthetic button reports or lookahead are required.
+pub struct SampleClickGate(Gate);
+
+impl SampleClickGate {
+    pub fn new(release: Duration) -> Self {
+        let mut gate = Gate::new("", Arc::new(ClickGateConfig::default()));
+        gate.release = release;
+        Self(gate)
+    }
+
+    pub fn trigger(&mut self, at: Instant, hold: Duration) {
+        self.0.begin_hold(at, hold);
+    }
+
+    pub fn sample(&mut self, at: Instant, imu: [f32; 6]) -> [f32; 6] {
+        self.0.latest = imu;
+        self.0.emit(at)
+    }
+}
+
 /// Every pad's gate, on the I/O thread.
 #[derive(Debug, Default)]
 pub struct ClickGates {
