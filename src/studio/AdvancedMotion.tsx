@@ -4,7 +4,6 @@ import {isSensorOutput,sensorOutputLabel} from '../sensor-passthrough';
 import type { MotionConfig, Profile } from '../types';
 import {useLanguage} from '../i18n';
 import {nativeSmoothing,usesJsmAim} from '../motion-presets';
-import {selectStickResponse} from '../stick-response';
 import {bezierFromGainPreview,bezierFromKnots} from '../bezier';
 import { Range, Toggle } from './Controls';
 import {SettingField, SettingLabel, SettingSection, settingStyles} from './SettingLayout';
@@ -12,7 +11,6 @@ import {PadInputPicker} from './PadInputPicker';
 import {padChoices} from './binding-choices';
 import { CurveEditor } from './CurveEditor';
 import {BezierCurveEditor} from './BezierCurveEditor';
-import {StickResponseEditor} from './StickResponseEditor';
 import { AccelerationCurve, FlickReleaseCurve, ResponseCurve, StabilityCurve, useStabilityPreview, withStabilityValue } from './StabilityCurves';
 import styles from './MotionControls.module.css';
 
@@ -420,55 +418,19 @@ export function FlickStickSettings({profile,update}:Props) {
 type GameCalibrationProps = {
   canMeasure: boolean;
   onOpenCalibration: () => void;
-  onMeasureCurve?: () => void;
 };
 
 export function GameAngleCalibration({profile, canMeasure, onOpenCalibration}: GameCalibrationProps & {profile:Profile}) {
   return <>
     <p className={styles.hint}>先保存配置并启动映射，再打开校准悬浮窗。在游戏里瞄准一个参照物试转 360°，边调数值边试转，刚好转回原位就保存。</p>
     {profile.gyro.output==='right_stick'&&<p className={styles.hint}>{usesJsmAim(profile.gyro)||profile.gyro.motion.flick.enabled||profile.gyro.motion.flick.stick_aim
-      ? '先测好游戏满杆转速，再配游戏摇杆响应曲线。校准完别再改游戏里的灵敏度。'
+      ? '先测好游戏满杆转速。游戏摇杆响应不线性时，再到「线性补偿」测量游戏曲线。校准后请保持游戏灵敏度不变。'
       : '用摇杆拨动前，请把游戏里的摇杆曲线设为线性，并关掉边缘加速等转向加速。校准完别再改游戏灵敏度。'}</p>}
     <div className="studio-actions">
       <button type="button" className="primary-btn" disabled={!canMeasure||(!profile.gyro.enabled&&!(profile.gyro.motion.flick.standalone&&(profile.gyro.motion.flick.enabled||profile.gyro.motion.flick.stick_aim)))}
         onClick={onOpenCalibration}>打开校准悬浮窗</button>
     </div>
     </>;
-}
-
-export function GameStickResponse({profile,update,onMeasureCurve}:Props & {onMeasureCurve?: () => void}) {
-  const gyro=profile.gyro, curve=gyro.right_stick_curve;
-  const mode=curve?.enabled ? curve.model??'points' : 'power';
-  const settings=['gyro.right_stick_curve.enabled','gyro.right_stick_curve.model','gyro.right_stick_curve.bezier_points'];
-  return <>
-    <Choice label="游戏摇杆响应" settingPath={settings} value={mode}
-      options={[['power','单一指数'],['points','分段曲线'],['bezier','贝塞尔曲线']]}
-      onChange={v=>update(p=>selectStickResponse(p.gyro,v as typeof mode))}/>
-    <div className="studio-actions">
-      <button type="button" className="secondary-btn" disabled={!onMeasureCurve}
-        onClick={onMeasureCurve}>在游戏中测量曲线</button>
-    </div>
-    <p className={styles.hint}>{onMeasureCurve
-      ? '软件会自动按固定幅度推杆，你只需在准星每次扫过同一参照物时按手柄键计时，测完即可生成分段曲线。'
-      : '请先选择虚拟手柄、保存配置并启动映射，再进游戏测量曲线。'}</p>
-    {mode==='bezier' && curve?.bezier_points?.length ? <SettingField label="游戏贝塞尔曲线" path={settings}>
-      <p className={styles.hint}>描绘游戏里推杆幅度与实际转速的对应关系（含内外死区），软件会自动反推补偿，让体感模拟右摇杆更线性。</p>
-      <BezierCurveEditor domain="game" points={curve.bezier_points} onChange={bezier_points=>update(p=>{
-        p.gyro.right_stick_curve={...p.gyro.right_stick_curve,bezier_points};
-      })}/>
-    </SettingField> : mode==='points' ? <StickResponseEditor points={curve?.points} onChange={points=>update(p=>{
-      p.gyro.right_stick_curve={...p.gyro.right_stick_curve,points};
-    })}/> : <>
-      <Range label="右摇杆内死区补偿" value={(gyro.jsm_response?.right_undeadzone_inner??0)*100} min={0} max={99-Math.round((gyro.jsm_response?.right_undeadzone_outer??0)*100)} step={1} unit="%"
-        onChange={v=>update(p=>{p.gyro.jsm_response={...p.gyro.jsm_response,right_undeadzone_inner:v/100};})}
-        help={curve?.linearize_stick?'填入游戏里推不动镜头的中心死区大小。松手回中后输出归零。':'填入游戏里推不动镜头的中心死区大小。调的时候静止输出会停在死区边缘，方便进游戏观察镜头刚要动的临界点。'}/>
-      <Range label="右摇杆外死区补偿" value={(gyro.jsm_response?.right_undeadzone_outer??0)*100} min={0} max={99-Math.round((gyro.jsm_response?.right_undeadzone_inner??0)*100)} step={1} unit="%"
-        onChange={v=>update(p=>{p.gyro.jsm_response={...p.gyro.jsm_response,right_undeadzone_outer:v/100};})}/>
-      <Range label="右摇杆响应指数" value={gyro.jsm_response?.right_unpower??0} min={0} max={10} step={0.05}
-        onChange={v=>update(p=>{p.gyro.jsm_response={...p.gyro.jsm_response,right_unpower:v};})}
-        help="填入游戏的摇杆加速指数来拉直手感；如果游戏本身是线性响应，填 0 或 1 即可。"/>
-    </>}
-  </>;
 }
 
 export function MotionOutputChoice({profile,update,vigemGamepad,disabled}: Props & {vigemGamepad:boolean;disabled?:boolean}) {
@@ -498,7 +460,7 @@ export function MotionOutputChoice({profile,update,vigemGamepad,disabled}: Props
   </SettingField>;
 }
 
-export const MotionOutputSettings = memo(function MotionOutputSettings({profile,update,canMeasure,onOpenCalibration,onMeasureCurve,vigemGamepad,tab}:
+export const MotionOutputSettings = memo(function MotionOutputSettings({profile,update,canMeasure,onOpenCalibration,vigemGamepad,tab}:
   Props&GameCalibrationProps&{vigemGamepad:boolean;tab:'motion'|'sticks'}) {
   useLanguage();
   const gyro=profile.gyro;
@@ -522,8 +484,6 @@ export const MotionOutputSettings = memo(function MotionOutputSettings({profile,
     </>}
     {showStickScale&&<Range label="游戏满杆角速度" value={gyro.stick_full_scale_dps} min={30} max={1440} step={1} unit=" °/s" slider={false}
       onChange={v=>update(p=>{p.gyro.stick_full_scale_dps=v;})} help="告诉软件游戏推满摇杆时每秒能转多少度，用来换算准星转角（调大它不会突破游戏本身的最高转速）。"/>}
-    {tab==='motion'&&showStickScale&&!passthrough&&(usesJsmAim(gyro)||gyro.motion.flick.enabled||gyro.motion.flick.stick_aim)&&
-      <GameStickResponse profile={profile} update={update} onMeasureCurve={onMeasureCurve}/>}
     {showMouseScale&&<Range label="基础鼠标计数" value={gyro.counts_per_degree} min={1} max={100} step={0.5} unit=" /°" slider={false}
       onChange={v=>update(p=>{p.gyro.counts_per_degree=v;})} help="镜头每转 1° 需要发出的基础鼠标移动量，最终速度还会再乘以「体感灵敏度」。"/>}
     {!passthrough&&<GameAngleCalibration profile={profile} canMeasure={canMeasure} onOpenCalibration={onOpenCalibration}/>}

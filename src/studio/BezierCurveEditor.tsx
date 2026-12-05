@@ -49,7 +49,8 @@ function SegmentParameters({points,start,domain,onChange}: {
   </div>;
 }
 
-export function BezierCurveEditor({domain,points,onChange}: {
+export function BezierCurveEditor({domain,points,onChange,virtualStick}: {
+  virtualStick?: boolean;
   domain: BezierDomain; points: ResponsePoint[]; onChange: (next: ResponsePoint[])=>void;
 }) {
   const [full,setFull]=useState(false);
@@ -81,7 +82,7 @@ export function BezierCurveEditor({domain,points,onChange}: {
   const {visible,selected,dragging,range:[width,height]}=plot;
   const first=Math.min(selected-selected%3,visible.length-4);
   const last=visible.length-1;
-  const [title,xLabel,yLabel]=axes[domain];
+  const [title,xLabel,yLabel]=virtualStick?['摇杆响应曲线','摇杆推杆量（%）','虚拟摇杆输出（%）']:axes[domain];
   const format=(v: number)=>plotNumber(v*scale);
   const coordinate=(i: number)=>format(visible[i][0])+(normalized?'%':' °/s')+' → '+format(visible[i][1])+(normalized?'%':'×');
   const pointName=(i: number)=>i%3===0?t(`锚点 ${i/3+1}`):t(i%3===1?'起始手柄':'结束手柄');

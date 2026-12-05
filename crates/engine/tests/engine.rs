@@ -15,6 +15,7 @@ fn profile() -> Profile {
         layers: vec![],
         layer_reset_input: None,
         stick_zones: Default::default(),
+        stick_curves: Default::default(),
         stick_rebound_ms: None,
         schema_version: 1,
         name: "test".into(),

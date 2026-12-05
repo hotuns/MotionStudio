@@ -3,11 +3,12 @@ import {invoke} from '@tauri-apps/api/core';
 import {useLanguage} from '../i18n';
 import {Range,Toggle} from './Controls';
 import {OptionPicker} from './OptionPicker';
-import {FlickStickSettings,GameStickResponse,MotionChoice,type MotionUpdate} from './AdvancedMotion';
+import {FlickStickSettings,MotionChoice,type MotionUpdate} from './AdvancedMotion';
 import {bezierFromKnots} from '../bezier';
 import {StickInputSettings,StickDirectionSettings,StickCalibrationSettings} from './ControllerInputSettings';
 import {freezeInputDeadzones} from '../controller-input';
 import type {Profile, ResponsePoint} from '../types';
+import {StickCurveSettings} from './StickCurveSettings';
 import {CurveEditor} from './CurveEditor';
 import {BezierCurveEditor} from './BezierCurveEditor';
 import {useCurvePreview} from './useCurvePreview';
@@ -47,20 +48,15 @@ function StickMouseCurve({stick, update}: {stick: Profile['stick_mouse']; update
   </SettingField>;
 }
 
-export const StickSettings = memo(function StickSettings({profile,update,onMeasureCurve}:{
-  profile:Profile; update:MotionUpdate; onMeasureCurve?:()=>void;
+export const StickSettings = memo(function StickSettings({profile,update}:{
+  profile:Profile; update:MotionUpdate;
 }) {
   useLanguage();
   const stick=profile.stick_mouse;
   const zones=profile.stick_zones??{left_outer:0.85,right_outer:0.85,hysteresis:0.05};
   return <div className={settingStyles.page}>
     <StickInputSettings profile={profile} update={update}/>
-    <SettingSection id="stick-game-response" title="虚拟右摇杆响应" lazy>
-      <Toggle label="矫正实体摇杆输出" value={profile.gyro.right_stick_curve?.linearize_stick??false}
-        onChange={value=>update(p=>{p.gyro.right_stick_curve={...p.gyro.right_stick_curve,linearize_stick:value};})}/>
-      <p className={styles.hint}>让实体右摇杆也走下面的补偿曲线，推到一半就刚好是半速。可单独开，也可以和体感、拨动共用。</p>
-      <GameStickResponse profile={profile} update={update} onMeasureCurve={onMeasureCurve}/>
-    </SettingSection>
+    <StickCurveSettings profile={profile} update={update}/>
     <FlickStickSettings profile={profile} update={update}/>
     <SettingSection id="stick-mouse" title="摇杆鼠标" summary={stick.enabled?<>{stick.speed} 计数/s</>:'关闭'}>
       <Toggle label="启用摇杆鼠标" value={stick.enabled}

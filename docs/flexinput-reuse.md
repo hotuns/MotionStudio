@@ -593,3 +593,7 @@ FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be crates/devices/src/click_gate
 Pre-smoothing switch: FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be crates/engine/src/eval/modules/jsm/aim.rs and cc.rs already bypass rolling and decay smoothing with zero window and threshold. Studio applies those zeros only to runtime settings and preview, preserving saved parameters and independent One Euro and button stabilization settings.
 
 Mouse and virtual stick aiming use the same native ClickGate at every nonzero strength. At full strength the selected axes use the complete gated signal. The obsolete until_release flag is accepted on load and omitted on save.
+
+## Physical stick response for virtual gamepads
+
+FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, `crates/engine/src/eval/compute.rs::eval_pure` (`module.vec_response_curve`) and `crates/engine/src/eval/curves.rs::apply_curve` handle radial travel and directional projection. Studio resolves each virtual destination to its bound physical thumb, supplies preset or custom knots, and uses the existing `bezier::table` adapter for cubic handles the native module does not accept. The adapter caches each unchanged axis pair to avoid evaluating the same vector on every IMU report. Linear mode bypasses processing to preserve the original signed axes. This runs after input calibration and stick rotation, before right-stick game compensation and motion mixing. Direction buttons, zones, stick mouse, and Flick keep their original inputs. No upstream source or hashes changed for this feature.

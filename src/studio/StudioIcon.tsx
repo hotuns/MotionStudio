@@ -1,6 +1,7 @@
-export type StudioIconName = 'overview' | 'games' | 'controllerStatus' | 'gyro' | 'keybinds' | 'touchpad' | 'profiles' | 'communityProfiles' | 'settings' | 'help' | 'search' | 'code' | 'folder' | 'refresh' | 'arrow' | 'more' | 'check' | 'close' | 'play' | 'stop' | 'heart'
+export type StudioIconName = 'overview' | 'curve' | 'games' | 'controllerStatus' | 'gyro' | 'keybinds' | 'touchpad' | 'profiles' | 'communityProfiles' | 'settings' | 'help' | 'search' | 'code' | 'folder' | 'refresh' | 'arrow' | 'more' | 'check' | 'close' | 'play' | 'stop' | 'heart'
 
 const paths: Record<StudioIconName, string> = {
+  curve: 'M3 3v18h18 M6 17L19 4 M6 17c9 0 13-5 13-13',
   heart: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0l-1 1-1-1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z',
   communityProfiles: 'M8 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M2 21v-3a6 6 0 0 1 12 0v3 M17 3a4 4 0 0 1 0 8 M18 15a5 5 0 0 1 4 5v1',
   settings: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M9 2h6l1 3 3 1 3 4v4l-3 4-3 1-1 3H9l-1-3-3-1-3-4v-4l3-4 3-1z',

@@ -79,7 +79,6 @@ export function StickResponseEditor({points = linearStickResponse, onChange}: {
     onChange(updated);
   }
   return <SettingField label="游戏曲线点">
-    <p className={styles.hint}>描绘游戏里推杆幅度与实际转速的对应关系（含内外死区），软件会自动反推补偿，让体感模拟右摇杆更线性。</p>
     <div className={styles.stickCurveActions}>
       <button type="button" className="secondary-btn" disabled={dragging || visible.length>=maxStickResponsePoints} onClick={addPoint}>添加控制点</button>
       <button type="button" className="ghost-btn" disabled={dragging} onClick={()=>setPaste(true)}>粘贴曲线数据</button>

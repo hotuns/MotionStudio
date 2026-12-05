@@ -4,6 +4,7 @@ import {profileUsesSensorOutput,setGamepadTarget} from '../sensor-passthrough';
 import {FeedbackSettings, TouchpadSettings} from './PeripheralSettings';
 import {Dialog} from './Controls';
 import type {GamepadTarget,ProfileLayer} from '../types';
+import {GameCurveCompensation} from './GameCurveCompensation';
 import {StickSettings} from './StickSettings';
 import {TriggerSettings} from './TriggerSettings';
 import {gameTabs, type GameTab} from './game-tabs';
@@ -64,7 +65,7 @@ export function GameProfilesPage(props: Props) {
         const field=candidates.find(el=>section?.contains(el)&&el.dataset.settingPath===request.path)
           ??candidates.find(el=>section?.contains(el))
           ??candidates.find(el=>el.dataset.settingPath===request.path)??candidates[0];
-        const fallback=tab==='motion'?'motion-main':tab==='sticks'?'flick-main':tab==='triggers'?'trigger-stages':'touch-general';
+        const fallback=tab==='motion'?'motion-main':tab==='sticks'?'flick-main':tab==='triggers'?'trigger-stages':tab==='compensation'?'game-linear-compensation':'touch-general';
         const target=field??section??sections.find(el=>el.dataset.settingSection===fallback);
         if(!target)return;
         for(let parent:HTMLElement|null=target;parent&&parent!==page;parent=parent.parentElement){
@@ -161,7 +162,8 @@ export function GameProfilesPage(props: Props) {
           {tab==='sticks'&&<MotionOutputSettings profile={profile} update={onUpdate}
             vigemGamepad={props.vigemGamepad} tab="sticks"
             canMeasure={props.canMeasure} onOpenCalibration={props.onOpenCalibration}/>}
-          {tab==='sticks' && <StickSettings profile={profile} update={onUpdate} onMeasureCurve={props.onMeasureCurve}/>}
+          {tab==='sticks' && <StickSettings profile={profile} update={onUpdate}/>}
+          {tab==='compensation' && <GameCurveCompensation profile={profile} update={onUpdate} onMeasureCurve={props.onMeasureCurve}/>}
           {tab==='triggers' && <TriggerSettings profile={profile} layerMode={layerMode} update={onUpdate} onEditBase={props.onEditBase}/>}
           {tab==='touch' && <section className="app-card">
             <h2>触控设置</h2>
@@ -172,8 +174,7 @@ export function GameProfilesPage(props: Props) {
             {profile.virtual_gamepad==='dualshock_4' && <p className={styles.hint}>虚拟 DualShock 4 的触摸板按键可在动作映射中绑定。</p>}
           </section>}
           {tab==='motion' && <MotionSettings {...props.motion} profile={profile} profileId={props.profileId} update={onUpdate}
-            vigemGamepad={props.vigemGamepad} canMeasure={props.canMeasure} onOpenCalibration={props.onOpenCalibration}
-            onMeasureCurve={props.onMeasureCurve}/>}
+            vigemGamepad={props.vigemGamepad} canMeasure={props.canMeasure} onOpenCalibration={props.onOpenCalibration}/>}
         </fieldset>}
     </div>
   </div></SettingContext.Provider>;

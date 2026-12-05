@@ -94,6 +94,8 @@
 .activationModes button { margin: 0; min-height: 32px; padding: 4px 10px; border-color: transparent; background: transparent; box-shadow: none; font-size: 12px; }
 .activationModes button[aria-pressed='true'] { border-color: var(--panel-border); color: var(--accent); background: var(--bg-2); font-weight: 600; }
 .freeCurve, .parameterChart { min-width: 0; }
+.thumbCurves { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr)); gap: 20px 28px; margin-block: 10px; }
+.thumbCurves > div { min-width: 0; }
 .bezierEditor { min-width: 0; margin: 0; padding: 0; border: 0; }
 .bezierParameters { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 12px; }
 .bezierParameters label { flex-basis: 100%; }

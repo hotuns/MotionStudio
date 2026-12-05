@@ -7,6 +7,7 @@ export const gameTabs = [
   { id: 'sticks', label: '摇杆', shortcut: '摇杆设置', icon: 'games' },
   { id: 'triggers', label: '扳机', shortcut: '扳机设置', icon: 'controllerStatus' },
   { id: 'touch', label: '触控', shortcut: '触控设置', icon: 'touchpad' },
+  { id: 'compensation', label: '线性补偿', shortcut: '线性补偿', icon: 'curve' },
 ] as const satisfies readonly { id: string; label: string; shortcut: string; icon: StudioIconName }[];
 
 export type GameTab = (typeof gameTabs)[number]['id'];

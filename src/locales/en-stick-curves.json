@@ -1,0 +1,16 @@
+{
+  "摇杆响应曲线": "Stick response curves",
+  "左摇杆响应曲线": "Left stick response",
+  "右摇杆响应曲线": "Right stick response",
+  "虚拟摇杆输出（%）": "Virtual stick output (%)",
+  "缓慢": "Gentle",
+  "激进": "Aggressive",
+  "S 形": "S-curve",
+  "横轴是扣除死区后的推杆量，纵轴是你希望得到的输出。拖动预设上的点即可调整手感。": "The horizontal axis shows stick travel after the deadzone. The vertical axis shows your desired output. Drag points on a preset to adjust the feel.",
+  "当前未启用虚拟手柄。这里的曲线只影响摇杆到虚拟摇杆的映射，摇杆鼠标请在下方单独设置。": "Virtual gamepad output is off. These curves only affect stick-to-stick mappings. Set up stick mouse response separately below.",
+  "分段曲线 贝塞尔曲线": "Piecewise curve Bézier curve",
+  "右摇杆游戏曲线补偿": "Right stick game curve compensation",
+  "线性补偿": "Linearization",
+  "如果游戏不支持线性摇杆响应，Motion Studio 可以根据你填入或测得的游戏曲线自动补偿，让视角转速尽量与摇杆推幅成正比。": "If the game has no linear stick response option, Motion Studio can automatically compensate using the curve you enter or measure, so turn speed stays roughly proportional to stick travel.",
+  "体感和快速转向输出到虚拟右摇杆时会使用下方的游戏曲线。打开此开关，实体摇杆也会在应用个人手感曲线后进行补偿。": "Gyro and Flick Stick use this game curve when targeting the virtual right stick. Turn this on to also compensate physical stick input after applying your personal response curve."
+}

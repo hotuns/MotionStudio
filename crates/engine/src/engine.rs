@@ -623,6 +623,7 @@ pub struct Engine {
     activation_pressed: bool,
     gyro_latched: bool,
     physical_pad: Option<PadState>,
+    pad_curves: crate::stick_curves::PadCurves,
     gyro_stick: Vec2,
     last_stick_gyro_ns: Option<u64>,
     mouse_gyro_enabled_at: Option<u64>,
@@ -780,6 +781,7 @@ impl Engine {
             clock: SampleClock::new(profile.gyro.timestamp_source),
             frame: Frame::default(),
             physical_pad: (profile.virtual_gamepad != GamepadTarget::None).then(PadState::default),
+            pad_curves: crate::stick_curves::PadCurves::new(&profile),
             base_zone_settings: profile.stick_zones.clone(),
             profile,
             signals,
@@ -856,6 +858,16 @@ impl Engine {
                     && profile.input.rstick_overlap_degrees
                         != self.profile.input.rstick_overlap_degrees),
         ];
+        if profile.stick_curves != self.profile.stick_curves
+            || profile.gamepad_bindings != self.profile.gamepad_bindings
+        {
+            let next = crate::stick_curves::PadCurves::new(&profile);
+            if self.pad_curves.right_changed(&next) {
+                // Drop the previous carrier without resetting the active IMU filters.
+                self.jsm.right = None;
+            }
+            self.pad_curves = next;
+        }
         let controls_changed = profile.actions != self.profile.actions
             || profile.stick_deadzone != self.profile.stick_deadzone
             || profile.gamepad_bindings != self.profile.gamepad_bindings
@@ -1199,8 +1211,8 @@ impl Engine {
         self.refresh_sticks(0., false);
         self.eval_controls(false, 0);
     }
-    /// Apply physical-stick rotation before JSM composes the virtual right stick.
-    fn mapped_pad(&self) -> Option<PadState> {
+    /// Shape the physical contribution before game compensation and IMU mixing.
+    fn mapped_pad(&mut self) -> Option<PadState> {
         self.physical_pad.map(|mut pad| {
             if let Some((rotated, value)) = self.rotated_stick {
                 for binding in self.profile.gamepad_bindings.iter().flatten() {
@@ -1214,6 +1226,7 @@ impl Engine {
                     }
                 }
             }
+            self.pad_curves.apply(&mut pad);
             pad
         })
     }

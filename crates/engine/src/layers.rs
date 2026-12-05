@@ -235,6 +235,7 @@ pub fn validate(base: &Profile) -> Result<()> {
                     | "stick_mouse"
                     | "stick_deadzone"
                     | "stick_zones"
+                    | "stick_curves"
                     | "stick_rebound_ms"
             )),
             "配置层只能覆盖体感、摇杆和动作，不能改变输出设备"

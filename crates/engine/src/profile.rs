@@ -193,6 +193,8 @@ pub struct Profile {
     pub trigger_stages: crate::controller_input::TriggerStagesConfig,
     #[serde(default)]
     pub stick_zones: StickZones,
+    #[serde(default)]
+    pub stick_curves: crate::stick_curves::StickCurves,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stick_rebound_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -712,6 +714,7 @@ impl Profile {
             bail!("每个配置最多支持 128 个动作");
         }
         crate::layers::validate(self)?;
+        self.stick_curves.validate()?;
         let z = &self.stick_zones;
         if self
             .stick_rebound_ms

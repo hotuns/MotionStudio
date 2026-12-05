@@ -17,7 +17,7 @@ function inside(edge: number, direction: 1 | -1, step: number) {
 }
 
 export function CurveEditor({points, onChange, kind, sampled}: {
-  points: ResponsePoint[]; onChange: (points: ResponsePoint[]) => void; kind: 'action' | 'acceleration' | 'stick'; sampled?: ResponsePoint[];
+  points: ResponsePoint[]; onChange: (points: ResponsePoint[]) => void; kind: 'action' | 'acceleration' | 'stick' | 'pad'; sampled?: ResponsePoint[];
 }) {
   const normalized = kind !== 'acceleration';
   const maxX = normalized ? 1 : 4000, maxY = normalized ? 1 : 10;
@@ -26,10 +26,10 @@ export function CurveEditor({points, onChange, kind, sampled}: {
   const fit = (v: number, min: number, max: number) => Math.min(max, min*2**Math.ceil(Math.log2(Math.max(1, v*1.2/min))));
   const width = normalized || full ? maxX : fit(Math.max(...points.map(p=>p[0])), 100, maxX);
   const height = normalized || full ? maxY : fit(Math.max(...points.map(p=>p[1])), 1, maxY);
-  const fixed = (i: number, items: ResponsePoint[]) => kind==='stick' && (i===0 || i===items.length-1);
+  const fixed = (i: number, items: ResponsePoint[]) => (kind==='stick'||kind==='pad') && (i===0 || i===items.length-1);
   const removable = (i: number, items: ResponsePoint[]) => items.length>2 && !fixed(i,items);
-  const xLabel = kind==='stick' ? '摇杆推杆量（%）' : normalized ? '输入幅度（%）' : '输入转速（°/s）';
-  const yLabel = kind==='stick' ? '鼠标速度（%）' : normalized ? '输出幅度（%）' : '倍率';
+  const xLabel = kind==='stick'||kind==='pad' ? '摇杆推杆量（%）' : normalized ? '输入幅度（%）' : '输入转速（°/s）';
+  const yLabel = kind==='pad' ? '虚拟摇杆输出（%）' : kind==='stick' ? '鼠标速度（%）' : normalized ? '输出幅度（%）' : '倍率';
   const scale = normalized ? 100 : 1;
   const display = (v: number) => plotNumber(v*scale);
 
@@ -92,7 +92,7 @@ export function CurveEditor({points, onChange, kind, sampled}: {
       <button type="button" className="ghost-btn" disabled={dragging || !removable(selected,visible)} onClick={()=>plot.remove(selected)}>删除选中点</button>
       {!normalized && <button type="button" className="ghost-btn" disabled={dragging} onClick={()=>setFull(!full)}>{full?'适应当前曲线':'显示全范围'}</button>}
     </div>
-    <CurvePlot plot={plot} title={kind==='stick'?'摇杆鼠标响应曲线':normalized?'动作响应曲线':'自定义加速曲线'} xLabel={xLabel} yLabel={yLabel}
+    <CurvePlot plot={plot} title={kind==='pad'?'摇杆响应曲线':kind==='stick'?'摇杆鼠标响应曲线':normalized?'动作响应曲线':'自定义加速曲线'} xLabel={xLabel} yLabel={yLabel}
       fixed={i=>fixed(i,visible)}
       formatX={display} formatY={display} label={i=>t(`控制点 ${i+1}`)+' · '+coordinate(visible[i])}
       valueText={i=>coordinate(visible[i])} hint="点击图中空白处添加点，拖动点调整曲线。选中后可用方向键微调。">

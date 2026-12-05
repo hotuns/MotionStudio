@@ -29,6 +29,7 @@ pub mod protocol;
 pub mod sdl;
 pub mod shortcut;
 pub mod stick_response;
+pub mod stick_curves;
 pub mod storage;
 pub mod switching;
 pub mod timing;
