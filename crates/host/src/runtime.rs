@@ -1336,6 +1336,7 @@ impl Runtime {
                         }
                         Command::TrialTurn {
                             scale,
+                            output,
                             expected_revision,
                         } => {
                             if expected_revision != self.status.revision {
@@ -1355,7 +1356,7 @@ impl Runtime {
                             self.engine
                                 .as_mut()
                                 .context("引擎未运行")?
-                                .begin_trial_turn(scale)?;
+                                .begin_trial_turn(scale, output)?;
                             self.clear_outputs_or_fault()?;
                             self.status.motion =
                                 self.engine.as_ref().unwrap().motion.telemetry.clone();

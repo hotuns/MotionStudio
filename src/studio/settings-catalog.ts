@@ -80,7 +80,7 @@ export const settingsCatalog: SettingTarget[] = [
     ['enabled','启用拨动／转动','快速转向 Flick Stick'], ['smooth_ms','180° 基准释放时间','转角释放时间 转身完成时间'], ['time_exponent','按转角调整时间','拨动时间指数 FLICK_TIME_EXPONENT'], ['stick','拨动使用的摇杆'], ['deadzone','拨动转身阈值'],
   ]),
   ...group('sticks','flick-main','gyro.motion.flick.',[
-    ['standalone','关闭体感时也启用'],
+    ['destination','快速转向输出','Flick Stick FLICK_STICK_OUTPUT'], ['standalone','关闭体感时也启用'],
     ['enable_input','按住启用（不设置则常开）'], ['pause_input','按住暂停拨动','暂停摇杆瞄准'], ['suppress','原始摇杆输出'],
   ]),
   ...group('sticks','flick-main','gyro.motion.flick.',[['forward_deadzone','正前方死角']]),

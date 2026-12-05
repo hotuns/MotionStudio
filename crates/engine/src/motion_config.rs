@@ -66,6 +66,7 @@ choices!(Curve, Linear, Natural, Power, Quadratic, Sigmoid, Jump, Custom, Bezier
 choices!(EdgeMode, Off, Ramp, Momentum, Both);
 choices!(Stick, Right, Left);
 choices!(AimOutput, Mouse, RightStick, Both);
+choices!(FlickDestination, Follow, Mouse, RightStick);
 choices!(Suppress, Full, Deadzone, Off);
 choices!(BindingMode, Hold, Toggle, Turbo);
 choices!(FlickSnap, None, Four, Eight);
@@ -214,6 +215,7 @@ impl Default for Rotation {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Flick {
+    pub destination: FlickDestination,
     pub enabled: bool,
     pub only: bool,
     pub rotate_only: bool,
@@ -245,6 +247,7 @@ pub struct Flick {
 impl Default for Flick {
     fn default() -> Self {
         Self {
+            destination: FlickDestination::Follow,
             enabled: false,
             only: false,
             rotate_only: false,

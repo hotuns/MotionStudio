@@ -84,6 +84,7 @@ struct Session {
     restart_count: u32,
     reconnects: u64,
     output: GyroOutput,
+    flick_mode: bool,
     stick: Stick,
     language: Language,
     owns_measurement: bool,
@@ -240,6 +241,7 @@ pub async fn open_calibration_window(
     profile_id: String,
     theme: String,
     curve_mode: Option<bool>,
+    flick_mode: Option<bool>,
 ) -> Result<(), String> {
     if window.label() != "main" {
         return Err("请在 Studio 打开校准悬浮窗。".into());
@@ -249,7 +251,9 @@ pub async fn open_calibration_window(
         if session.profile_id != profile_id {
             return Err("请先关闭另一份配置的校准悬浮窗。".into());
         }
-        if curve_mode.is_some_and(|curve| curve != session.curve.is_some()) {
+        if curve_mode.is_some_and(|curve| curve != session.curve.is_some())
+            || flick_mode.is_some_and(|flick| flick != session.flick_mode)
+        {
             return Err("请先关闭当前校准悬浮窗，再切换测量方式。".into());
         }
         return floating.show().map_err(text);
@@ -265,7 +269,17 @@ pub async fn open_calibration_window(
         }
         let entry = owner.store.load(&profile_id).map_err(text)?;
         let gyro = &entry.profile.gyro;
-        let scale = if curve_mode { gyro.stick_full_scale_dps } else { scale(gyro)? };
+        let output = if curve_mode {
+            GyroOutput::RightStick
+        } else if flick_mode.unwrap_or(false) {
+            if !gyro.flick_available() {
+                return Err("请先启用体感或 Flick，再打开转角校准。".into());
+            }
+            gyro.flick_output()
+        } else {
+            gyro.output
+        };
+        let scale = scale_for(gyro, output)?;
         if !curve_mode && !gyro.enabled
             && !(gyro.motion.flick.standalone
                 && (gyro.motion.flick.enabled || gyro.motion.flick.stick_aim))
@@ -285,13 +299,14 @@ pub async fn open_calibration_window(
             revision: snapshot.status.revision,
             restart_count: snapshot.restart_count,
             reconnects: snapshot.status.reconnects,
-            output: if curve_mode { GyroOutput::RightStick } else { gyro.output },
+            output,
+            flick_mode: flick_mode.unwrap_or(false),
             stick: gyro.motion.flick.stick,
             language,
             owns_measurement: false,
             owns_trial: false,
             manual: false,
-            manual_available: gyro.enabled
+            manual_available: output == gyro.output && gyro.enabled
                 && gyro.motion.mode == MotionMode::Pointer
                 && snapshot.status.device.as_ref().is_some_and(|d| d.gyro),
             original_scale: scale,
@@ -503,6 +518,7 @@ fn perform_action(
             CalibrationAction::Trial => {
                 if let Err(error) = state.client.request(Command::TrialTurn {
                     scale: session.draft_scale,
+                    output: Some(session.output),
                     expected_revision: session.revision,
                 }) {
                     session.owns_measurement = state
@@ -537,6 +553,9 @@ fn perform_action(
             }
             CalibrationAction::Start { axis } => {
                 session.ready(snapshot)?;
+                if !session.manual_available {
+                    return Err("手动测量需要启用角速度瞄准，并连接支持体感的手柄。".into());
+                }
                 if snapshot.status.motion.measuring.is_some() || session.saved.is_some() {
                     return Err("请先结束或取消当前转角测量".into());
                 }
@@ -585,7 +604,7 @@ fn perform_action(
                         GyroOutput::Ds4Imu | GyroOutput::DualSenseImu => return Err(IMU_CALIBRATION_UNAVAILABLE.into()),
                     }
                     apply_measurement(&mut gyro, measurement)?;
-                    let measured_scale = scale(&gyro)?;
+                    let measured_scale = scale_for(&gyro, gyro.output)?;
                     validate_scale(gyro.output, measured_scale)?;
                     session.draft_scale = measured_scale;
                     session.manual = false;
@@ -601,8 +620,13 @@ fn perform_action(
                     }
                     entry.profile.gyro.right_stick_curve = Some(curve.fitted()?);
                 } else {
-                    if entry.profile.gyro.output != session.output
-                        || scale(&entry.profile.gyro)? != session.original_scale
+                    let gyro = &entry.profile.gyro;
+                    let destination = if session.flick_mode {
+                        gyro.flick_output()
+                    } else {
+                        gyro.output
+                    };
+                    if destination != session.output || scale_for(gyro, session.output)? != session.original_scale
                     {
                         return Err(MAPPING_CHANGED.into());
                     }
@@ -649,8 +673,8 @@ fn perform_action(
     result
 }
 
-fn scale(gyro: &Gyro) -> Result<f32, &'static str> {
-    match gyro.output {
+fn scale_for(gyro: &Gyro, output: GyroOutput) -> Result<f32, &'static str> {
+    match output {
         GyroOutput::Mouse => Ok(gyro.counts_per_degree),
         GyroOutput::RightStick => Ok(gyro.stick_full_scale_dps),
         GyroOutput::Ds4Imu | GyroOutput::DualSenseImu => Err(IMU_CALIBRATION_UNAVAILABLE),
@@ -719,6 +743,7 @@ mod tests {
             restart_count: 2,
             reconnects: 0,
             output: GyroOutput::Mouse,
+            flick_mode: false,
             stick: Stick::Right,
             language: Language::En,
             owns_measurement: false,

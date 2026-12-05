@@ -321,7 +321,16 @@ impl Gyro {
         !self.uses_sensor_passthrough() && self.motion.mode == crate::motion_config::MotionMode::Pointer
     }
 
-    pub(crate) fn flick_available(&self) -> bool {
+    pub fn flick_output(&self) -> GyroOutput {
+        use crate::motion_config::FlickDestination;
+        match self.motion.flick.destination {
+            FlickDestination::Follow => self.output,
+            FlickDestination::Mouse => GyroOutput::Mouse,
+            FlickDestination::RightStick => GyroOutput::RightStick,
+        }
+    }
+
+    pub fn flick_available(&self) -> bool {
         let flick = &self.motion.flick;
         !self.uses_sensor_passthrough()
             && (self.enabled || flick.standalone)
@@ -791,11 +800,11 @@ impl Profile {
         if g.enabled && needs_pad && self.virtual_gamepad == GamepadTarget::None {
             bail!("当前体感模式或动作需要选择虚拟手柄输出");
         }
-        if (g.enabled || g.flick_available())
-            && g.output == GyroOutput::RightStick
+        if ((g.enabled && g.output == GyroOutput::RightStick)
+            || (g.flick_available() && g.flick_output() == GyroOutput::RightStick))
             && self.virtual_gamepad == GamepadTarget::None
         {
-            bail!("体感输出到右摇杆需要选择虚拟 Xbox 360 或 DualShock 4");
+            bail!("体感或快速转向输出到右摇杆时，请先选择虚拟手柄。");
         }
         if !(30.0..=1440.0).contains(&g.stick_full_scale_dps) {
             bail!("满杆角速度需为 30–1440 °/s");

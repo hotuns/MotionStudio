@@ -5,6 +5,7 @@ import {FeedbackSettings, TouchpadSettings} from './PeripheralSettings';
 import {Dialog} from './Controls';
 import type {GamepadTarget,ProfileLayer} from '../types';
 import {GameCurveCompensation} from './GameCurveCompensation';
+import {flickOutput} from '../motion-presets';
 import {StickSettings} from './StickSettings';
 import {TriggerSettings} from './TriggerSettings';
 import {gameTabs, type GameTab} from './game-tabs';
@@ -28,6 +29,7 @@ type Props = Omit<ActionMappingsProps, 'view' | 'touchOnly' | 'onClearTouch'> & 
   vigemGamepad: boolean;
   canMeasure: boolean;
   onOpenCalibration: () => void;
+  onFlickCalibration: () => void;
   onMeasureCurve?: () => void;
   measuring: boolean;
   onTab: (tab: GameTab) => void;
@@ -44,7 +46,9 @@ export function GameProfilesPage(props: Props) {
   const outputModeId = useId();
   const measuring = props.measuring;
   const virtual = profile.virtual_gamepad !== 'none';
-  const conflicts = !virtual && profile.gyro.enabled && profile.gyro.output === 'right_stick';
+  const flick = profile.gyro.motion.flick;
+  const conflicts = !virtual && ((profile.gyro.enabled && profile.gyro.output==='right_stick')
+    || ((profile.gyro.enabled || flick.standalone) && (flick.enabled || flick.stick_aim) && flickOutput(profile.gyro)==='right_stick'));
   const base = props.baseProfile ?? profile;
   const sensorsRequired = profileUsesSensorOutput(base);
 
@@ -146,7 +150,7 @@ export function GameProfilesPage(props: Props) {
       <button type="button" className="ghost-btn" onClick={()=>setSearchHint(null)}>关闭提示</button></div>}
     {measuring&&<div className={settingStyles.shared}><p className={settingStyles.notice}>正在游戏里测曲线，完成后再回来编辑。</p>
       <button type="button" className="secondary-btn" onClick={props.onOpenCalibration}>返回校准悬浮窗</button></div>}
-    {conflicts && <div className={styles.warning}>体感正输出到虚拟右摇杆，但当前未选虚拟手柄。请在上方选一个虚拟手柄，或去「体感」里改成鼠标输出。</div>}
+    {conflicts && <div className={styles.warning}>体感或快速转向使用了虚拟右摇杆。请在上方选择虚拟手柄，或将对应的输出改为鼠标。</div>}
     {feedbackOpen&&<Dialog title="游戏震动与灯光" onClose={()=>setFeedbackOpen(false)}
       actions={<button type="button" className="primary-btn" onClick={()=>setFeedbackOpen(false)}>完成</button>}>
       <fieldset disabled={blocked || !!capture || measuring} className="studio-content">
@@ -162,7 +166,7 @@ export function GameProfilesPage(props: Props) {
           {tab==='sticks'&&<MotionOutputSettings profile={profile} update={onUpdate}
             vigemGamepad={props.vigemGamepad} tab="sticks"
             canMeasure={props.canMeasure} onOpenCalibration={props.onOpenCalibration}/>}
-          {tab==='sticks' && <StickSettings profile={profile} update={onUpdate}/>}
+          {tab==='sticks' && <StickSettings profile={profile} update={onUpdate} canMeasure={props.canMeasure} onFlickCalibration={props.onFlickCalibration}/>}
           {tab==='compensation' && <GameCurveCompensation profile={profile} update={onUpdate} onMeasureCurve={props.onMeasureCurve}/>}
           {tab==='triggers' && <TriggerSettings profile={profile} layerMode={layerMode} update={onUpdate} onEditBase={props.onEditBase}/>}
           {tab==='touch' && <section className="app-card">

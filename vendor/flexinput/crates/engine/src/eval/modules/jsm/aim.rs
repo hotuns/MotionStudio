@@ -200,6 +200,8 @@ impl Default for Settings {
 pub struct Aimed {
     /// The mouse displacement for this tick, in the bus's pixels.
     pub mouse: Vec2,
+    /// Native stick displacement before the legacy GYRO_OUTPUT mouse gate.
+    pub stick_mouse: Vec2,
     /// The gyro's camera rate in deg/s, for a virtual stick to carry. Zero unless
     /// `GYRO_OUTPUT` names a stick — the mouse gets it in `mouse` instead.
     pub gyro_dps: Vec2,
@@ -513,7 +515,7 @@ impl Aim {
             Vec2::ZERO
         } + Vec2::new(bound_px, 0.0);
         let GyroAim { midi_dps, curve_dps, .. } = self.sampled_gyro;
-        Aimed { mouse, gyro_dps, flick_dps, turn_dps, midi_dps, curve_dps }
+        Aimed { mouse, stick_mouse: cam, gyro_dps, flick_dps, turn_dps, midi_dps, curve_dps }
     }
 
     /// Advance only the gyro half for a timestamped sensor sample. Stick travel

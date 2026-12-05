@@ -2208,11 +2208,15 @@ impl Engine {
         }
     }
 
-    pub fn begin_trial_turn(&mut self, scale: f32) -> Result<()> {
+    pub fn begin_trial_turn(&mut self, scale: f32, target: Option<GyroOutput>) -> Result<()> {
         if self.measuring.is_some() {
             bail!("请先结束或取消当前转角测量");
         }
-        let output = self.profile.gyro.output;
+        let gyro = &self.profile.gyro;
+        let output = target.unwrap_or(gyro.output);
+        if output != gyro.output && !(gyro.flick_available() && output == gyro.flick_output()) {
+            bail!("校准所用的映射已改变，请重新打开校准悬浮窗。");
+        }
         let valid = match output {
             GyroOutput::Mouse => scale.is_finite() && scale > 0. && scale <= 10000.,
             GyroOutput::RightStick => (30.0..=1440.0).contains(&scale),

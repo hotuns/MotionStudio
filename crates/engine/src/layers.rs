@@ -127,7 +127,7 @@ fn deserialize_settings<'de, D: Deserializer<'de>>(
             flick.entry(other).or_insert(Value::Bool(false));
         }
     }
-    // Flick follows gyro.output. Drop obsolete layer overrides and empty groups.
+    // Only discard the retired key. New independent routes use flick.destination.
     if flick.remove("output").is_some() && flick.is_empty() {
         motion.remove("flick");
         if motion.is_empty() {

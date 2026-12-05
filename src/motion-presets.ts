@@ -1,6 +1,11 @@
 import {isSensorOutput} from './sensor-passthrough';
 import type {Gyro} from './types';
 
+export function flickOutput(gyro:Gyro) {
+  const destination=gyro.motion.flick.destination;
+  return !destination || destination==='follow' ? gyro.output : destination;
+}
+
 export function usesJsmAim(gyro:Gyro) {
   return !isSensorOutput(gyro.output) && gyro.motion.mode==='pointer';
 }

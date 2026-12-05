@@ -299,8 +299,9 @@ export default function App() {
         const calibrated = entry.profile.gyro;
         const before = previous.profile.gyro;
         const next = {...gyro};
-        const key = calibrated.output === 'mouse' ? 'counts_per_degree' : 'stick_full_scale_dps';
-        if (gyro.output === calibrated.output && gyro[key] === before[key]) next[key] = calibrated[key];
+        for (const key of ['counts_per_degree','stick_full_scale_dps'] as const) {
+          if (gyro[key] === before[key] && calibrated[key] !== before[key]) next[key] = calibrated[key];
+        }
         const curve = calibrated.right_stick_curve;
         if (curve) {
           // Measurement updates the active model and points together. Preserve
@@ -1242,12 +1243,13 @@ export default function App() {
   const profileOptions = useMemo(() => entries.map(entry => ({
     id: entry.id, name: entry.id === profileId ? profileName ?? entry.profile.name : entry.profile.name,
   })), [entries, profileId, profileName]);
-  const openCalibration = useCallback((curveMode?: boolean) => {
+  const openCalibration = useCallback((curveMode?: boolean, flickMode?: boolean) => {
     if (profileId) void run(() => invoke('open_calibration_window', {
-      profileId, curveMode, theme:document.documentElement.dataset.theme==='light'?'light':'dark',
+      profileId, curveMode, flickMode, theme:document.documentElement.dataset.theme==='light'?'light':'dark',
     }));
   }, [profileId, run]);
-  const openAngleCalibration = useCallback(() => openCalibration(), [openCalibration]);
+  const openAngleCalibration = useCallback(() => measuringRef.current ? openCalibration() : openCalibration(false,false), [openCalibration]);
+  const openFlickCalibration = useCallback(() => openCalibration(false,true), [openCalibration]);
   const openCurveMeasurement = useCallback(() => openCalibration(true), [openCalibration]);
   const canMeasure = status?.state === 'running' && status.emitting && !!status.device
     && !pending && !captureActive && !editingLayer && !status.active_layers?.length
@@ -1310,6 +1312,7 @@ export default function App() {
             onRestoreSetting={restoreSetting}
             vigemGamepad={workspace.settings.output_backend==='legacy'||(workspace.settings.gamepad_backend??'vigem')==='vigem'}
             canMeasure={canMeasure} measuring={measuring} onOpenCalibration={openAngleCalibration}
+            onFlickCalibration={openFlickCalibration}
             onMeasureCurve={canMeasureCurve ? openCurveMeasurement : undefined}
             blocked={locked} capture={actionRecording} onCapture={startCapture} onCancelCapture={cancelCapture} onAssignEscape={assignEscapeCapture}
             onUpdate={update} onEdit={openEditor} onBatch={openBatch} onTab={tab=>navigate('games',tab)}

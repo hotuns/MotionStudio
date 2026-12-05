@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
 };
 
-pub const PROTOCOL_VERSION: u32 = 33;
+pub const PROTOCOL_VERSION: u32 = 34;
 pub const MAX_MESSAGE: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -101,6 +101,8 @@ pub enum Command {
     },
     TrialTurn {
         scale: f32,
+        #[serde(default)]
+        output: Option<crate::profile::GyroOutput>,
         expected_revision: u64,
     },
     EndMeasure {

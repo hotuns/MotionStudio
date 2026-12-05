@@ -139,10 +139,17 @@ impl Settings {
         } else {
             jsm::Dest::Mouse
         };
+        let flick_dest = if !f.enabled && !f.stick_aim {
+            dest
+        } else if g.flick_output() == GyroOutput::RightStick {
+            jsm::Dest::RightStick
+        } else {
+            jsm::Dest::Mouse
+        };
         let mut pad = jsm::PadSettings {
             calibration: g.stick_full_scale_dps,
             gyro_dest: dest,
-            flick_dest: dest,
+            flick_dest,
             ..Default::default()
         };
         pad.out[1].undeadzone_inner = g.jsm_response.right_undeadzone_inner;
@@ -159,7 +166,7 @@ impl Settings {
             ((1. - f.deadzone) / (1. - inner_deadzone)).clamp(0., 1. - f32::EPSILON);
         analog.right.inner_dz = 0.;
         analog.right.outer_dz = 0.;
-        analog.right.mode = if dest == jsm::Dest::RightStick {
+        analog.right.mode = if dest == jsm::Dest::RightStick || flick_dest == jsm::Dest::RightStick {
             jsm::StickMode::VirtualStick(1)
         } else {
             jsm::StickMode::Inert
@@ -173,7 +180,7 @@ impl Settings {
                 jsm::StickMode::Flick
             }
         } else if f.stick_aim {
-            if dest == jsm::Dest::Mouse {
+            if flick_dest == jsm::Dest::Mouse {
                 jsm::StickMode::Aim
             } else {
                 jsm::StickMode::VirtualStick(1)
@@ -460,6 +467,10 @@ impl JsmAim {
         let s = &self.settings;
         let mut analog = s.analog;
         let mut pad = s.pad;
+        if gesture.is_none() && pad.gyro_dest == jsm::Dest::Mouse {
+            pad.flick_dest = jsm::Dest::Mouse;
+            analog.right.mode = jsm::StickMode::Inert;
+        }
         analog.left.mode = if gesture.is_some() {
             s.gesture_mode
         } else {
@@ -511,6 +522,10 @@ impl JsmAim {
                 [None, carrier.as_ref().map(|curve| curve as &dyn StickResponse)],
             )
             .sticks[1];
-        aimed.mouse
+        if pad.gyro_dest == jsm::Dest::RightStick && pad.flick_dest == jsm::Dest::Mouse {
+            aimed.stick_mouse
+        } else {
+            aimed.mouse
+        }
     }
 }

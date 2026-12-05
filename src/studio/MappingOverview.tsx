@@ -1,3 +1,4 @@
+import {flickOutput} from '../motion-presets';
 import {isSensorOutput,sensorOutputLabel} from '../sensor-passthrough';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {t} from '../i18n';
@@ -15,7 +16,7 @@ import styles from './MappingOverview.module.css';
 function labels(entry:OverviewEntry,profile:Profile,split:boolean,layout:ControllerLayout) {
   const inputLabel=(input:string)=>chordParts(input).map(part=>controllerInputLabel(part,layout,split)).join(' + ');
   if(entry.kind==='setting') {
-    const output=profile.gyro.output;
+    const output=entry.setting==='flick'?flickOutput(profile.gyro):profile.gyro.output;
     const passthrough=isSensorOutput(output);
     const gyroOutput=t(passthrough?sensorOutputLabel(output):output==='mouse'?'鼠标':'虚拟右摇杆');
     if(entry.setting==='stick_mouse')return {input:t(entry.input==='left_stick'?'左摇杆':'右摇杆'),output:t('移动鼠标'),name:t('摇杆鼠标'),tags:[t('持续移动')]};

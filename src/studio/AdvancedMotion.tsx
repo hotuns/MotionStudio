@@ -3,7 +3,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {isSensorOutput,sensorOutputLabel} from '../sensor-passthrough';
 import type { MotionConfig, Profile } from '../types';
 import {useLanguage} from '../i18n';
-import {nativeSmoothing,usesJsmAim} from '../motion-presets';
+import {flickOutput,nativeSmoothing,usesJsmAim} from '../motion-presets';
 import {bezierFromGainPreview,bezierFromKnots} from '../bezier';
 import { Range, Toggle } from './Controls';
 import {SettingField, SettingLabel, SettingSection, settingStyles} from './SettingLayout';
@@ -346,7 +346,10 @@ export function AdvancedTurning({profile,update}:Props) {
     </>}
   </>;
 }
-export function FlickStickSettings({profile,update}:Props) {
+export function FlickStickSettings({profile,update,canMeasure,onFlickCalibration}:Props & {
+  canMeasure:boolean;onFlickCalibration:()=>void;
+}) {
+  const outputId=useId();
   if(isSensorOutput(profile.gyro.output))return <SettingSection id="flick-main" title="快速转向" summary="传感器直通期间停用">
     <p className={styles.hint}>切换到鼠标或虚拟右摇杆体感输出后，可使用拨动和配套摇杆瞄准。</p>
   </SettingSection>;
@@ -359,15 +362,39 @@ export function FlickStickSettings({profile,update}:Props) {
   });
   const mode=f.enabled?(f.rotate_only?'rotate_only':f.only?'flick_only':'flick'):f.stick_aim?'aim':'off';
   const active=mode!=='off';
-  const nativePad=profile.gyro.output==='right_stick';
+  const destination=flickOutput(profile.gyro);
+  const nativePad=destination==='right_stick';
+  const mixed=destination!==profile.gyro.output;
   const continuous=mode==='aim';
   const modes=[['off','关闭'],['flick','拨动／转动'],['flick_only','仅拨动'],['rotate_only','仅转动'],['aim','连续摇杆瞄准']] as const;
-  return <SettingSection id="flick-main" title="快速转向" defaultOpen summary={modes.find(([value])=>value===mode)?.[1]}>
+  return <SettingSection id="flick-main" title="快速转向" defaultOpen summary={<>{modes.find(([value])=>value===mode)?.[1]}{active&&<> · {nativePad?'虚拟右摇杆':'鼠标'}</>}</>}>
       <Choice label="摇杆模式" value={mode} options={modes}
         settingPath={['gyro.motion.flick.enabled','gyro.motion.flick.only','gyro.motion.flick.rotate_only','gyro.motion.flick.stick_aim']}
         onChange={v=>update(p=>{Object.assign(p.gyro.motion.flick,{
           enabled:v==='flick'||v==='flick_only'||v==='rotate_only', only:v==='flick_only', rotate_only:v==='rotate_only', stick_aim:v==='aim',
         });})}/>
+      {active&&<SettingField label="快速转向输出" path="gyro.motion.flick.destination">
+        <div className={settingStyles.row}>
+          <SettingLabel label="快速转向输出" htmlFor={outputId}/>
+          <select id={outputId} value={f.destination??'follow'} onChange={event=>change('destination',event.currentTarget.value)}>
+            <option value="follow">{profile.gyro.output==='mouse'?'跟随体感（鼠标）':'跟随体感（虚拟右摇杆）'}</option>
+            <option value="mouse">鼠标</option>
+            <option value="right_stick" disabled={profile.virtual_gamepad==='none'}>虚拟右摇杆</option>
+          </select>
+        </div>
+      </SettingField>}
+      {active&&mixed&&<>
+        <p className={styles.hint}>请确认游戏支持同时接收鼠标和手柄输入。两种输出需要分别校准转角。</p>
+        {nativePad
+          ? <Range label="游戏满杆角速度" value={profile.gyro.stick_full_scale_dps} min={30} max={1440} step={1} unit=" °/s" slider={false}
+              onChange={v=>update(p=>{p.gyro.stick_full_scale_dps=v;})}/>
+          : <Range label="基础鼠标计数" value={profile.gyro.counts_per_degree} min={1} max={100} step={0.5} unit=" /°" slider={false}
+              onChange={v=>update(p=>{p.gyro.counts_per_degree=v;})}/>}
+        <div className="studio-actions">
+          <button type="button" className="secondary-btn" disabled={!canMeasure||(!profile.gyro.enabled&&!f.standalone)}
+            onClick={onFlickCalibration}>{nativePad?'校准快速转向（虚拟右摇杆）':'校准快速转向（鼠标）'}</button>
+        </div>
+      </>}
       {active&&<Choice label="拨动使用的摇杆" value={f.stick} options={sticks} onChange={v=>change('stick',v)}/>}
       {f.enabled&&<>
       <Range label="拨动转身阈值" value={f.deadzone} min={0.05} max={1} step={0.01} onChange={v=>change('deadzone',v)}/>
@@ -427,7 +454,7 @@ export function GameAngleCalibration({profile, canMeasure, onOpenCalibration}: G
       ? '先测好游戏满杆转速。游戏摇杆响应不线性时，再到「线性补偿」测量游戏曲线。校准后请保持游戏灵敏度不变。'
       : '用摇杆拨动前，请把游戏里的摇杆曲线设为线性，并关掉边缘加速等转向加速。校准完别再改游戏灵敏度。'}</p>}
     <div className="studio-actions">
-      <button type="button" className="primary-btn" disabled={!canMeasure||(!profile.gyro.enabled&&!(profile.gyro.motion.flick.standalone&&(profile.gyro.motion.flick.enabled||profile.gyro.motion.flick.stick_aim)))}
+      <button type="button" className="primary-btn" disabled={!canMeasure||(!profile.gyro.enabled&&!(flickOutput(profile.gyro)===profile.gyro.output&&profile.gyro.motion.flick.standalone&&(profile.gyro.motion.flick.enabled||profile.gyro.motion.flick.stick_aim)))}
         onClick={onOpenCalibration}>打开校准悬浮窗</button>
     </div>
     </>;
@@ -472,14 +499,14 @@ export const MotionOutputSettings = memo(function MotionOutputSettings({profile,
     ? gyro.motion.turns.some(turn=>turn.output!=='mouse')
     : gyro.output==='right_stick';
   if(tab==='motion'&&passthrough&&!showStickScale&&!showMouseScale)return null;
-  const title=tab==='motion'?'游戏内转角校准':passthrough?'体感输出':'输出与转角校准';
+  const title=tab==='motion'?'游戏内转角校准':passthrough?'体感输出':'体感输出与转角校准';
   return <SettingSection id="motion-calibration" title={title}
     summary={isSensorOutput(gyro.output)?sensorOutputLabel(gyro.output):gyro.output==='mouse'?'鼠标':'虚拟右摇杆'}>
     {tab==='sticks'&&<MotionOutputChoice profile={profile} update={update} vigemGamepad={vigemGamepad}/>}
     {passthrough
       ?(showStickScale||showMouseScale)&&<p className={styles.hint}>下面的转角换算用于按键触发的定角转身。</p>
       :<>
-      <p className={styles.hint}>体感、拨动和配套摇杆瞄准共用这里的输出与转角换算。</p>
+      <p className={styles.hint}>这里设置体感输出。拨动、转动和连续摇杆瞄准的输出可在「摇杆 → 快速转向」中单独选择。</p>
       {profile.virtual_gamepad==='none'&&<p className={styles.hint}>在游戏配置页头选择虚拟手柄，即可使用右摇杆输出。</p>}
     </>}
     {showStickScale&&<Range label="游戏满杆角速度" value={gyro.stick_full_scale_dps} min={30} max={1440} step={1} unit=" °/s" slider={false}

@@ -48,8 +48,8 @@ function StickMouseCurve({stick, update}: {stick: Profile['stick_mouse']; update
   </SettingField>;
 }
 
-export const StickSettings = memo(function StickSettings({profile,update}:{
-  profile:Profile; update:MotionUpdate;
+export const StickSettings = memo(function StickSettings({profile,update,canMeasure,onFlickCalibration}:{
+  profile:Profile; update:MotionUpdate; canMeasure:boolean; onFlickCalibration:()=>void;
 }) {
   useLanguage();
   const stick=profile.stick_mouse;
@@ -57,7 +57,7 @@ export const StickSettings = memo(function StickSettings({profile,update}:{
   return <div className={settingStyles.page}>
     <StickInputSettings profile={profile} update={update}/>
     <StickCurveSettings profile={profile} update={update}/>
-    <FlickStickSettings profile={profile} update={update}/>
+    <FlickStickSettings profile={profile} update={update} canMeasure={canMeasure} onFlickCalibration={onFlickCalibration}/>
     <SettingSection id="stick-mouse" title="摇杆鼠标" summary={stick.enabled?<>{stick.speed} 计数/s</>:'关闭'}>
       <Toggle label="启用摇杆鼠标" value={stick.enabled}
         onChange={value=>update(draft=>{freezeInputDeadzones(draft);draft.stick_mouse.enabled=value;})}/>

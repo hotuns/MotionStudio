@@ -1322,7 +1322,15 @@ fn convert_files(files: &[JsmFile]) -> Result<JsmImport> {
             if !p.gyro.enabled && p.gyro.motion.flick.enabled && !gyro_blocked {
                 p.gyro.output = target;
             }
-            ensure!(!gyro_blocked && p.gyro.output == target, "体感和拨动需要使用同一个输出目标");
+            ensure!(!gyro_blocked, "无法转换当前体感输出设置");
+            use crate::motion_config::FlickDestination;
+            p.gyro.motion.flick.destination = if target == p.gyro.output {
+                FlickDestination::Follow
+            } else if target == GyroOutput::Mouse {
+                FlickDestination::Mouse
+            } else {
+                FlickDestination::RightStick
+            };
             Ok(None)
         });
     }
