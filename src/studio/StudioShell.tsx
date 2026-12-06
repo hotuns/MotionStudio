@@ -16,20 +16,20 @@ import alipay from '../assets/support/alipay.jpg';
 
 const pages = {
   games: { label: '配置编辑', description: '集中调整按键、摇杆、扳机、触摸板和体感手感。', icon: 'games' },
-  controllerStatus: { label: '设备与输入', description: '测试手柄按键、摇杆，校准陀螺仪和漂移。', icon: 'controllerStatus' },
-  profiles: { label: '配置库', description: '管理不同游戏的配置，支持导入导出和恢复。', icon: 'profiles' },
+  controllerStatus: { label: '设备输入', description: '测试手柄按键、摇杆，校准陀螺仪和漂移。', icon: 'controllerStatus' },
+  profiles: { label: '配置列表', description: '管理不同游戏的配置，支持导入导出和恢复。', icon: 'profiles' },
   switching: { label: '自动切换', description: '切进游戏自动换配置，也支持快捷键手动切换。', icon: 'refresh' },
-  overlay: { label: '悬浮显示与录制', description: '桌面悬浮窗与 OBS 浏览器源', icon: 'overview' },
+  overlay: { label: '悬浮显示', description: '桌面悬浮窗与 OBS 浏览器源', icon: 'overview' },
   output: { label: '全局输出', description: '输出后端、轮询频率与显示同步', icon: 'keybinds' },
   components: { label: '组件管理', description: '驱动安装、卸载与手柄隐藏', icon: 'settings' },
-  settings: { label: '更新与诊断', description: '软件更新、诊断日志与恢复', icon: 'code' },
+  settings: { label: '更新诊断', description: '软件更新、诊断日志与恢复', icon: 'code' },
 } as const;
 
 export type StudioPage = keyof typeof pages;
 const navGroups: {heading?:string; pages:StudioPage[]}[] = [
   {pages:['games','controllerStatus','overlay']},
   {heading:'配置管理', pages:['profiles','switching']},
-  {heading:'系统', pages:['output','components','settings']},
+  {heading:'系统设置', pages:['output','components','settings']},
 ];
 
 type Command = { label: string; icon: StudioIconName; run: () => void; disabled?: boolean; keywords?: string; context?: string };
@@ -148,7 +148,7 @@ export function StudioShell(props: Props) {
   ];
   const allCommands: Command[] = searchOpen ? [
     ...navGroups.flatMap(group=>group.pages.map(page=>{
-      const alias=page==='games'?'游戏配置':page==='output'?'输出设置':'';
+      const alias=({games:'游戏配置',output:'输出设置',controllerStatus:'设备与输入',profiles:'配置库',overlay:'悬浮显示与录制',settings:'更新与诊断',components:'',switching:''})[page];
       const description=pages[page].description;
       return {...pages[page],keywords:[description,t(description),alias,t(alias),group.heading,t(group.heading??'')].join(' '),run:()=>props.onNavigate(page)};
     })),
@@ -189,13 +189,13 @@ export function StudioShell(props: Props) {
         <div className={styles.sidebarBottom}>
           <div className={styles.utilityActions}>
             <button type="button" title={t('搜索设置和操作') + ' · Ctrl K'} aria-haspopup="dialog" onClick={openSearch}>
-              <StudioIcon name="search" size={16}/>搜索
+              <StudioIcon name="search" size={16}/>全局搜索
             </button>
             <button type="button" aria-haspopup="dialog" onClick={props.onGuide}>
               <StudioIcon name="play" size={16}/>快速上手
             </button>
             <button type="button" title={t('帮助与快捷键')} aria-haspopup="dialog" onClick={props.onHelp}>
-              <StudioIcon name="help" size={16}/>帮助
+              <StudioIcon name="help" size={16}/>帮助中心
             </button>
             <button type="button" className={styles.supportButton} aria-haspopup="dialog" onClick={props.support.show}>
               <StudioIcon name="heart" size={16} />支持开发
@@ -206,7 +206,7 @@ export function StudioShell(props: Props) {
                     <span className="language-select-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18 M12 3c5 5 5 13 0 18 M12 3c-5 5-5 13 0 18"/></svg></span>
                     <span lang="en" translate="no">Language</span>
                     <select aria-label="Language / 语言" value={props.language} disabled={props.languageDisabled} onChange={event=>props.onLanguage(event.target.value as Language)}>
-                      <option value="zh-CN" translate="no">中文</option><option value="en" translate="no">English</option>
+                      <option value="zh-CN" translate="no">简体中文</option><option value="en" translate="no">English</option>
                     </select>
                   </label>
                   <button type="button" className={[themeStyles.themeToggle, themeStyles.compact, light ? themeStyles.on : ''].join(' ')}

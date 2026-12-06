@@ -25,8 +25,8 @@ type Props = {
 const tools: {page: StudioPage; tab?: GameTab; icon: StudioIconName; title: string; description: string}[] = [
   {page:'games', tab:'actions', icon:'keybinds', title:'配置编辑', description:'改键位、调摇杆和扳机'},
   {page:'games', tab:'motion', icon:'gyro', title:'调校体感', description:'调体感灵敏度、方向和防抖'},
-  {page:'controllerStatus', icon:'controllerStatus', title:'设备与输入', description:'测按键、看陀螺仪和校准'},
-  {page:'profiles', icon:'profiles', title:'配置库', description:'切换、导入或分享配置'},
+  {page:'controllerStatus', icon:'controllerStatus', title:'设备输入', description:'测按键、看陀螺仪和校准'},
+  {page:'profiles', icon:'profiles', title:'配置列表', description:'切换、导入或分享配置'},
   {page:'switching', icon:'refresh', title:'自动切换', description:'按游戏窗口自动切配置'},
   {page:'components', icon:'settings', title:'组件管理', description:'驱动安装、卸载与手柄隐藏'},
 ];
@@ -90,7 +90,7 @@ export function StudioOverview({ profile, device, status, deviceCount, guideStep
               {pressed.slice(0, 8).map(button => <span key={button}>{labels[button] ?? button}</span>)}
               {pressed.length > 8 && <span>+{pressed.length - 8}</span>}
             </> : <p>{live ? '随便按几个键或推推摇杆，看看实时反馈。'
-              : '去「设备与输入」开启监测，就能看到实时按键反馈。'}</p>}
+              : '去「设备输入」开启监测，就能看到实时按键反馈。'}</p>}
           </div>
           <details className={styles.telemetry}>
             <summary>查看陀螺仪实时数据</summary>
@@ -104,9 +104,9 @@ export function StudioOverview({ profile, device, status, deviceCount, guideStep
         </> : <div className={styles.emptyState}>
           <div className={styles.emptyIcon}><StudioIcon name="controllerStatus" size={40} /></div>
           <h3>{deviceCount ? '选择映射使用的手柄' : '等待手柄连接'}</h3>
-          <p>{deviceCount ? '去「设备与输入」挑一个手柄接口，测一下按键和体感。'
-            : '插上手柄、连好蓝牙或 2.4G 接收器，再去「设备与输入」看看。'}</p>
-          <button type="button" className="secondary-btn" onClick={() => onNavigate('controllerStatus')}>设备与输入</button>
+          <p>{deviceCount ? '去「设备输入」挑一个手柄接口，测一下按键和体感。'
+            : '插上手柄、连好蓝牙或 2.4G 接收器，再去「设备输入」看看。'}</p>
+          <button type="button" className="secondary-btn" onClick={() => onNavigate('controllerStatus')}>设备输入</button>
         </div>}
       </section>
 
@@ -123,7 +123,7 @@ export function StudioOverview({ profile, device, status, deviceCount, guideStep
           {profile ? <dl className={styles.profileValues}>
             <div><dt><StudioIcon name={profile.virtual_gamepad === 'none' ? 'keybinds' : 'games'} size={14} /><span>输出方式</span></dt><dd>{output}</dd></div>
             <div><dt><StudioIcon name="gyro" size={14} /><span>体感控制</span></dt><dd>{gyroMode}</dd></div>
-          </dl> : <p className={styles.profileHint}>去配置库挑一套现成的，或者新建你自己的配置。</p>}
+          </dl> : <p className={styles.profileHint}>去配置列表挑一套现成的，或者新建你自己的配置。</p>}
           {session && status?.profile_name && <p className={styles.sessionNote}>
             <span>会话配置</span><strong translate="no">{status.profile_name}</strong>
           </p>}

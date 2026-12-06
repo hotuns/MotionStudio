@@ -39,8 +39,8 @@ export function QuickStartGuide({
   const selected = device?.gamepad && device.origin !== 'virtual' && !device.open_error ? device : undefined;
   const input = selected && live?.device?.path === selected.path ? live : undefined;
   const canPractice = input && !input.emitting && (input.state === 'observing' || input.state === 'navigating');
-  const observeHint = profile ? '先去「设备与输入」开启监测，就能看到实时按键反馈。'
-    : '先选一个游戏配置，再去「设备与输入」开启监测。';
+  const observeHint = profile ? '先去「设备输入」开启监测，就能看到实时按键反馈。'
+    : '先选一个游戏配置，再去「设备输入」开启监测。';
 
   return <Dialog
     title="快速上手"
@@ -86,7 +86,7 @@ export function QuickStartGuide({
         {canPractice && <p>随便按几个键或推推摇杆，看看画面有没有反应。</p>}
       </> : <p>{selected ? observeHint : '插上手柄或连上蓝牙后，点「重新检测」即可。'}</p>}
       <button type="button" className="secondary-btn" onClick={onOpenDevices}>
-        设备与输入<StudioIcon name="arrow" size={14} />
+        设备输入<StudioIcon name="arrow" size={14} />
       </button>
     </section>}
 
@@ -100,9 +100,9 @@ export function QuickStartGuide({
           </> : <strong>尚未选择配置</strong>}
         </div>
       </div>
-      <p>去配置库挑一套现成的，或者新建你自己的配置。</p>
+      <p>去配置列表挑一套现成的，或者新建你自己的配置。</p>
       <button type="button" className="secondary-btn" onClick={onOpenProfiles}>
-        配置库<StudioIcon name="arrow" size={14} />
+        配置列表<StudioIcon name="arrow" size={14} />
       </button>
     </section>}
 

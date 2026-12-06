@@ -152,7 +152,7 @@ export function SystemPage(props: Props) {
           </label>
           <p>停止映射后撤销本次新增的隐藏规则。</p>
         </div>
-        <button type="button" className="secondary-btn" onClick={props.onDevices}>查看设备与输入</button>
+        <button type="button" className="secondary-btn" onClick={props.onDevices}>查看设备输入</button>
       </div>
       {props.autoHide&&<div className={styles.settingRow}>
         <div><strong>隐藏目标</strong><p><span translate="no">{props.hideInput}</span> · {props.manualHide==='off'?'此输入不隐藏':props.manualHide?'已手动关联':'自动匹配当前手柄'}</p></div>

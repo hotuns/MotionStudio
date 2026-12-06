@@ -676,7 +676,7 @@ export default function App() {
     if (input?.origin === 'virtual') throw new Error('请选择实体手柄作为输入');
     const configured = emit || switching ? entry.profile : saved?.profile ?? entry.profile;
     if (emit && configured.gyro.enabled && input && !input.gyro) {
-      throw new Error('当前接口没有体感，请在「设备与输入」选择支持体感的接口，或关闭配置的体感。');
+      throw new Error('当前接口没有体感，请在「设备输入」选择支持体感的接口，或关闭配置的体感。');
     }
     if(emit&&native&&settingsBefore?.auto_hide){
       const target=settingsBefore.hide_targets?.[path.toLowerCase()];
@@ -898,7 +898,7 @@ export default function App() {
     if (calibrationBlocked) return;
     if (!canCalibrate) {
       navigate('controllerStatus');
-      notify('请先去「设备与输入」开启手柄监测，再做静止校准。');
+      notify('请先去「设备输入」开启手柄监测，再做静止校准。');
       return;
     }
     void run(async () => {
@@ -968,7 +968,7 @@ export default function App() {
     try {
       await refresh();
     } catch (error) {
-      notify(`整组配置已导入，刷新配置库失败：${String(error)}`, true);
+      notify(`整组配置已导入，刷新配置列表失败：${String(error)}`, true);
       return;
     }
     setLibraryView('local');
@@ -1307,7 +1307,7 @@ export default function App() {
             <p className="studio-muted">挑一个顺手的模板，马上就能给游戏配键。</p>
             <div className="studio-actions"><button type="button" className="primary-btn" onClick={() => openCreate()}>新建游戏配置</button>
             <button type="button" className="secondary-btn" onClick={()=>openJsmImport()}>导入文本配置</button>
-            <button type="button" className="secondary-btn" onClick={() => navigate('profiles')}>配置库</button></div>
+            <button type="button" className="secondary-btn" onClick={() => navigate('profiles')}>配置列表</button></div>
           </section>)}
       {page === 'controllerStatus' && <Suspense fallback={<p className="studio-muted">正在载入设备状态…</p>}>
         <DevicePage snapshot={snapshot} devicePath={devicePath} device={device} active={active} revealCalibration={revealDeviceCalibration}

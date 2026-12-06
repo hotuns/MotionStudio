@@ -40,8 +40,8 @@ export function ControllerOverlaySettings({value,busy,onChange}:{
   };
   const change=(patch:Partial<ControllerOverlayConfig>)=>onChange({...settings,...patch});
   const content=settings.content;
-  return <section className={styles.section} aria-label="悬浮显示与录制">
-    <div className={styles.heading}><div><h2>悬浮显示与录制</h2><p className="studio-muted">在桌面校对映射，或将按键和鼠标动作录给观众看。</p></div></div>
+  return <section className={styles.section} aria-label="悬浮显示">
+    <div className={styles.heading}><div><h2>悬浮显示</h2><p className="studio-muted">在桌面校对映射，或将按键和鼠标动作录给观众看。</p></div></div>
     <div className={overlayStyles.choiceRow}><span>显示位置</span>
       <div className={overlayStyles.modes} role="group" aria-label="显示位置">
         {destinations.map(({label,desktop,obs})=><button key={label} type="button" disabled={busy}

@@ -15,6 +15,7 @@ mod overlay;
 mod policy;
 mod profile_share;
 mod runtime;
+mod tray;
 mod updates;
 
 use client::Client;
@@ -480,7 +481,12 @@ async fn save_settings(
             if overlay_changed { let _ = controller_overlay::configure(&app, &previous_overlay); }
             return Err(text(error));
         }
+        let language_changed = current.language != settings.language;
         *current = settings.clone();
+        drop(current);
+        if language_changed {
+            tray::update_language(&app, settings.language);
+        }
         if !settings.overlay_enabled {
             state.overlay.dismiss();
         }
@@ -922,6 +928,7 @@ fn main() {
         return;
     }
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        tray::notify_running_instance();
         unsafe {
             CloseHandle(instance);
         }
@@ -948,6 +955,12 @@ fn main() {
                     Settings::default()
                 }
             };
+            if let Err(error) = tray::install(&handle, settings.language) {
+                warnings.push(format!("Motion Studio tray: {error}"));
+            }
+            if let Err(error) = tray::listen_for_launch(handle.clone()) {
+                warnings.push(format!("Motion Studio reopen: {error}"));
+            }
             let client = Client::new(handle);
             let state = AppState {
                 client: client.clone(),
@@ -982,7 +995,14 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+            if window.label() != "main" { return; }
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // Never leave the user with an invisible app if tray creation failed.
+                if window.try_state::<tray::TrayMenu>().is_some() && window.hide().is_ok() {
+                    api.prevent_close();
+                }
+            }
+            if matches!(event, tauri::WindowEvent::Destroyed) {
                 for label in [binding_window::LABEL, game_calibration::LABEL, controller_overlay::LABEL] {
                     if let Some(floating) = window.get_window(label) {
                         let _ = floating.destroy();
