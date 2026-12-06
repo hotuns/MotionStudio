@@ -270,10 +270,10 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
     <SettingSection id="motion-idle" title="静止抑制与恢复" summary={jsm?<>{m.cutoff_dps} °/s</>:<>{gyro.noise_threshold} °/s · {m.recovery_ms} ms</>}>
       <FilterAxisChoice profile={profile} update={update} field="idle_axis" label="抑制与恢复作用轴"/>
       {jsm?<div className={chartColumns}><div>
-        <Numbers sliders object={m} specs={[["cutoff_dps","低速截止",0,100,0.1," °/s"]]} onChange={set}/>
+        <Numbers sliders object={m} specs={[["cutoff_dps","死区",0,100,0.1," °/s"]]} onChange={set}/>
         <Range label="完全恢复转速" value={gyro.jsm_response?.cutoff_recovery_dps??0} min={0} max={2000} step={0.1} unit=" °/s"
           onChange={v=>update(p=>{p.gyro.jsm_response={...p.gyro.jsm_response,cutoff_recovery_dps:v};})}
-          help="手腕转速超过低速截止后，在这个区间内平滑过渡回 100% 灵敏度，避免突然跳动。"/>
+          help="手腕转速超过死区后，在这个区间内平滑过渡回 100% 灵敏度，避免突然跳动。"/>
       </div><StabilityCurve kind="idle" {...graph}/></div>:<div className={styles.stabilityGrid}>
       <div className={chartColumns}>
         <div>
@@ -289,8 +289,8 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
       </div>
       <div className={chartColumns}>
         <div>
-          <Numbers sliders object={m} specs={[["cutoff_dps","低速截止",0,100,0.1," °/s"],["recovery_ms","截止后的恢复时间",0,1000,1," ms"]]} onChange={set}/>
-          <p className={styles.hint}>手腕转速超过低速截止后，输出会在设定时间内平滑恢复到 100%，避免起步突兀。</p>
+          <Numbers sliders object={m} specs={[["cutoff_dps","死区",0,100,0.1," °/s"],["recovery_ms","离开死区后的恢复时间",0,1000,1," ms"]]} onChange={set}/>
+          <p className={styles.hint}>手腕转速超过死区后，输出会在设定时间内平滑恢复到 100%，避免起步突兀。</p>
         </div>
           <StabilityCurve kind="recovery" {...graph}/>
       </div>

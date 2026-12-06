@@ -51,7 +51,7 @@ export const settingsCatalog: SettingTarget[] = [
     ['smoothing','平滑方式','One Euro 自适应滤波'], ['decay_threshold','退出平滑的转速'], ['one_euro_cutoff','最低截止频率'], ['one_euro_beta','速度响应系数'],
   ]),
   ...group('motion','motion-idle','gyro.',[['noise_threshold','静止抑制']]),
-  ...group('motion','motion-idle','gyro.motion.',[['noise_gate','实测噪声抑制宽度'], ['cutoff_dps','低速截止'], ['recovery_ms','截止后的恢复时间']]),
+  ...group('motion','motion-idle','gyro.motion.',[['noise_gate','实测噪声抑制宽度'], ['cutoff_dps','死区'], ['recovery_ms','离开死区后的恢复时间']]),
   ...group('motion','motion-brake','gyro.motion.',[['brake_strength','减速刹车强度'], ['brake_threshold','刹车触发减速量']]),
   ...group('motion','motion-direction-stability','gyro.motion.',[['angle_snap','水平／垂直吸附角'], ['angle_snap_ease','柔和进入角度吸附'], ['drift_correction','使用重力修正姿态漂移']]),
   ...group('motion','motion-filters','gyro.',[['timestamp_source','采样时钟'], ['motion.custom_filters','自定义滤波']]),
@@ -61,7 +61,7 @@ export const settingsCatalog: SettingTarget[] = [
   ...group('motion','motion-calibration','gyro.',[
     ['stick_full_scale_dps','游戏满杆角速度','满杆角速度 满杆速度 转角校准'], ['counts_per_degree','基础鼠标计数','转角校准'],
   ]),
-  ...group('sticks','stick-input','input.',[['deadzone_left','左摇杆输入死区'], ['deadzone_right','右摇杆输入死区']]),
+  ...group('sticks','stick-deadzone','input.',[['deadzone_left','左摇杆输入死区'], ['deadzone_right','右摇杆输入死区']]),
   ...group('sticks','stick-curves','stick_curves.',[
     ['left','左摇杆响应曲线','分段曲线 贝塞尔曲线'], ['right','右摇杆响应曲线','分段曲线 贝塞尔曲线'],
   ]),
@@ -73,7 +73,11 @@ export const settingsCatalog: SettingTarget[] = [
   ...group('sticks','stick-directions','input.',[['lstick_directions','左摇杆方向判定'], ['lstick_overlap_degrees','左摇杆斜向重叠角度'], ['rstick_directions','右摇杆方向判定'], ['rstick_overlap_degrees','右摇杆斜向重叠角度']]),
   ...group('sticks','stick-calibration','input.',[['lstick_center','左摇杆中心偏移'], ['rstick_center','右摇杆中心偏移'], ['lstick_radial','左摇杆圆周倍率'], ['rstick_radial','右摇杆圆周倍率']]),
   ...group('sticks','stick-zones','stick_zones.',[['left_outer','左摇杆外圈阈值'], ['right_outer','右摇杆外圈阈值'], ['hysteresis','区域切换回差']]),
-  ...group('sticks','stick-input','', [['stick_rebound_ms','防回弹窗口','启用摇杆防回弹']]),
+  ...group('sticks','stick-deadzone','stick_curves.',[
+    ['left.tuning.sensitivity','左摇杆灵敏度'],['left.tuning.vertical_ratio','左摇杆垂直比例'],['left.tuning.preserve_max','保留满杆输出','左摇杆'],
+    ['right.tuning.sensitivity','右摇杆灵敏度'],['right.tuning.vertical_ratio','右摇杆垂直比例'],['right.tuning.preserve_max','保留满杆输出','右摇杆'],
+  ]),
+  ...group('sticks','stick-rebound','', [['stick_rebound_ms','防回弹窗口','启用摇杆防回弹']]),
   ...group('sticks','stick-mouse','stick_mouse.',[['enabled','启用摇杆鼠标'], ['stick','摇杆鼠标使用的摇杆'], ['speed','最大移动速度'], ['exponent','摇杆鼠标响应'], ['response_points','摇杆鼠标响应曲线']]),
   ...group('sticks','flick-main','gyro.motion.flick.',[
     ['only','仅拨动','FLICK_ONLY'], ['rotate_only','仅转动','ROTATE_ONLY'], ['rotate_smooth_override','外圈转动平滑阈值','ROTATE_SMOOTH_OVERRIDE'], ['snap_mode','拨动角度吸附','FLICK_SNAP_MODE'], ['snap_strength','拨动角度吸附强度','FLICK_SNAP_STRENGTH'],

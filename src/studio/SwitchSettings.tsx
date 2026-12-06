@@ -28,6 +28,7 @@ type SwitchProps = {
 export function ScopedSwitchSettings({gameId, onEdit, ...props}: SwitchProps & {
   gameId:string; onEdit:(edit:GameEdit)=>Promise<void>;
 }) {
+  const [overlayError,setOverlayError]=useState<string|null>(null);
   const [scope,setScope] = useState(gameId);
   const [error,setError] = useState('');
   const {settings, busy, entries} = props;
@@ -56,6 +57,25 @@ export function ScopedSwitchSettings({gameId, onEdit, ...props}: SwitchProps & {
       {local && <p className={styles.hint}>快捷键和光标切换都使用此游戏的专用规则。关闭后可恢复全局规则。</p>}
       {error && <p role="alert" className={styles.error}>{error}</p>}
     </section>}
+    <section className={styles.panel}>
+      <div className={styles.heading}>
+        <div><h4>游戏内配置提示</h4><p>切换成功后，在游戏所在屏幕的右下角显示配置名称。</p></div>
+        <label className={styles.toggle}><input type="checkbox" aria-label="显示游戏内配置提示"
+          checked={settings.overlay_enabled!==false} disabled={busy} onChange={event=>props.onChange({overlay_enabled:event.target.checked})}/>启用配置提示</label>
+      </div>
+      <div className={`${styles.controls} ${styles.overlayControls}`}>
+        <label>显示时长<select aria-label="配置提示显示时长" value={settings.overlay_duration_ms??2500} disabled={busy||settings.overlay_enabled===false}
+          onChange={event=>props.onChange({overlay_duration_ms:Number(event.target.value)})}>
+          {Array.from(new Set([1000,2500,4000,6000,8000,settings.overlay_duration_ms??2500])).sort((a,b)=>a-b).map(ms=><option key={ms} value={ms}>{ms/1000} 秒</option>)}
+        </select></label>
+        <button type="button" className="secondary-btn" disabled={busy||settings.overlay_enabled===false} onClick={()=>{setOverlayError(null);void invoke('preview_overlay').catch(error=>setOverlayError(String(error)));}}>预览配置提示</button>
+      </div>
+      {overlayError&&<p className={styles.error} role="alert">{overlayError}</p>}
+      <div className={styles.overlayPreview} aria-label="配置提示样式示例">
+        <strong translate="no">{entries.find(entry=>entry.id===settings.selected_profile)?.profile.name??'体感瞄准'}</strong>
+      </div>
+      <p className={styles.hint}>提示会自动消失，不抢游戏焦点、不影响点击。支持窗口化和无边框全屏（独占全屏可能不显示，建议改用无边框全屏）。</p>
+    </section>
     {!game ? <SwitchSettings key="global" {...props}/> : local && <SwitchSettings key={game.id} {...props} gameOnly
       settings={{...settings,...local}} entries={entries.filter(entry=>game.profile_ids.includes(entry.id))}
       onChange={patch=>void onEdit({kind:'set_rules',id:game.id,switching:{...local,...patch,shortcut_rules:local.shortcut_rules}})
@@ -68,7 +88,6 @@ function SwitchSettings({ entries, settings, busy, onChange, onSaveRules, status
   const [editing,setEditing]=useState<{index:number|null}|null>(null);
   const [removing,setRemoving]=useState(false);
   const [ruleError,setRuleError]=useState<string|null>(null);
-  const [overlayError,setOverlayError]=useState<string|null>(null);
   const [delay,setDelay]=useState(String(settings.cursor_debounce_ms??250));
   const [delayError,setDelayError]=useState(false);
   useEffect(()=>{setDelay(String(settings.cursor_debounce_ms??250));setDelayError(false);},[settings.cursor_debounce_ms]);
@@ -160,25 +179,6 @@ function SwitchSettings({ entries, settings, busy, onChange, onSaveRules, status
         await onSaveRules(next);
         setEditing(null);
       }}/>}
-    {!gameOnly && <section className={styles.panel}>
-      <div className={styles.heading}>
-        <div><h4>游戏内配置提示</h4><p>切换成功后，在游戏所在屏幕的右下角显示配置名称。</p></div>
-        <label className={styles.toggle}><input type="checkbox" aria-label="显示游戏内配置提示"
-          checked={settings.overlay_enabled!==false} disabled={locked} onChange={event=>onChange({overlay_enabled:event.target.checked})}/>启用配置提示</label>
-      </div>
-      <div className={`${styles.controls} ${styles.overlayControls}`}>
-        <label>显示时长<select aria-label="配置提示显示时长" value={settings.overlay_duration_ms??2500} disabled={locked||settings.overlay_enabled===false}
-          onChange={event=>onChange({overlay_duration_ms:Number(event.target.value)})}>
-          {Array.from(new Set([1000,2500,4000,6000,8000,settings.overlay_duration_ms??2500])).sort((a,b)=>a-b).map(ms=><option key={ms} value={ms}>{ms/1000} 秒</option>)}
-        </select></label>
-        <button type="button" className="secondary-btn" disabled={locked||settings.overlay_enabled===false} onClick={()=>{setOverlayError(null);void invoke('preview_overlay').catch(error=>setOverlayError(String(error)));}}>预览配置提示</button>
-      </div>
-      {overlayError&&<p className={styles.error} role="alert">{overlayError}</p>}
-      <div className={styles.overlayPreview} aria-label="配置提示样式示例">
-        <strong translate="no">{entries.find(entry=>entry.id===settings.selected_profile)?.profile.name??'体感瞄准'}</strong>
-      </div>
-      <p className={styles.hint}>提示会自动消失，不抢游戏焦点、不影响点击。支持窗口化和无边框全屏（独占全屏可能不显示，建议改用无边框全屏）。</p>
-    </section>}
   </div>;
 }
 

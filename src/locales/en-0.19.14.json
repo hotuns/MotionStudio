@@ -60,7 +60,7 @@
   "手腕突然加速时，防抖放松得有多快。调大甩枪更跟手；设为 0 则不管多快都保持同样防抖。": "How strongly the filter opens up during rapid input changes. Higher values improve fast response; 0 disables this adaptation.",
   "根据手柄静止校准测出的底噪，把更小的抖动滤掉。调大准星更定，但太大会吞掉极细微的压枪微调。": "Suppress small movements using the noise measured during stationary calibration. Higher values are steadier but can suppress fine aim.",
   "手腕转速低于这个值就不输出，防止停枪时准星乱晃。调高更容易定住，但极慢速跟枪可能会卡顿。": "Stop output at very low speeds to steady the camera. Higher values stop more easily but may ignore very slow aiming.",
-  "从停稳状态重新开始移动时的过渡时间。越长起步越柔，越短反应越干脆。": "Transition time from low-speed cutoff back to normal output. Longer is smoother; shorter is more immediate.",
+  "从停稳状态重新开始移动时的过渡时间。越长起步越柔，越短反应越干脆。": "Transition time from the deadzone back to normal output. Longer is smoother; shorter is more immediate.",
   "感觉到你手腕正在减速停枪时，帮你多收一把力，让准星停得更准。0 关闭；调太大会觉得停枪前有点沉。": "Reduce output further when your wrist slows to help stop accurately. 0 disables it; stronger braking may make final adjustments feel heavier.",
   "手腕减速多猛才触发刹车。调低轻轻一收就刹，调高只有急停甩枪时才刹。": "Required drop in speed to engage braking. Lower values trigger more easily; higher values require sharper deceleration.",
   "手腕动作快接近纯水平或纯垂直时，帮你往直线拉齐（适合水平拉枪不上下飘）。角度越大越容易走直线，但斜向微调也可能被吸歪；不影响拨动转身。": "Pull gyro movement toward horizontal or vertical axes when nearby. Larger angles favor straight lines but can resist diagonal adjustments. This does not snap Flick angles.",

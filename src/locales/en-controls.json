@@ -245,5 +245,18 @@
   "悬浮手柄宽度应为 160–640，透明度应为 20–100%": "Controller overlay width must be 160–640 and opacity must be 20–100%",
   "悬浮手柄显示器设置无效": "Invalid controller overlay display setting",
   "无法确定悬浮手柄显示器": "Unable to find a display for the controller overlay",
-  "请在 Studio 查看悬浮手柄": "View the controller overlay in Studio"
+  "请在 Studio 查看悬浮手柄": "View the controller overlay in Studio",
+  "死区内": "Inside deadzone",
+  "死区外": "Outside deadzone",
+  "绿色区域是输入死区，圆点表示摇杆原始位置。摇杆鼠标、快速转向、方向映射和虚拟摇杆共用这里的死区。": "The green area shows the input deadzone. The dot shows the raw stick position. Stick mouse, Flick Stick, directional mappings and virtual sticks share this deadzone.",
+  "摇杆手感与死区": "Stick sensitivity and deadzones",
+  "左摇杆灵敏度": "Left stick sensitivity",
+  "右摇杆灵敏度": "Right stick sensitivity",
+  "左摇杆垂直比例": "Left stick vertical ratio",
+  "右摇杆垂直比例": "Right stick vertical ratio",
+  "保留满杆输出": "Preserve full deflection",
+  "灵敏度同时调整两个轴，垂直比例只调整上下。保留满杆输出会让摇杆推到底时仍达到 100%。": "Sensitivity scales both axes. Vertical ratio scales up and down only. Preserve full deflection keeps the outer edge at 100%.",
+  "应用于虚拟摇杆、摇杆鼠标和连续摇杆瞄准，不改变拨动角度和方向触发范围。": "Applies to virtual sticks, stick mouse and continuous stick aim. Flick angles and direction thresholds stay unchanged.",
+  "摇杆防回弹": "Stick anti-snapback",
+  "摇杆灵敏度和垂直比例必须在 10% 到 200% 之间。": "Stick sensitivity and vertical ratio must be between 10% and 200%."
 }

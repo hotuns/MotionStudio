@@ -6,6 +6,7 @@ import {Dialog} from './Controls';
 import type {GamepadTarget,ProfileLayer} from '../types';
 import {GameCurveCompensation} from './GameCurveCompensation';
 import {flickOutput} from '../motion-presets';
+import {StickInputSettings} from './ControllerInputSettings';
 import {StickSettings} from './StickSettings';
 import {TriggerSettings} from './TriggerSettings';
 import {gameTabs, type GameTab} from './game-tabs';
@@ -69,7 +70,7 @@ export function GameProfilesPage(props: Props) {
         const field=candidates.find(el=>section?.contains(el)&&el.dataset.settingPath===request.path)
           ??candidates.find(el=>section?.contains(el))
           ??candidates.find(el=>el.dataset.settingPath===request.path)??candidates[0];
-        const fallback=tab==='motion'?'motion-main':tab==='sticks'?'flick-main':tab==='triggers'?'trigger-stages':tab==='compensation'?'game-linear-compensation':'touch-general';
+        const fallback=tab==='motion'?'motion-main':tab==='sticks'?'stick-deadzone':tab==='triggers'?'trigger-stages':tab==='compensation'?'game-linear-compensation':'touch-general';
         const target=field??section??sections.find(el=>el.dataset.settingSection===fallback);
         if(!target)return;
         for(let parent:HTMLElement|null=target;parent&&parent!==page;parent=parent.parentElement){
@@ -163,10 +164,12 @@ export function GameProfilesPage(props: Props) {
         capture={capture} onCapture={props.onCapture} onCancelCapture={props.onCancelCapture} onAssignEscape={props.onAssignEscape}
         onUpdate={onUpdate} onEdit={props.onEdit} onBatch={props.onBatch} touchOnly={touchOnly} onClearTouch={()=>setTouchOnly(false)}/> :
         <fieldset className="studio-content" disabled={blocked || !!capture || measuring}>
+          {tab==='sticks' && <StickInputSettings profile={profile} update={onUpdate}
+            axes={status?.device && status.device.path===device?.path ? status.axes : undefined}/>}
+          {tab==='sticks' && <StickSettings profile={profile} update={onUpdate} canMeasure={props.canMeasure} onFlickCalibration={props.onFlickCalibration}/>}
           {tab==='sticks'&&<MotionOutputSettings profile={profile} update={onUpdate}
             vigemGamepad={props.vigemGamepad} tab="sticks"
             canMeasure={props.canMeasure} onOpenCalibration={props.onOpenCalibration}/>}
-          {tab==='sticks' && <StickSettings profile={profile} update={onUpdate} canMeasure={props.canMeasure} onFlickCalibration={props.onFlickCalibration}/>}
           {tab==='compensation' && <GameCurveCompensation profile={profile} update={onUpdate} onMeasureCurve={props.onMeasureCurve}/>}
           {tab==='triggers' && <TriggerSettings profile={profile} layerMode={layerMode} update={onUpdate} onEditBase={props.onEditBase}/>}
           {tab==='touch' && <section className="app-card">

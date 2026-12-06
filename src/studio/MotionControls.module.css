@@ -173,3 +173,12 @@ dialog.stickCurveDialog { width: min(580px, calc(100vw - 40px)); }
 
 .inputTable {width:100%;border-collapse:collapse;font-size:12px;margin:12px 0;}
 .inputTable td,.inputTable th {padding:8px;border-bottom:1px solid var(--border-1);text-align:left;color:var(--text-mid);font-variant-numeric:tabular-nums;}
+
+.deadzonePair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr)); gap:12px; }
+.deadzonePair > div { min-width:0; padding:14px 16px; border:1px solid var(--panel-border); border-radius:var(--section-radius); container-type:inline-size; }
+.stickTuning { display:grid; align-items:center; gap:12px; margin-top:8px; }
+@container (min-width: 26rem) { .stickTuning { grid-template-columns:minmax(150px, 2fr) minmax(0, 3fr); } }
+.stickPreview { display:grid; justify-items:center; gap:4px; color:var(--text-strong); font-size:13px; font-variant-numeric:tabular-nums; }
+.stickPreview svg { width:min(100%,220px); }
+.stickPreview[data-outside="true"] { color:var(--accent); }
+.stickPreview span { color:var(--text-muted); font-size:12px; }

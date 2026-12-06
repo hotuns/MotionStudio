@@ -5,7 +5,7 @@ import {Range,Toggle} from './Controls';
 import {OptionPicker} from './OptionPicker';
 import {FlickStickSettings,MotionChoice,type MotionUpdate} from './AdvancedMotion';
 import {bezierFromKnots} from '../bezier';
-import {StickInputSettings,StickDirectionSettings,StickCalibrationSettings} from './ControllerInputSettings';
+import {StickReboundSettings,StickDirectionSettings,StickCalibrationSettings} from './ControllerInputSettings';
 import {freezeInputDeadzones} from '../controller-input';
 import type {Profile, ResponsePoint} from '../types';
 import {StickCurveSettings} from './StickCurveSettings';
@@ -55,8 +55,16 @@ export const StickSettings = memo(function StickSettings({profile,update,canMeas
   const stick=profile.stick_mouse;
   const zones=profile.stick_zones??{left_outer:0.85,right_outer:0.85,hysteresis:0.05};
   return <div className={settingStyles.page}>
-    <StickInputSettings profile={profile} update={update}/>
     <StickCurveSettings profile={profile} update={update}/>
+    <StickDirectionSettings profile={profile} update={update}/>
+    <SettingSection id="stick-zones" title="摇杆内外圈映射" summary={<>左 {Math.round(zones.left_outer*100)}% · 右 {Math.round(zones.right_outer*100)}%</>}>
+      <div className={settingStyles.fieldGrid}>
+        <Range label="左摇杆外圈阈值" value={zones.left_outer} min={0.1} max={1} step={0.01} onChange={value=>update(p=>{p.stick_zones={...zones,left_outer:value};})}/>
+        <Range label="右摇杆外圈阈值" value={zones.right_outer} min={0.1} max={1} step={0.01} onChange={value=>update(p=>{p.stick_zones={...zones,right_outer:value};})}/>
+      </div>
+      <Range label="区域切换回差" value={zones.hysteresis} min={0} max={0.09} step={0.01} onChange={value=>update(p=>{p.stick_zones={...zones,hysteresis:value};})}/>
+      <p className={styles.hint}>可在「动作映射」里绑定整个外圈（比如推到底自动冲刺），或分别绑定上下左右四个外圈方向。内圈从中心死区之外开始算。</p>
+    </SettingSection>
     <FlickStickSettings profile={profile} update={update} canMeasure={canMeasure} onFlickCalibration={onFlickCalibration}/>
     <SettingSection id="stick-mouse" title="摇杆鼠标" summary={stick.enabled?<>{stick.speed} 计数/s</>:'关闭'}>
       <Toggle label="启用摇杆鼠标" value={stick.enabled}
@@ -75,15 +83,7 @@ export const StickSettings = memo(function StickSettings({profile,update,canMeas
         <StickMouseCurve stick={stick} update={update}/>
       </>}
     </SettingSection>
-    <StickDirectionSettings profile={profile} update={update}/>
-    <SettingSection id="stick-zones" title="摇杆内外圈映射" summary={<>左 {Math.round(zones.left_outer*100)}% · 右 {Math.round(zones.right_outer*100)}%</>}>
-      <div className={settingStyles.fieldGrid}>
-        <Range label="左摇杆外圈阈值" value={zones.left_outer} min={0.1} max={1} step={0.01} onChange={value=>update(p=>{p.stick_zones={...zones,left_outer:value};})}/>
-        <Range label="右摇杆外圈阈值" value={zones.right_outer} min={0.1} max={1} step={0.01} onChange={value=>update(p=>{p.stick_zones={...zones,right_outer:value};})}/>
-      </div>
-      <Range label="区域切换回差" value={zones.hysteresis} min={0} max={0.09} step={0.01} onChange={value=>update(p=>{p.stick_zones={...zones,hysteresis:value};})}/>
-      <p className={styles.hint}>可在「动作映射」里绑定整个外圈（比如推到底自动冲刺），或分别绑定上下左右四个外圈方向。内圈从中心死区之外开始算。</p>
-    </SettingSection>
+    <StickReboundSettings profile={profile} update={update}/>
     <StickCalibrationSettings profile={profile} update={update}/>
   </div>;
 });

@@ -103,12 +103,12 @@ export function StabilityCurve({kind, curves, gyro, deviceNoise, onChange}: {
       break;
     }
     case 'idle':
-      if (native) controls.push(parameter('cutoff_dps','低速截止',m.cutoff_dps,0,100,0.1,' °/s'),
+      if (native) controls.push(parameter('cutoff_dps','死区',m.cutoff_dps,0,100,0.1,' °/s'),
         parameter('cutoff_recovery_dps','完全恢复转速',gyro.jsm_response?.cutoff_recovery_dps??0,0,2000,0.1,' °/s'));
       else controls.push(parameter('noise_threshold','静止抑制',gyro.noise_threshold,0,5,0.05,' °/s'));
       break;
     case 'recovery':
-      controls.push({...parameter('recovery_ms','截止后的恢复时间',m.recovery_ms,0,1000,1,' ms'),guideHeight:100});
+      controls.push({...parameter('recovery_ms','离开死区后的恢复时间',m.recovery_ms,0,1000,1,' ms'),guideHeight:100});
       break;
     case 'snap':
       controls.push(parameter('angle_snap','水平／垂直吸附角',m.angle_snap,0,45,0.5,'°'));

@@ -2395,7 +2395,11 @@ impl Engine {
 
     fn advance_jsm_output(&mut self, dt: f32) {
         let gesture = (self.flick_active() && !self.flick_snapshot_blocked)
-            .then(|| self.stick_value_radial(self.profile.gyro.motion.flick.stick));
+            .then(|| {
+                let f = &self.profile.gyro.motion.flick;
+                let v = self.stick_value_radial(f.stick);
+                if f.enabled { v } else { self.profile.stick_curves.tuning(f.stick == Stick::Left).apply(v) }
+            });
         let carrier = self.mapped_pad().map_or(Vec2::ZERO, |pad| {
             Vec2::new(axis_from_i16(pad.right_x), axis_from_i16(pad.right_y))
         });
@@ -2570,6 +2574,13 @@ impl Engine {
             .sink_outputs
             .get_pin("studio.stick_mouse", "mouse_move")
         {
+            let tuning = self.profile.stick_curves.tuning(options.stick == "left");
+            let full = options.speed * dt;
+            let delta = if full > 0. && tuning != Default::default() {
+                tuning.apply(*delta / full) * full
+            } else {
+                *delta
+            };
             self.frame.mouse_delta[0] += f64::from(delta.x);
             self.frame.mouse_delta[1] -= f64::from(delta.y);
         }

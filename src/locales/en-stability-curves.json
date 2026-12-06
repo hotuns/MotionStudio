@@ -16,7 +16,7 @@
   "暂无实测噪声底，曲线使用示例值 {0} °/s。完成静止校准后使用实测值。": "The curve uses an example noise floor of {0} °/s until stationary calibration provides a measured value.",
   "输出恢复曲线": "Output recovery",
   "输出比例（%）": "Output level (%)",
-  "超过低速截止后，输出逐渐恢复到 100%。低速截止为 0 时，仅在处理状态重置后恢复。": "Output ramps back to 100% above the low-speed cutoff. With cutoff set to 0, recovery occurs only after the filter state resets.",
+  "超过死区后，输出逐渐恢复到 100%。死区为 0 时，仅在处理状态重置后恢复。": "Output ramps back to 100% above the deadzone. With the deadzone set to 0, recovery occurs only after the filter state resets.",
   "角度吸附曲线": "Angle snapping response",
   "输入方向角（°）": "Input direction (°)",
   "输出方向角（°）": "Output direction (°)",

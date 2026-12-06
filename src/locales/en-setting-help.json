@@ -51,7 +51,7 @@
   "输入快速变化时，滤波放松得有多明显。调大让快速动作更跟手；0 表示不随变化速度放松。": "How strongly the filter opens up during rapid input changes. Higher values improve fast response; 0 disables this adaptation.",
   "依据静止校准测到的噪声，压制小幅抖动。调大会更稳，也可能吞掉轻微的瞄准动作。": "Suppress small movements using the noise measured during stationary calibration. Higher values are steadier but can suppress fine aim.",
   "转速很小时停止输出，帮助镜头停稳。调高更容易停住，但很慢的微调可能不响应。": "Stop output at very low speeds to steady the camera. Higher values stop more easily but may ignore very slow aiming.",
-  "从低速截止恢复到正常输出的过渡时间。越长越柔和，越短越直接。": "Transition time from low-speed cutoff back to normal output. Longer is smoother; shorter is more immediate.",
+  "从死区恢复到正常输出的过渡时间。越长越柔和，越短越直接。": "Transition time from the deadzone back to normal output. Longer is smoother; shorter is more immediate.",
   "检测到手腕减速时进一步减弱输出，帮助停准。0 关闭；调大刹车更强，也可能让停下前的微调变重。": "Reduce output further when your wrist slows to help stop accurately. 0 disables it; stronger braking may make final adjustments feel heavier.",
   "速度下降多少才开始刹车。调低更容易触发，调高只在更明显的减速时触发。": "Required drop in speed to engage braking. Lower values trigger more easily; higher values require sharper deceleration.",
   "体感接近水平或垂直方向时，把运动拉向对应轴。角度越大越容易走直线，但斜向微调也更容易被吸住；不影响 Flick 初始角度。": "Pull gyro movement toward horizontal or vertical axes when nearby. Larger angles favor straight lines but can resist diagonal adjustments. This does not snap Flick angles.",

@@ -487,7 +487,7 @@ impl MotionConfig {
             ("角度吸附", self.angle_snap, 0., 45.),
             ("减速刹车", self.brake_strength, 0., 1.),
             ("刹车阈值", self.brake_threshold, 0.01, 1000.),
-            ("低速截止", self.cutoff_dps, 0., 100.),
+            ("死区", self.cutoff_dps, 0., 100.),
             ("截止恢复时间", self.recovery_ms, 0., 1000.),
             ("噪声底宽度", self.noise_gate, 0., 10.),
             ("惯性衰减", self.trackball.decay, 0., 20.),

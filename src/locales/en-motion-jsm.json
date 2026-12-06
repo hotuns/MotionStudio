@@ -119,7 +119,7 @@
   "这份配置保存了自定义控制点，角速度瞄准当前使用线性曲线。": "This profile has custom control points. Angular aiming currently uses a linear curve.",
   "阈值平滑": "Threshold smoothing",
   "完全恢复转速": "Full-response speed",
-  "高于低速截止时，两者之间的角速度会逐步恢复到完整输出。": "Set this above the low-speed cutoff to gradually restore full output between the two speeds.",
+  "高于死区时，两者之间的角速度会逐步恢复到完整输出。": "Set this above the deadzone to gradually restore full output between the two speeds.",
   "摇杆模式": "Stick mode",
   "连续摇杆瞄准": "Continuous stick aim",
   "启用后只响应初始拨动。回中后可再次拨动。": "Only the initial flick turns the camera. Recenter the stick to flick again.",
