@@ -1,7 +1,10 @@
 //! Small, backwards-compatible chord expressions used by game actions.
 pub const MAX_CHORD: usize = 4;
 fn parts(value: &str) -> Option<Vec<&str>> {
-    let values: Vec<_> = value.split('+').map(str::trim).collect();
+    unique_parts(value, '+')
+}
+fn unique_parts(value: &str, separator: char) -> Option<Vec<&str>> {
+    let values: Vec<_> = value.split(separator).map(str::trim).collect();
     if values.is_empty()
         || values.len() > MAX_CHORD
         || values.iter().any(|v| v.is_empty())
@@ -13,6 +16,15 @@ fn parts(value: &str) -> Option<Vec<&str>> {
         return None;
     }
     Some(values)
+}
+/// Alternatives may include opposite directions, unlike simultaneous chords.
+pub(crate) fn gyro_inputs(value: &str) -> Option<Vec<&str>> {
+    if value.contains('|') {
+        let inputs = unique_parts(value, '|')?;
+        inputs.iter().all(|v| crate::profile::input_pin(v).is_some()).then_some(inputs)
+    } else {
+        input_chord(value)
+    }
 }
 pub fn input_chord(value: &str) -> Option<Vec<&str>> {
     let p = parts(value)?;

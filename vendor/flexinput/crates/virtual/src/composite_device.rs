@@ -186,6 +186,11 @@ impl CompositeDevice {
         }
     }
 
+    /// Pending reports, peak depth and longest interrupt-IN wait in microseconds.
+    pub fn input_queue_stats(&self) -> Option<(usize, usize, u64)> {
+        self.usb.as_ref()?.input_queue_stats()
+    }
+
     pub fn sensor_queue_drops(&self) -> Option<u64> {
         self.sensors.as_ref().map(|stream| stream.dropped)
     }

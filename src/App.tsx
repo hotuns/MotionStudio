@@ -39,7 +39,7 @@ import {editingProfile,updateLayer,restoreLayerSetting} from './layers';
 import type {SettingRequest} from './studio/settings-catalog';
 import {useLanguage,setLanguage,getLanguage,t} from './i18n';
 import { chordParts,inputLabel,outputLabel,replaceKeyMouseOutput, type Action, type Entry, type Profile, type Settings, type Snapshot, type Workspace } from './types';
-import { outerRingNeutral, padBindingCandidates, padInputNeutral, heldPadInputs, recordedSticks, type GamepadBindingRecording, type GyroBindingField, type GyroBindingRecording } from './pad-capture';
+import { outerRingNeutral, padBindingCandidates, padInputNeutral, heldPadInputs, recordedSticks, type GamepadBindingRecording } from './pad-capture';
 import dialogStyles from './studio/CreateProfileDialog.module.css';
 
 const DevicePage = lazy(() => import('./studio/DevicePage'));
@@ -54,10 +54,9 @@ type Editor = { index: number | null; action: Action; previousPad?:number };
 type SaveResult = { entry: Entry; applied: boolean; warning: string | null };
 type DriverResult = {cancelled:boolean; rebootRequired:boolean};
 type PadCaptureSession = {kind:'pad'; index:null; deviceId:number; restartCount:number};
-type GyroCapture = PadCaptureSession & GyroBindingRecording & {split:boolean};
 type GamepadCapture = PadCaptureSession & GamepadBindingRecording & {onGamepadInput:(input:string)=>void} & Partial<Pick<PadPickerRequest,'controlId'|'allowedInputs'>>;
-type ActiveCapture = Capture | (Capture & {deviceId:number; restartCount:number; waitingForNeutral:boolean}) | GyroCapture | GamepadCapture;
-type CaptureRequest = Capture | Pick<GyroCapture,'kind'|'index'|'gyroField'>
+type ActiveCapture = Capture | (Capture & {deviceId:number; restartCount:number; waitingForNeutral:boolean}) | GamepadCapture;
+type CaptureRequest = Capture
   | Pick<GamepadCapture,'kind'|'index'|'wholeStick'|'outerRing'|'onGamepadInput'|'controlId'|'allowedInputs'>;
 
 function componentSettings(settings:Settings,path:string) {
@@ -198,10 +197,9 @@ export default function App() {
   dirtyRef.current = dirty;
   const status = snapshot?.status;
   const support = useDevelopmentSupport(status?.state === 'running' && status.emitting);
-  const gyroRecording = capture && 'gyroField' in capture ? capture : undefined;
   const controlRecording = capture && 'onGamepadInput' in capture && capture.controlId ? capture : undefined;
   const gamepadRecording = capture && 'onGamepadInput' in capture && !capture.controlId ? capture : undefined;
-  const actionRecording = capture && !('onGamepadInput' in capture) && !('gyroField' in capture) ? capture : null;
+  const actionRecording = capture && !('onGamepadInput' in capture) ? capture : null;
   const captureActive = !!capture || !!status?.binding_capture;
   const curvePhase = status?.curve_probe?.phase.phase;
   const measuring = !!status?.motion?.measuring || curvePhase === 'waiting_for_mark' || curvePhase === 'timing';
@@ -225,7 +223,7 @@ export default function App() {
   const wizardPlan=guideOpen&&workspace
     ?componentPlan(componentSettings(workspace.settings,setupDevice?.path??devicePath),setupEntry?.profile.virtual_gamepad,components,componentRestarts):setupPlan;
   const wizardReboot=wizardPlan.items.some(item=>item.status==='restart_required');
-  const canRecordGyro = !!snapshot?.engine_ready && !!device?.gamepad && device.origin !== 'virtual' && !device.open_error && !waiting;
+  const canRecordPad = !!snapshot?.engine_ready && !!device?.gamepad && device.origin !== 'virtual' && !device.open_error && !waiting;
   const canCalibrate = !!status?.device?.gyro && status.device.path===devicePath &&
     ['running','observing'].includes(status.state) && !captureActive && !measuring;
   const calibrationBlocked = !native || busy || calibrating || captureActive ||
@@ -429,9 +427,7 @@ export default function App() {
   };
 
   const finishCapture = useCallback((target: ActiveCapture, value: string) => {
-    if ('gyroField' in target) {
-      update(profile => { profile.gyro[target.gyroField] = value; });
-    } else if ('onGamepadInput' in target) {
+    if ('onGamepadInput' in target) {
       target.onGamepadInput(value);
     } else {
       const currentOutput=target.index===null ? editor?.action.output : profile?.actions[target.index]?.output;
@@ -478,18 +474,6 @@ export default function App() {
       if (neutral) setCapture({...capture, waitingForNeutral:false});
       return;
     }
-    if ('gyroField' in capture) {
-      if (edge) padPreview.current = [...new Set([...padPreview.current, ...edge])];
-      const candidates = padBindingCandidates(padPreview.current, capture.split);
-      if (candidates.length && neutral) {
-        padPreview.current = [];
-        const blocked = capture.gyroField === 'activation' ? profile?.gyro.pause_input : profile?.gyro.activation;
-        if (candidates.length > 1 || candidates[0] === blocked) {
-          setCapture({...capture, preview:[], issue:candidates.length > 1 ? 'multiple' : 'duplicate'});
-        } else finishCapture(capture, candidates[0]);
-      } else if (edge) setCapture({...capture, preview:candidates, issue:undefined});
-      return;
-    }
     if ('onGamepadInput' in capture && capture.wholeStick) {
       if (edge) padPreview.current = [...new Set([...padPreview.current, ...recordedSticks(edge)])];
       if (neutral && padPreview.current.length) {
@@ -526,7 +510,7 @@ export default function App() {
       padPreview.current = [];
       finishCapture(capture, value);
     }
-  }, [capture,status,snapshot?.restart_count,profile?.gyro.activation,profile?.gyro.pause_input,finishCapture,notify,cancelCapture]);
+  }, [capture,status,snapshot?.restart_count,finishCapture,notify,cancelCapture]);
 
   const capturing=!!capture;
   useEffect(()=>{
@@ -718,10 +702,9 @@ export default function App() {
   function beginCapture(target: CaptureRequest) {
     if (busy || calibrating || measuring) return;
     if (capture) { cancelCapture(); return; }
-    const gyro = 'gyroField' in target;
     const gamepad = 'onGamepadInput' in target;
     const outer = 'outerRing' in target && target.outerRing;
-    if ((gyro && !canRecordGyro) || ((gyro || gamepad || outer) && status?.binding_capture)) return;
+    if ((gamepad || outer) && status?.binding_capture) return;
     if (target.kind === 'pad' && !devicePath) {
       if (target.index === null) setEditor(null);
       navigate('controllerStatus');
@@ -745,19 +728,16 @@ export default function App() {
         const current = await invoke<Snapshot>('snapshot');
         if (generation !== captureGeneration.current) return;
         const liveDevice = current.status.device;
-        if ((gyro || gamepad || outer) && (!current.status.binding_capture || !liveDevice || liveDevice.path.toLowerCase() !== devicePath.toLowerCase())) {
-          throw new Error(gyro ? '所选手柄未连接，无法录入体感输入。' : '所选手柄未连接，无法录入手柄输入。');
+        if ((gamepad || outer) && (!current.status.binding_capture || !liveDevice || liveDevice.path.toLowerCase() !== devicePath.toLowerCase())) {
+          throw new Error('所选手柄未连接，无法录入手柄输入。');
         }
         setSnapshot(current);
         previousInput.current = outer ? current.status.pad_outer_capture?.serial ?? 0 : current.status.input_serial;
         padPreview.current = [];
-        if ('gyroField' in target && liveDevice) {
-          setCapture({...target, waitingForNeutral:!padInputNeutral(current.status), deviceId:liveDevice.id,
-            restartCount:current.restart_count, split:(liveDevice.touchpads ?? 0) >= 2});
-        } else if ((gamepad || outer) && liveDevice) {
+        if ((gamepad || outer) && liveDevice) {
           setCapture({...target, waitingForNeutral:!(outer ? outerRingNeutral(current.status) : padInputNeutral(current.status)), deviceId:liveDevice.id,
             restartCount:current.restart_count});
-        } else if (!('gyroField' in target) && !('onGamepadInput' in target)) setCapture(target);
+        } else if (!('onGamepadInput' in target)) setCapture(target);
         listening = true;
       } finally {
         if (!listening && generation === captureGeneration.current) controlCaptureOwner.current = null;
@@ -1221,13 +1201,11 @@ export default function App() {
   // A capture needs the latest device and engine state only when the user starts it.
   const beginCaptureRef = useRef(beginCapture);
   useLayoutEffect(() => { beginCaptureRef.current = beginCapture; });
-  const recordGyroInput = useCallback((gyroField: GyroBindingField) =>
-    beginCaptureRef.current({kind:'pad', index:null, gyroField}), []);
   const padCapture = useMemo(() => ({
-    available: canRecordGyro, locked: captureLocked, split: splitTouchpad, recording: controlRecording,
+    available: canRecordPad, locked: captureLocked, split: splitTouchpad, recording: controlRecording,
     start: (request: PadPickerRequest) => beginCaptureRef.current({kind:'pad', index:null, wholeStick:false, ...request}),
     cancel: cancelControlCapture,
-  }), [canRecordGyro, captureLocked, splitTouchpad, controlRecording, cancelControlCapture]);
+  }), [canRecordPad, captureLocked, splitTouchpad, controlRecording, cancelControlCapture]);
   const restoreSetting = useCallback((paths: string[]) => {
     if (locked || captureActive || measuringRef.current) return;
     setDraft(current => {
@@ -1320,9 +1298,7 @@ export default function App() {
             motion={{
               split:splitTouchpad, missingImu:!!device&&(!device.gyro||!device.accelerometer),
               deviceNoise:workspace.settings.motion_calibrations[devicePath]?.gyro_noise_dps,
-              recording:gyroRecording, canRecord:canRecordGyro,
-              bindingLocked:!!gyroRecording||!!status?.binding_capture||measuring,
-              onRecord:recordGyroInput, onCancelRecording:cancelCapture,
+              bindingLocked:captureLocked,
               onOpenDevice:openDeviceCalibration, onPreviewOutput:openOutputPreview,
               filtersRunning:status?.profile_id===draft.id&&['running','observing'].includes(status.state),
               filterStatuses:filterStatus?.length ? filterStatus : undefined, onMotionAction:motionAction,

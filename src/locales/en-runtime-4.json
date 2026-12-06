@@ -4,6 +4,8 @@
   "引擎启动失败：{0}": "Engine startup failed: {0}",
   "引擎通信中断：{0}": "Engine communication interrupted: {0}",
   "引擎协议版本不匹配": "Engine protocol version mismatch",
+  "桌面端与引擎版本不匹配，请停止开发服务后重新运行 npm run tauri dev。": "The desktop app and engine versions do not match. Stop the dev server and run npm run tauri dev again.",
+  "桌面端与引擎版本不匹配，请重新安装同一版本的 Motion Studio。": "The desktop app and engine versions do not match. Reinstall the same version of Motion Studio.",
   "引擎操作失败": "Engine operation failed",
   "校准保存失败：{0}": "Could not save calibration: {0}",
   "引擎未启动，请点击恢复引擎": "The engine is not running. Restart the engine to recover.",

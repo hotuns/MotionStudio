@@ -776,6 +776,14 @@ impl Default for SdlBackend {
     }
 }
 
+fn feedback_byte(signal: Signal) -> Option<u8> {
+    match signal {
+        Signal::Float(f) => Some((f.clamp(0.0, 1.0) * 255.0) as u8),
+        Signal::Bool(b) => Some(if b { 255 } else { 0 }),
+        _ => None,
+    }
+}
+
 impl DeviceBackend for SdlBackend {
     fn name(&self) -> &'static str { "SDL" }
 
@@ -1264,11 +1272,7 @@ impl DeviceBackend for SdlBackend {
         if !device_id.starts_with(&format!("{ID_PREFIX}:")) {
             return;
         }
-        let byte = match signal {
-            Signal::Float(f) => (f.clamp(0.0, 1.0) * 255.0) as u8,
-            Signal::Bool(b) => if b { 255 } else { 0 },
-            _ => return,
-        };
+        let Some(byte) = feedback_byte(signal) else { return };
         // Find the pad by device id.
         let Some(state) = self.state.as_mut() else { return };
         if raw_pad::is_raw_device_id(device_id) {

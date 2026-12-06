@@ -834,17 +834,17 @@
     {
       "path": "crates/devices/src/sdl_backend.rs",
       "upstreamSha256": "f585254f3d8c77489cc809d24cb2f33e0c61e25606efab0954d1a9c52dceec17",
-      "vendoredSha256": "d21ad993cc069aff91ce01c154a7e4eaa714118d59abd52f4defe2fcf4c76e85",
+      "vendoredSha256": "ff6e724a023542693063629e06da311b96704da3af25f6b0a93aa48149ccb044",
       "upstreamGitBlob": "64855a2375eaedea5f341f8581b38789dd48ea7e",
       "modified": true,
-      "patch": "Studio headless provider: remove audio/network/radio startup dependencies; add timestamped event seam before aggregation, selected-device sensor lifecycle, shared SDL linkage and safe test gates. Native parsers remain available but the live provider is SDL.; 0.11 raw mode explicitly re-enables native touch down/motion/up after disabling sampled gamepad events. Real DLL synthetic FIFO check covers the subscription."
+      "patch": "Studio headless provider: remove audio/network/radio startup dependencies; add timestamped event seam before aggregation, selected-device sensor lifecycle, shared SDL linkage and safe test gates. Native parsers remain available but the live provider is SDL.; 0.11 raw mode explicitly re-enables native touch down/motion/up after disabling sampled gamepad events. Real DLL synthetic FIFO check covers the subscription. Stage paired event rumble with shared signal conversion for a single SDL write."
     },
     {
       "path": "crates/devices/src/sdl_raw.rs",
-      "vendoredSha256": "d6956316ef49a5302457a2e0c05f974c49d4307aa3b5fdbac89f3bf622d900bb",
+      "vendoredSha256": "d6b3bdc07234aaa8b80508df3d62d4bf7206533fdfd42b03b322b5bf21dd0063",
       "added": true,
       "modified": true,
-      "patch": "Expose original DeviceBackend::send and LedOut::due on the selected OpenPad; cancellation drops pending colors. Surface capabilities and reuse original read_touchpad_fingers for snapshots. No sampled input poll or extra handles. Expose FIFO dequeue separately from the existing SDL update for the I/O deadline loop. Read the pinned SDL container ID property from the existing discovery handle."
+      "patch": "Expose original DeviceBackend::send and LedOut::due on the selected OpenPad; cancellation drops pending colors. Surface capabilities and reuse original read_touchpad_fingers for snapshots. No sampled input poll or extra handles. Expose FIFO dequeue separately from the existing SDL update for the I/O deadline loop. Read the pinned SDL container ID property from the existing discovery handle. Stage paired event rumble with shared signal conversion for a single SDL write."
     },
     {
       "path": "crates/devices/src/spike.rs",
@@ -1046,9 +1046,9 @@
       "path": "crates/virtual/src/composite_device.rs",
       "upstreamSha256": "b300de0f0cf7a45f78f784b7ea2d4c84d8da29c2ae0bba6a859b581e61b351c8",
       "upstreamGitBlob": "b72a99f76296dd09d582e3240e159e860e6dc6eb",
-      "vendoredSha256": "d7c3f0861db967dd60b3dd39bdb50408a7820b104fd6bde7e95f915ffcf30e9b",
+      "vendoredSha256": "30cc0958036b93b67112f35c9a17624f1c167adc39e4eaac7f2f8e10d08f2408",
       "modified": true,
-      "patch": "Add fallible attach_existing and raw PCM seam, host connection status and feedback command sequence. Disable automatic installation and global attachment sweeps. Gate original GUI-metadata tests behind upstream-output-tests. Stage calibrated DualSense IMU pins, stamp the per-sample 3 MHz USB clock, and submit ordered reports with pause/reset handling and queue-loss accounting. Add detached and loopback reader tests. Expose per-poll raw adaptive trigger updates and ordered grip mode commands for physical DualSense forwarding. Decode speaker diagnostic selection/start/stop from USB feature 0x80. Stage ordered two-finger touch with per-contact tracking IDs and advertise virtual USB connection status. Advance the input report sequence independently of IMU mode and repeat the last frame on idle ticks."
+      "patch": "Add fallible attach_existing and raw PCM seam, host connection status and feedback command sequence. Disable automatic installation and global attachment sweeps. Gate original GUI-metadata tests behind upstream-output-tests. Stage calibrated DualSense IMU pins, stamp the per-sample 3 MHz USB clock, and submit ordered reports with pause/reset handling and queue-loss accounting. Add detached and loopback reader tests. Expose per-poll raw adaptive trigger updates and ordered grip mode commands for physical DualSense forwarding. Decode speaker diagnostic selection/start/stop from USB feature 0x80. Stage ordered two-finger touch with per-contact tracking IDs and advertise virtual USB connection status. Advance the input report sequence independently of IMU mode and repeat the last frame on idle ticks. Expose nonblocking HID input queue depth and wait diagnostics."
     },
     {
       "path": "crates/usbip/src/audio.rs",
@@ -1062,9 +1062,9 @@
       "path": "crates/usbip/src/device.rs",
       "upstreamSha256": "cfbcfd0375a5596e4b1c023f80fb4df20184dbaddc6d8bd13bea4e30356bf257",
       "upstreamGitBlob": "ff67d4eba439e5312a81dabea83113a2e2e093f3",
-      "vendoredSha256": "ef4d66318c3886bd38a81281658b15adf3ce08440f53e3bb8b9082022e09922b",
+      "vendoredSha256": "bcf72c4b6fd7daa6deb79bb0edc06e1d2e9d58902dd3f29eeb3c7c98cea28d6e",
       "modified": true,
-      "patch": "Update ISO PCM callback regression for compacted bytes and stream-reset notifications. Share interrupt-IN delivery with an ordered sensor FIFO and a neutral purge, returning the overflow count. Add an in-memory host-read regression. Preserve pending ordered reports across idle and latest-state writes."
+      "patch": "Update ISO PCM callback regression for compacted bytes and stream-reset notifications. Share interrupt-IN delivery with an ordered sensor FIFO and a neutral purge, returning the overflow count. Add an in-memory host-read regression. Preserve pending ordered reports across idle and latest-state writes. Expose nonblocking HID input queue depth and wait diagnostics."
     },
     {
       "path": "crates/usbip/src/server.rs",
@@ -1113,9 +1113,9 @@
       "path": "crates/usbip/src/lib.rs",
       "upstreamSha256": "35325e56dd5602df2e6480b1dc3c1c50cfe0c4c0e82a6ece56840b31a69682b2",
       "upstreamGitBlob": "4369ad82dc484fd1ce3243467e74df99002e885e",
-      "vendoredSha256": "2e69e8529345a209aff830bad2ddb1bb3168f78bac9ec3da90291b0ba1213d0f",
+      "vendoredSha256": "6a6ffe9d7cd1d29215062099c7974a2240c7eeba29b936b18d70be90b03c0544",
       "modified": true,
-      "patch": "Expose bounded ordered sensor input and neutral purging through the existing EmulatedDevice."
+      "patch": "Expose bounded ordered sensor input and neutral purging through the existing EmulatedDevice. Expose nonblocking HID input queue depth and wait diagnostics."
     },
     {
       "path": "crates/usbip/src/pacer.rs",

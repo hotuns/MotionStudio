@@ -3,6 +3,33 @@ use super::*;
 use crate::raw::{RawDevice, RawEvent, SampleTime};
 use sdl3::sys::{gamepad::SDL_GetGamepadProperties, properties::SDL_GetStringProperty};
 
+// DeviceBackend::send writes both motors for each pin. Stage the first
+// half of a complete pair so the second pin writes the coherent state once.
+fn stage_rumble_pair(last: &mut (u8, u8), pins: &[(&str, Signal)]) -> usize {
+    if let [("rumble_strong", strong), ("rumble_weak", weak), ..] = pins {
+        if let (Some(byte), Some(_)) = (feedback_byte(*strong), feedback_byte(*weak)) {
+            last.0 = byte;
+            return 1;
+        }
+    }
+    0
+}
+
+#[test]
+fn paired_motors_leave_one_write_including_stop_and_keepalive() {
+    let mut last = (0, 99);
+    for value in [1., 1., 0.] {
+        let pins = [("rumble_strong", Signal::Float(value)), ("rumble_weak", Signal::Float(0.)),
+            ("lightbar_r", Signal::Float(1.))];
+        let skip = stage_rumble_pair(&mut last, &pins);
+        assert_eq!(skip, 1);
+        assert_eq!(last, ((value * 255.) as u8, 99));
+        assert_eq!(pins[skip].0, "rumble_weak");
+        assert_eq!(stage_rumble_pair(&mut last, &pins[..1]), 0);
+        assert_eq!(stage_rumble_pair(&mut last, &pins[1..]), 0);
+    }
+}
+
 impl SdlBackend {
     pub fn for_events() -> Result<Self, String> {
         if !crate::raw::claim() {
@@ -157,8 +184,14 @@ impl SdlBackend {
 
     /// Original feedback implementation, addressed only to the selected handle.
     pub fn event_feedback(&mut self, pins: &[(&str, Signal)]) {
-        let Some(id)=self.raw_selected.and_then(|id|self.state.as_ref()?.pads.get(&id).map(|p|p.dev_id.clone())) else {return};
-        for (pin,value) in pins { <Self as crate::DeviceBackend>::send(self,&id,pin,*value); }
+        let Some(pad) = self.raw_selected.and_then(|id| self.state.as_mut()?.pads.get_mut(&id)) else { return };
+        let skip = stage_rumble_pair(&mut pad.last_rumble, pins);
+        if !pins.is_empty() {
+            let id = pad.dev_id.clone();
+            for (pin, value) in &pins[skip..] {
+                <Self as crate::DeviceBackend>::send(self, &id, pin, *value);
+            }
+        }
         if let Some(pad)=self.raw_selected.and_then(|id|self.state.as_mut()?.pads.get_mut(&id)) {
             if let Some((r,g,b))=pad.led.due(Instant::now()) { let _=pad.gamepad.set_led(r,g,b); }
         }

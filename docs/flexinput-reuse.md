@@ -4,6 +4,12 @@ The product is a Studio-style configuration and interaction layer over FlexInput
 
 For the complete upstream crate inventory, the current 0.8.0 integration and remaining optional scope, see [FlexInput 模块与接入范围](flexinput-module-plan.md).
 
+## Multi-button gyro activation
+
+At FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, `crates/engine/src/eval/modules/jsm/aim.rs::GyroButton` accepts a single condition. The internal `crates/engine/src/eval/modules/remapper.rs::chord_raw_held` evaluates simultaneous remapper inputs with card-specific thresholds. Studio combines up to four inputs at the existing gyro threshold. In `gyro.activation` and `gyro.pause_input`, `+` requires all inputs and `|` accepts any. The activation group shares one toggle edge. Always-on and toggle modes evaluate pause, while hold mode follows only the activation group.
+
+During DualSense touch passthrough, Studio reads the physical `touch1_active`, `touch2_active` and `btn_touchpad` signals for both gyro conditions before the action mapping mask. The virtual device still receives both contacts and clicks. The ordinary action and swipe paths stay masked. This uses the existing FlexInput touch fields from `crates/engine/src/eval/device_cal.rs` and preserves the SDL event order.
+
 ## Game, profile and layer selection
 
 The game library groups Studio profile IDs in local settings. On manual activation or a game-specific shortcut, the host loads the chosen profile through its existing apply path. Its layers keep using the current Studio layer adapter and the press processing in FlexInput `engine/src/eval/activation.rs` at `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`. Game membership, shortcuts and cursor target selection are Studio workspace preferences. Selecting a game in the library only changes which profiles appear.
@@ -601,3 +607,9 @@ FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, `crates/engine/src/eval/co
 ## Independent Flick Stick output
 
 FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, `crates/engine/src/eval/modules/jsm/aim.rs::Aim::tick_sampled` computes stick mouse displacement in `cam` but drops it from `Aimed.mouse` when the gyro destination is a stick. Expose that existing vector as `Aimed.stick_mouse` before the compatibility gate. The original combined output and timing are unchanged. Studio consumes this vector only for a mouse gesture paired with right-stick gyro. It supplies separate `gyro_dest` and `flick_dest` to the existing `jsm/pad.rs` mixer and uses the original native flick, rotation, and stick aim math. The profile defaults to following gyro output. The new destination key is distinct from the retired output key to avoid reactivating legacy overrides.
+
+DualSense Bluetooth feedback pacing reuses FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be `crates/virtual/src/composite_device.rs` (ordered grip commands and per-side trigger updates). The virtual device has no physical transport pacing. Studio's `crates/engine/src/dualsense_relay.rs` folds the last Bluetooth grip command into a pending control write and limits redundant standalone sustained motor refreshes to one per 16 ms. Mode, amplitude and stop transitions remain immediate. USB and raw SDL input are unchanged. The interval is a tuning choice pending physical latency measurements.
+
+At FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be, `crates/usbip/src/device.rs` tracks only overflow at the Studio sensor seam. Timestamp queued reports with Instant and expose depth, peak depth and peak wait until interrupt-IN dequeue via `crates/usbip/src/lib.rs` and `crates/virtual/src/composite_device.rs`. Statistics use a nonblocking snapshot and reset on USB disconnect. No capacity, scheduling, report or ordering changes. Studio separately measures synchronous gamepad writes and SDL host timestamp gaps. Neither measures game consumption.
+
+FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be `crates/devices/src/sdl_backend.rs` sends both SDL motors on each individual pin. Extract its unchanged signal conversion and let `crates/devices/src/sdl_raw.rs` stage the strong value for a complete Studio strong/weak pair. The weak pin performs the single original SDL write, including stops and keepalives. This avoids an intermediate mixed motor state on all SDL event connections. Single pins and LED handling retain the original path.

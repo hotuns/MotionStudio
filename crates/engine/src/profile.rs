@@ -835,14 +835,19 @@ impl Profile {
             }
         }
         s.response_model.validate(crate::bezier::Domain::StickMouse, &s.response_bezier)?;
-        if g.activation != "always" && input_pin(&g.activation).is_none() {
-            bail!("Unknown gyro activation: {}", g.activation);
-        }
+        let activation_inputs = if g.activation == "always" {
+            Vec::new()
+        } else {
+            crate::bindings::gyro_inputs(&g.activation)
+                .ok_or_else(|| anyhow::anyhow!("Unknown gyro activation: {}", g.activation))?
+        };
         if g.activation == "always" && g.activation_mode == GyroActivationMode::Toggle {
             bail!("按键切换体感需要指定开启按键");
         }
         if let Some(pause_input) = &g.pause_input {
-            if input_pin(pause_input).is_none() || pause_input == &g.activation {
+            if crate::bindings::gyro_inputs(pause_input).is_none_or(|inputs| {
+                inputs.iter().any(|input| activation_inputs.contains(input))
+            }) {
                 bail!("体感暂停按键必须有效，并与开启按键不同");
             }
         }

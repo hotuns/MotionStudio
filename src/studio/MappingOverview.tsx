@@ -2,7 +2,7 @@ import {flickOutput} from '../motion-presets';
 import {isSensorOutput,sensorOutputLabel} from '../sensor-passthrough';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {t} from '../i18n';
-import {buttonNames,chordParts,outputLabel,type Device,type Profile,type Status} from '../types';
+import {buttonNames,chordParts,gyroInputLabel,outputLabel,type Device,type Profile,type Status} from '../types';
 import {isAnalogGamepadBinding} from '../mapping-triggers';
 import {triggerNames} from './BindingFields';
 import {controllerInputLabel, extensionControls, extensionLegends, type ControllerLayout} from './controller-layout';
@@ -21,7 +21,12 @@ function labels(entry:OverviewEntry,profile:Profile,split:boolean,layout:Control
     const gyroOutput=t(passthrough?sensorOutputLabel(output):output==='mouse'?'鼠标':'虚拟右摇杆');
     if(entry.setting==='stick_mouse')return {input:t(entry.input==='left_stick'?'左摇杆':'右摇杆'),output:t('移动鼠标'),name:t('摇杆鼠标'),tags:[t('持续移动')]};
     if(entry.setting==='flick')return {input:t(entry.input==='left_stick'?'左摇杆':'右摇杆'),output:gyroOutput,name:t('快速转向'),tags:[t(profile.gyro.motion.flick.standalone?'独立启用':'随体感启用')]};
-    return {input:t('体感'),output:gyroOutput,name:t(passthrough?sensorOutputLabel(output):'体感瞄准'),tags:[profile.gyro.activation==='always'?t('始终开启'):inputLabel(profile.gyro.activation)]};
+    const gyro=profile.gyro;
+    const tags=[gyro.activation==='always'?t('始终开启'):gyroInputLabel(gyro.activation,inputLabel)];
+    if(gyro.pause_input && (gyro.activation==='always'||gyro.activation_mode==='toggle')) {
+      tags.push(t('按住暂停')+' · '+gyroInputLabel(gyro.pause_input,inputLabel));
+    }
+    return {input:t('体感'),output:gyroOutput,name:t(passthrough?sensorOutputLabel(output):'体感瞄准'),tags};
   }
   if(entry.kind==='motion'||entry.kind==='turn') {
     const value=motionActionLabels(entry);

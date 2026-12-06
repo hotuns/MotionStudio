@@ -16,20 +16,21 @@ export const PadInputCaptureContext = createContext<{
 } | null>(null);
 
 export function PadInputRow({children, recording, disabled, starting = false, onRecord,
-  recordLabel = '监听手柄输入', cancelLabel = '取消录入'}: {
+  recordLabel = '监听手柄输入', cancelLabel = '取消录入', recordText = '监听手柄输入'}: {
   children: ReactNode;
   recording: boolean;
   disabled: boolean;
   starting?: boolean;
   onRecord: () => void;
   recordLabel?: string;
+  recordText?: string;
   cancelLabel?: string;
 }) {
   return <div className={styles.row} data-pad-input-row>
     {children}
     <button type="button" className="secondary-btn" data-cancel-capture aria-pressed={recording}
       aria-label={recording ? cancelLabel : recordLabel} disabled={disabled} onClick={onRecord}>
-      {starting ? '正在准备…' : recording ? '取消录入' : '监听手柄输入'}
+      {starting ? '正在准备…' : recording ? '取消录入' : recordText}
     </button>
   </div>;
 }
@@ -39,13 +40,14 @@ export function PadInputValue({label, value}: {label: string; value: string}) {
     placeholder={t('选择手柄输入')} title={value} translate="no"/>;
 }
 
-export function PadInputPicker({label, value, groups, onChange, disabled = false, placeholder, className}: {
+export function PadInputPicker({label, value, groups, onChange, disabled = false, placeholder, className, recordText}: {
   label: string;
   value: string | null;
   groups: PickerGroup[];
   onChange: (value: string) => void;
   disabled?: boolean;
   placeholder?: string;
+  recordText?: string;
   className?: string;
 }) {
   const capture = useContext(PadInputCaptureContext);
@@ -58,7 +60,7 @@ export function PadInputPicker({label, value, groups, onChange, disabled = false
   const locked = disabled || !!capture?.locked;
   return <div className={[styles.field, className].filter(Boolean).join(' ')}>
     <PadInputRow recording={!!recording} disabled={!recording && (locked || !capture?.available)}
-      recordLabel={t('监听手柄输入：{0}').replace('{0}', t(label))}
+      recordText={recordText} recordLabel={t('监听手柄输入：{0}').replace('{0}', t(label))}
       cancelLabel={t('取消监听：{0}').replace('{0}', t(label))}
       onRecord={() => {
         if (recording) cancel?.(controlId);

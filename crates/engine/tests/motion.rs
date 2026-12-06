@@ -1383,6 +1383,7 @@ fn device_mounting_is_a_rotation_and_not_an_unchecked_scale() {
 fn aim_activation_preserves_motion_toggle_and_pause_releases_it_even_with_aim_off() {
     let mut p = profile();
     p.gyro.activation = "left_trigger".into();
+    p.gyro.activation_mode = GyroActivationMode::Toggle;
     p.gyro.pause_input = Some("south".into());
     p.gyro.motion.bindings = vec![MotionBinding {
         mode: BindingMode::Toggle,
@@ -1396,6 +1397,9 @@ fn aim_activation_preserves_motion_toggle_and_pause_releases_it_even_with_aim_of
     assert!(e.frame.held.contains("key:Q"));
     axis(&mut e, 4, 32767);
     assert!(e.frame.held.contains("key:Q"));
+    axis(&mut e, 4, 0);
+    // Toggle aim back off before pausing the independent motion binding.
+    axis(&mut e, 4, 32767);
     axis(&mut e, 4, 0);
     assert!(e.frame.held.contains("key:Q"));
     button(&mut e, 0, true);

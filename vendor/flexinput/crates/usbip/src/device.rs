@@ -107,7 +107,9 @@ impl WireSlot {
 #[derive(Default)]
 struct HidState {
     /// Input reports waiting for a read.
-    frames: VecDeque<Vec<u8>>,
+    frames: VecDeque<(std::time::Instant, Vec<u8>)>,
+    peak_depth: usize,
+    peak_wait_us: u64,
     /// Parked interrupt-IN reads, per endpoint address.
     parked: HashMap<u8, VecDeque<u32>>,
     /// The newest input report, for GET_REPORT(Input).
@@ -227,6 +229,8 @@ impl DeviceInner {
         let mut h = self.hid.lock().unwrap();
         h.parked.clear();
         h.frames.clear();
+        h.peak_depth = 0;
+        h.peak_wait_us = 0;
         self.deferred.lock().unwrap().clear();
     }
 
@@ -273,6 +277,12 @@ impl DeviceInner {
         self.queue_input(report, MAX_PASSTHROUGH_QUEUE, clear)
     }
 
+    pub(crate) fn input_queue_stats(&self) -> Option<(usize, usize, u64)> {
+        let h = self.hid.try_lock().ok()?;
+        let oldest = h.frames.front().map_or(0, |(start, _)| start.elapsed().as_micros() as u64);
+        Some((h.frames.len(), h.peak_depth, h.peak_wait_us.max(oldest)))
+    }
+
     fn queue_input(&self, report: &[u8], capacity: usize, clear: bool) -> usize {
         // Held across the send, so two reports can't reach the wire out of order.
         let mut h = self.hid.lock().unwrap();
@@ -297,7 +307,8 @@ impl DeviceInner {
             None => {
                 let dropped = (h.frames.len() + 1).saturating_sub(capacity);
                 h.frames.drain(..dropped);
-                h.frames.push_back(report.to_vec());
+                h.frames.push_back((std::time::Instant::now(), report.to_vec()));
+                h.peak_depth = h.peak_depth.max(h.frames.len());
                 dropped
             }
         }
@@ -349,7 +360,10 @@ impl DeviceInner {
                 let mut h = self.hid.lock().unwrap();
                 let frame = if addr == self.primary_in { h.frames.pop_front() } else { None };
                 match frame {
-                    Some(f) => self.slot.ret_submit(cmd.seqnum, 0, f.len(), Some(&f)),
+                    Some((start, f)) => {
+                        h.peak_wait_us = h.peak_wait_us.max(start.elapsed().as_micros() as u64);
+                        self.slot.ret_submit(cmd.seqnum, 0, f.len(), Some(&f));
+                    }
                     None => h.parked.entry(addr).or_default().push_back(cmd.seqnum),
                 }
             }
@@ -648,10 +662,16 @@ pub(crate) mod tests {
         for n in 0..=MAX_PASSTHROUGH_QUEUE {
             assert_eq!(dev.submit_sensor_input(&[1, n as u8], false), usize::from(n == MAX_PASSTHROUGH_QUEUE));
         }
+        assert_eq!(dev.input_queue_stats().unwrap().0, MAX_PASSTHROUGH_QUEUE);
+        dev.hid.lock().unwrap().frames.front_mut().unwrap().0 -= Duration::from_millis(25);
         assert_eq!(read(1), [1, 1]);
+        let (depth, peak, wait) = dev.input_queue_stats().unwrap();
+        assert_eq!((depth, peak), (MAX_PASSTHROUGH_QUEUE - 1, MAX_PASSTHROUGH_QUEUE));
+        assert!(wait >= 25_000);
         assert_eq!(read(2), [1, 2]);
         assert_eq!(dev.submit_sensor_input(&[1, 0], true), 0);
         assert_eq!(read(3), [1, 0]);
+        assert_eq!(dev.input_queue_stats().unwrap().0, 0);
         dev.handle_submit(&submit(4, 4, true, 64, [0; 8]), None, Vec::new());
         dev.submit_sensor_input(&[1, 42], false);
         assert_eq!(recv(&rx).4, [1, 42], "a parked host read gets the next sample immediately");

@@ -120,6 +120,16 @@ export default function DevicePage({ snapshot, devicePath, device, active, busy,
           <div><dt>体感事件</dt><dd>{stats ? Math.round(stats.gyro_hz) + ' Hz' : '—'}</dd></div>
           <div><dt>处理耗时 P99</dt><dd>{stats ? stats.process_p99_us + ' μs' : '—'}</dd></div>
           <div><dt>事件等待 P99</dt><dd>{stats ? stats.queue_p99_us + ' μs' : '—'}</dd></div>
+          {stats?.queue_max_us != null && <div><dt>事件等待峰值</dt><dd>{stats.queue_max_us} μs</dd></div>}
+          {stats?.gyro_host_gap_max_us != null && <div><dt>陀螺仪到达间隔峰值</dt><dd>{stats.gyro_host_gap_max_us} μs</dd></div>}
+          {stats?.sdl_poll_max_us != null && <div><dt>SDL 轮询耗时峰值</dt><dd>{stats.sdl_poll_max_us} μs</dd></div>}
+          {status?.output_gamepad && stats?.feedback_tick_max_us != null && <div><dt>反馈处理耗时峰值</dt><dd>{stats.feedback_tick_max_us} μs</dd></div>}
+          {stats?.input_full_batches != null && <div><dt>达到单轮事件上限次数</dt><dd>{stats.input_full_batches}</dd></div>}
+          {status?.output_gamepad && stats?.output?.pad_submit_max_us != null && <div><dt>手柄提交耗时峰值</dt><dd>{stats.output.pad_submit_max_us} μs</dd></div>}
+          {status?.output_gamepad && stats?.output?.usb_queue && <>
+            <div><dt>USB 排队数 / 峰值</dt><dd>{stats.output.usb_queue.depth} / {stats.output.usb_queue.peak_depth}</dd></div>
+            <div><dt>USB 等待读取峰值</dt><dd>{stats.output.usb_queue.peak_wait_us} μs</dd></div>
+          </>}
           <div><dt>过期事件 / 重连</dt><dd>{stats ? stats.stale_events + ' / ' + status?.reconnects : '—'}</dd></div>
         </dl>
       </div>}

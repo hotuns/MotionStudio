@@ -151,6 +151,11 @@ impl EmulatedDevice {
         self.inner.submit_sensor_input(report, clear)
     }
 
+    /// Pending reports, peak depth and longest interrupt-IN wait in microseconds.
+    pub fn input_queue_stats(&self) -> Option<(usize, usize, u64)> {
+        self.inner.input_queue_stats()
+    }
+
     /// The reports the host wrote since the last call, oldest first.
     pub fn take_outputs(&self) -> Vec<OutputFrame> {
         self.inner.take_outputs()

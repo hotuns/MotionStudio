@@ -111,6 +111,12 @@ impl DualSenseSink {
     }
 }
 impl Sink for DualSenseSink {
+    fn stats(&self) -> crate::output::OutputStats {
+        let usb_queue = self.device.input_queue_stats().map(|(depth, peak_depth, peak_wait_us)| {
+            crate::output::UsbQueueStats { depth, peak_depth, peak_wait_us }
+        });
+        crate::output::OutputStats { usb_queue, ..Default::default() }
+    }
     fn feedback(&mut self) -> Option<FeedbackFrame> {
         let mut frame = FeedbackFrame::read(&mut self.device);
         frame.speaker_test = self.device.take_speaker_test_update();

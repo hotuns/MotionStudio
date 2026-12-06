@@ -88,7 +88,7 @@ export function TouchpadSettings({profile,device,status,update}:Props){
    const current=touchpadConfig(p);
    p.touchpad={...current,passthrough:v,enabled:v?false:current.enabled};
   })}/>}
-  {native && <p className={styles.hint}>把双指触控和触摸板按下原样传给虚拟 DualSense（透传时会暂停触摸板鼠标与滑动手势）。</p>}
+  {native && <p className={styles.hint}>双指触控和触摸板按下会传给虚拟 DualSense，也可以用于体感启停。透传期间暂停触摸板鼠标和滑动手势。</p>}
   {!native && <><Toggle label="启用触摸板鼠标" value={config.enabled} onChange={v=>set('enabled',v)}/>
   <p className={styles.hint}>单指移光标、轻点左键，双指滚动、轻点右键，按住触摸板可拖动。双触摸板手柄默认左板滚、右板移，双板同按为中键。</p>
   {config.enabled&&<><div className={settingStyles.fieldGrid}>

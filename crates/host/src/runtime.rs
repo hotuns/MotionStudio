@@ -183,6 +183,7 @@ pub struct Runtime {
     io_clock: IoClock,
     last_stats: Instant,
     last_samples: u64,
+    last_gyro_host_ns: Option<u64>,
     navigation: motion_core::navigation::Navigation,
     processing: Histogram,
     queue: Histogram,
@@ -264,6 +265,7 @@ impl Runtime {
             io_clock: IoClock::new(now),
             last_stats: Instant::now(),
             last_samples: 0,
+            last_gyro_host_ns: None,
             navigation: Default::default(),
             processing: Histogram::default(),
             queue: Histogram::default(),
@@ -658,6 +660,7 @@ impl Runtime {
         );
         self.engine = Some(engine);
         self.last_samples = 0;
+        self.last_gyro_host_ns = None;
         self.processing = Histogram::default();
         self.queue = Histogram::default();
         self.last_stats = Instant::now();
@@ -2122,9 +2125,12 @@ impl Runtime {
         // Decide timeouts only through input known to have been polled. A
         // faster output tick could otherwise overtake a queued release.
         let watermark = sdl.now_ns();
+        let poll_start = Instant::now();
         sdl.poll_events()?;
+        self.status.stats.sdl_poll_max_us = self.status.stats.sdl_poll_max_us
+            .max(poll_start.elapsed().as_micros() as u64);
         let mut drained = false;
-        for _ in 0..256 {
+        for index in 0..256 {
             let Some(sdl) = &self.sdl else { break };
             let Some(event) = sdl.take_event()? else {
                 drained = true;
@@ -2134,7 +2140,19 @@ impl Runtime {
                 self.lost_device()?;
                 break;
             }
-            let age = sdl.now_ns().saturating_sub(event.time().host_ns);
+            let host_ns = event.time().host_ns;
+            let age = sdl.now_ns().saturating_sub(host_ns);
+            let stats = &mut self.status.stats;
+            stats.queue_max_us = stats.queue_max_us.max(age / 1000);
+            if index == 255 {
+                stats.input_full_batches += 1;
+            }
+            if matches!(event, InputEvent::Gyro { .. }) {
+                if let Some(last) = self.last_gyro_host_ns.replace(host_ns) {
+                    stats.gyro_host_gap_max_us = stats.gyro_host_gap_max_us
+                        .max(host_ns.saturating_sub(last) / 1000);
+                }
+            }
             if age > MAX_EVENT_AGE_NS {
                 self.status.stats.stale_events += 1;
                 if !self.resync_input {
@@ -2302,8 +2320,11 @@ impl Runtime {
             self.queue = Histogram::default();
         }
         if self.last_feedback.elapsed() >= Duration::from_millis(8) {
+            let start = Instant::now();
             self.update_feedback();
             self.last_feedback = Instant::now();
+            self.status.stats.feedback_tick_max_us = self.status.stats.feedback_tick_max_us
+                .max(self.last_feedback.duration_since(start).as_micros() as u64);
         }
         if self.last_status.elapsed()
             >= Duration::from_millis(if self.status.ui_navigation { 33 } else { 66 })

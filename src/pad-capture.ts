@@ -39,14 +39,6 @@ export function recordedSticks(observed: string[]) {
   });
 }
 
-export type GyroBindingField = 'activation' | 'pause_input';
-export type GyroBindingRecording = {
-  gyroField: GyroBindingField;
-  waitingForNeutral: boolean;
-  preview?: string[];
-  issue?: 'multiple' | 'duplicate';
-};
-
 export function padBindingCandidates(observed: string[], split: boolean): string[] {
   const candidates = new Set(observed.filter(input => inputs.includes(input)));
   // Pressing a pad usually also touches its surface. Suppress only contacts on

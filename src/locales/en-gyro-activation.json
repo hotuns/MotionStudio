@@ -1,0 +1,15 @@
+{
+  "或": "or",
+  "添加开启按键": "Add activation input",
+  "多键触发方式": "Multi-button condition",
+  "任意按下": "Any pressed",
+  "同时按下": "All held",
+  "任意按下 同时按下 多键触发方式": "Any pressed All held Multi-button activation",
+  "所选方向互斥，只能使用任意按下。": "These directions are mutually exclusive. Use Any pressed.",
+  "最多选 4 个输入。任意按下时，有一个按住就生效。同时按下时，所有键都按住才生效。切换模式下，条件每次从未满足变为满足时切换一次。": "Choose up to 4 inputs. Any pressed requires at least one held input. All held requires every input to be held. Toggle mode switches once each time the condition becomes true.",
+  "添加暂停按键": "Add pause input",
+  "监听添加": "Listen and add",
+  "触摸板透传时，请使用触摸接触或触摸板按下，滑动手势已暂停。": "Use a touch contact or a touchpad click during passthrough. Swipe gestures are suspended.",
+  "双指触控和触摸板按下会传给虚拟 DualSense，也可以用于体感启停。透传期间暂停触摸板鼠标和滑动手势。": "Both touch contacts and touchpad clicks reach the virtual DualSense and can also control gyro activation and pause. Touchpad mouse and swipe gestures are suspended during passthrough.",
+  "最多选 4 个输入。任意按下时，全部松开才恢复体感。同时按下时，松开其中一个就恢复。想轻触手柄暂停体感，可选择「触摸接触 1」。": "Choose up to 4 inputs. With Any pressed, release all inputs to resume. With All held, release any one to resume. Choose Touch contact 1 to pause by resting a finger on the touchpad."
+}

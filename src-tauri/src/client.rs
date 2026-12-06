@@ -137,8 +137,14 @@ impl Client {
         match event {
             Event::Hello { protocol, .. } => {
                 if protocol != PROTOCOL_VERSION {
-                    self.log("引擎协议版本不匹配".into());
+                    let message = if cfg!(debug_assertions) {
+                        "桌面端与引擎版本不匹配，请停止开发服务后重新运行 npm run tauri dev。"
+                    } else {
+                        "桌面端与引擎版本不匹配，请重新安装同一版本的 Motion Studio。"
+                    };
+                    self.log(format!("{message} ({protocol} / {PROTOCOL_VERSION})"));
                     self.kill();
+                    self.snapshot.lock().unwrap().status.reload_error = Some(message.into());
                 } else {
                     self.snapshot.lock().unwrap().engine_ready = true;
                 }

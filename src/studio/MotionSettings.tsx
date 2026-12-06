@@ -7,7 +7,7 @@ import {useLanguage} from '../i18n';
 import styles from './MotionControls.module.css';
 import {FilterAxisChoice, MotionBehavior, AccelerationSettings, StabilitySettings, MotionChoice, MotionOutputChoice, MotionOutputSettings} from './AdvancedMotion';
 import {CustomFilters} from './CustomFilters';
-import type {GyroBindingField, GyroBindingRecording} from '../pad-capture';
+import {gyroInputs} from '../types';
 import {GyroBindingInput} from './GyroBindingInput';
 import {SettingField, SettingLabel, SettingSection, settingStyles} from './SettingLayout';
 
@@ -18,11 +18,7 @@ export type MotionSettingsInputs = {
   split:boolean;
   missingImu:boolean;
   deviceNoise?:number;
-  recording?:GyroBindingRecording;
-  canRecord:boolean;
   bindingLocked:boolean;
-  onRecord:(field:GyroBindingField)=>void;
-  onCancelRecording:()=>void;
   onOpenDevice:()=>void;
   onPreviewOutput:()=>void;
   filtersRunning:boolean;
@@ -30,8 +26,8 @@ export type MotionSettingsInputs = {
   onMotionAction:(action:string)=>void;
 };
 
-export const MotionSettings = memo(function MotionSettings({profile,profileId,update,split,missingImu,recording,canRecord,onRecord,
-  bindingLocked,onCancelRecording,onOpenDevice,onPreviewOutput,filtersRunning,filterStatuses,onMotionAction,deviceNoise,vigemGamepad,
+export const MotionSettings = memo(function MotionSettings({profile,profileId,update,split,missingImu,
+  bindingLocked,onOpenDevice,onPreviewOutput,filtersRunning,filterStatuses,onMotionAction,deviceNoise,vigemGamepad,
   canMeasure,onOpenCalibration}: MotionSettingsInputs & {
   profile:Profile; profileId:string; update:Update; vigemGamepad:boolean; canMeasure:boolean; onOpenCalibration:()=>void;
 }) {
@@ -46,6 +42,7 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
     draft.gyro.ds4_imu_filter={...draft.gyro.ds4_imu_filter,...change};
   });
   const activation=gyro.activation==='always'?'always':gyro.activation_mode;
+  const passTouch=profile.virtual_gamepad==='dualsense' && !!profile.touchpad?.passthrough;
   const smooth=nativeSmoothing(gyro);
   const preset=smoothingPresets.find(([,ms])=>ms===0?isJsmResponse(gyro):jsm
     ?smooth.enabled&&smooth.window===ms&&smooth.threshold===60&&!smooth.decay&&!smooth.oneEuro
@@ -75,18 +72,30 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
                     update(draft=>{
                       draft.gyro.activation_mode=mode==='always'?'hold':mode;
                       if(mode==='always')draft.gyro.activation='always';
-                      else if(draft.gyro.activation==='always')draft.gyro.activation=draft.gyro.pause_input==='left_trigger'?'left_shoulder':'left_trigger';
+                      else if(draft.gyro.activation==='always'){
+                        const paused = gyroInputs(draft.gyro.pause_input ?? '');
+                        draft.gyro.activation = ['left_trigger','left_shoulder','right_trigger','right_shoulder','south']
+                          .find(input => !paused.includes(input))!;
+                      }
                     });
                   }}>{label}</button>)}
             </div>
           </div></SettingField>
           <div className={settingStyles.fieldGrid}>
-            {activation!=='always'&&<GyroBindingInput field="activation" value={gyro.activation} blocked={gyro.pause_input}
-              split={split} available={canRecord} locked={bindingLocked} recording={recording?.gyroField==='activation'?recording:undefined}
-              onChange={value=>setGyro('activation',value)} onRecord={()=>onRecord('activation')} onCancel={onCancelRecording}/>}
-            <GyroBindingInput field="pause_input" value={gyro.pause_input} blocked={gyro.activation}
-              split={split} available={canRecord} locked={bindingLocked} recording={recording?.gyroField==='pause_input'?recording:undefined}
-              onChange={value=>setGyro('pause_input',value||null)} onRecord={()=>onRecord('pause_input')} onCancel={onCancelRecording}/>
+            {activation!=='always'&&<GyroBindingInput field="activation" value={gyro.activation} passTouch={passTouch}
+              blocked={activation==='toggle' ? gyro.pause_input : null} split={split} locked={bindingLocked}
+              onChange={value=>update(draft=>{
+                const g = draft.gyro;
+                g.activation = value;
+                if (activation==='hold' && g.pause_input) {
+                  const enabled = gyroInputs(value);
+                  const remaining = gyroInputs(g.pause_input).filter(input=>!enabled.includes(input));
+                  g.pause_input = remaining.join(g.pause_input.includes('|')?'|':'+') || null;
+                }
+              })}/>}
+            {activation!=='hold'&&<GyroBindingInput field="pause_input" value={gyro.pause_input} passTouch={passTouch}
+              blocked={gyro.activation} split={split} locked={bindingLocked}
+              onChange={value=>setGyro('pause_input',value||null)}/>}
           </div>
         </SettingField>
         {(activation!=='always'||gyro.pause_input)&&<Range label="扳机与摇杆阈值" value={gyro.activation_threshold}

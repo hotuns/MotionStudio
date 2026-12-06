@@ -675,6 +675,7 @@ fn scheduled_gamepad_uses_the_latest_axes_and_preserves_short_button_edges() {
     output.flush_output().unwrap();
     assert_eq!(seen.borrow().pad, Some(PadState::default()));
     assert_eq!(output.pad_reports, 4);
+    assert_eq!(output.stats().pad_reports, 4);
 }
 
 #[test]

@@ -37,7 +37,11 @@ impl<K: Sink, P: Sink> Sink for SplitSink<K, P> {
         keys.and(pad)
     }
     fn stats(&self) -> OutputStats {
-        self.keys.stats()
+        let mut stats = self.keys.stats();
+        let pad = self.pad.stats();
+        stats.usb_queue = pad.usb_queue;
+        stats.hid_gamepad = pad.hid_gamepad;
+        stats
     }
     fn mouse_trace(&self) -> Option<Vec<MouseTracePoint>> {
         self.keys.mouse_trace()
@@ -81,6 +85,15 @@ mod tests {
         fail: bool,
     }
     impl Sink for Fake {
+        fn stats(&self) -> OutputStats {
+            OutputStats {
+                queued: usize::from(self.kind == "hid"),
+                usb_queue: (self.kind == "pad").then_some(UsbQueueStats {
+                    depth: 2, peak_depth: 3, peak_wait_us: 4000,
+                }),
+                ..Default::default()
+            }
+        }
         fn feedback(&mut self) -> Option<crate::feedback::FeedbackFrame> {
             Some(crate::feedback::FeedbackFrame {
                 speaker_test: None,
@@ -185,6 +198,9 @@ mod tests {
         let mut dispatcher = Dispatcher::new(Box::new(wrapped));
         assert_eq!(dispatcher.feedback().unwrap().sequence, 17);
         assert_eq!(dispatcher.gamepad_status().unwrap().player_index, Some(2));
+        let stats = dispatcher.stats();
+        assert_eq!(stats.queued, 1);
+        assert_eq!(stats.usb_queue.unwrap().peak_wait_us, 4000);
         assert_eq!(dispatcher.protected_devices(), ["hid", "pad"]);
     }
 }

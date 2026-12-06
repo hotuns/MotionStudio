@@ -1332,7 +1332,11 @@ impl Engine {
             .is_some_and(|i| self.input_value(i) > self.profile.gyro.activation_threshold)
     }
     fn paused(&self) -> bool {
-        self.pressed(&self.profile.gyro.pause_input)
+        let gyro = &self.profile.gyro;
+        (gyro.activation == "always" || gyro.activation_mode == GyroActivationMode::Toggle)
+            && gyro.pause_input.as_deref().is_some_and(|inputs| {
+                self.gyro_group_pressed(inputs, gyro.activation_threshold)
+            })
     }
     fn flick_active(&self) -> bool {
         let g = &self.profile.gyro;
@@ -1470,7 +1474,26 @@ impl Engine {
             } else {
                 0.
             };
-        self.input_value(&gyro.activation) > (gyro.activation_threshold - release_band).max(0.)
+        self.gyro_group_pressed(&gyro.activation, (gyro.activation_threshold - release_band).max(0.))
+    }
+    fn gyro_group_pressed(&self, inputs: &str, threshold: f32) -> bool {
+        let pressed = |input: &str| {
+            let input = input.trim();
+            // Passthrough masks touch actions, but the gyro gate can observe the
+            // same physical contact or click that is sent to the virtual pad.
+            if self.passes_touch() && matches!(input, "touch1" | "touch2" | "touchpad") {
+                return !self.handoff_blocked.contains(input)
+                    && input_pin(input)
+                        .and_then(|pin| self.raw_signals.get_pin(SOURCE, pin))
+                        .is_some_and(|signal| signal.as_float() > threshold);
+            }
+            self.input_value(input) > threshold
+        };
+        if inputs.contains('|') {
+            inputs.split('|').any(pressed)
+        } else {
+            inputs.split('+').all(pressed)
+        }
     }
     fn eval_controls(&mut self, allow_toggle: bool, now_ns: u64) {
         self.mask_handoff_inputs();
@@ -1669,10 +1692,7 @@ impl Engine {
             self.gyro_latched = !self.gyro_latched;
         }
         self.activation_pressed = pressed;
-        let paused = gyro
-            .pause_input
-            .as_deref()
-            .is_some_and(|input| self.input_value(input) > gyro.activation_threshold);
+        let paused = self.paused();
         let active = gyro.enabled
             && !paused
             && (gyro.activation == "always" || if toggle { self.gyro_latched } else { pressed });
@@ -2023,12 +2043,12 @@ impl Engine {
             };
             return;
         }
-        if self.paused() && self.measuring.is_some() {
+        if self.last_paused && self.measuring.is_some() {
             self.gyro_stick = Vec2::ZERO;
             self.update_pad();
             return;
         }
-        if !self.paused() && self.measuring.is_none() {
+        if !self.last_paused && self.measuring.is_none() {
             self.update_motion_bindings(dt);
         } else {
             self.motion_held.clear();

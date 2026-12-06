@@ -6,7 +6,8 @@ use std::{
     path::PathBuf,
 };
 
-pub const PROTOCOL_VERSION: u32 = 34;
+// v35 accepts multi-input gyro activation and pause expressions on Start/Apply.
+pub const PROTOCOL_VERSION: u32 = 35;
 pub const MAX_MESSAGE: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -122,6 +123,16 @@ pub struct Stats {
     pub gaps: u64,
     pub process_p99_us: u64,
     pub queue_p99_us: u64,
+    #[serde(default)]
+    pub queue_max_us: u64,
+    #[serde(default)]
+    pub gyro_host_gap_max_us: u64,
+    #[serde(default)]
+    pub input_full_batches: u64,
+    #[serde(default)]
+    pub sdl_poll_max_us: u64,
+    #[serde(default)]
+    pub feedback_tick_max_us: u64,
     pub mouse_counts: [i64; 2],
     #[serde(default)]
     pub output: crate::output::OutputStats,

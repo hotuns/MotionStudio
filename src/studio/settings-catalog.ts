@@ -10,7 +10,7 @@ export const settingsCatalog: SettingTarget[] = [
     ['enabled','启用体感'], ['output','体感输出','DS4 DualSense PS5 传感器直通 ViGEm USB/IP IMU'],
   ]),
   ...group('motion','motion-activation','gyro.',[
-    ['activation','开启按键'], ['activation_mode','开启方式'], ['pause_input','按住暂停'], ['activation_threshold','扳机与摇杆阈值'],
+    ['activation','开启按键','任意按下 同时按下 多键触发方式'], ['activation_mode','开启方式'], ['pause_input','按住暂停'], ['activation_threshold','扳机与摇杆阈值'],
   ]),
   ...group('motion','motion-sensitivity','gyro.',[
     ['sensitivity','体感灵敏度'], ['vertical_ratio','垂直灵敏度比例'],

@@ -48,7 +48,19 @@ pub struct GamepadStatus {
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
+pub struct UsbQueueStats {
+    pub depth: usize,
+    pub peak_depth: usize,
+    pub peak_wait_us: u64,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct OutputStats {
+    pub pad_submit_max_us: u64,
+    pub pad_reports: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usb_queue: Option<UsbQueueStats>,
     pub queued: usize,
     pub coalesced_motion: u64,
     pub direct_motion_reports: u64,
@@ -231,6 +243,7 @@ pub struct Dispatcher<S: Sink> {
     pub mouse_counts: [i64; 2],
     pub button_edges: u64,
     pub pad_reports: u64,
+    pad_submit_max_us: u64,
 }
 impl<S: Sink> Dispatcher<S> {
     pub fn retry_imu_clear(&mut self) -> Result<()> {
@@ -263,6 +276,7 @@ impl<S: Sink> Dispatcher<S> {
             mouse_counts: [0; 2],
             button_edges: 0,
             pad_reports: 0,
+            pad_submit_max_us: 0,
         }
     }
     pub fn with_scheduled_output(mut self) -> Self {
@@ -328,7 +342,9 @@ impl<S: Sink> Dispatcher<S> {
         if self.pending_pad != self.pad || self.pad_uncertain {
             // A failed first report may already have reached the device.
             self.pad_uncertain = true;
+            let start = Instant::now();
             self.sink.gamepad(self.pending_pad.unwrap_or_default())?;
+            self.pad_submit_max_us = self.pad_submit_max_us.max(start.elapsed().as_micros() as u64);
             self.pad_uncertain = false;
             self.pad_reports += 1;
             self.pad = self.pending_pad;
@@ -421,7 +437,10 @@ impl<S: Sink> Dispatcher<S> {
         Ok(())
     }
     pub fn stats(&self) -> OutputStats {
-        self.sink.stats()
+        let mut stats = self.sink.stats();
+        stats.pad_reports = self.pad_reports;
+        stats.pad_submit_max_us = self.pad_submit_max_us;
+        stats
     }
     pub fn preview(&self) -> OutputPreview {
         let mouse = self

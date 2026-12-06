@@ -199,7 +199,29 @@ impl Drop for Speaker {
     }
 }
 
+// Keep refreshing sustained motors, but don't mirror the game's USB rate over BT.
+const BT_REFRESH: Duration = Duration::from_millis(16);
+
+fn grip_due(previous: [u8; 4], command: [u8; 4], bt_age: Option<Duration>) -> bool {
+    command != previous || ((command[2] != 0 || command[3] != 0)
+        && bt_age.map_or(true, |age| age >= BT_REFRESH))
+}
+
+#[test]
+fn bluetooth_limits_only_identical_motor_refreshes() {
+    let running = [3, 0, 64, 80];
+    let recent = Some(Duration::ZERO);
+    assert!(!grip_due(running, running, recent));
+    assert!(grip_due(running, running, Some(BT_REFRESH)));
+    assert!(grip_due(running, running, None)); // USB
+    for next in [[0; 4], [3, 0, 0, 0], [3, 0, 65, 80], [3, 4, 64, 80]] {
+        assert!(grip_due(running, next, recent));
+    }
+    assert!(!grip_due([0; 4], [0; 4], Some(BT_REFRESH)));
+}
+
 pub struct Relay {
+    last_bt_write: Option<Instant>,
     id: u32,
     owned: [bool; 2],
     speaker: Option<Speaker>,
@@ -236,6 +258,7 @@ impl Relay {
         let bluetooth_audio = bluetooth.then(|| crate::haptics::dualsense_bt::start(&device.path, true, true)).transpose()?;
         Ok(Self {
             id: device.id,
+            last_bt_write: None,
             owned: [false; 2],
             speaker,
             grip: [0; 4],
@@ -291,15 +314,27 @@ impl Relay {
         }
         let neutral = [[0; 4]];
         let commands = if active { grips } else { &neutral };
-        for &command in commands {
-            // Games can refresh a sustained motor effect at the same amplitude.
-            if command != self.grip || command[2] != 0 || command[3] != 0 {
+        let bt = self.bluetooth_audio.is_some();
+        let controls = report[0] != 0 || report[1] != 0 || (active && bt && !self.enhanced);
+        // The control report already carries motor state. Fold only the final
+        // BT command into it, preserving every earlier transition in order.
+        let (separate, final_grip) = if bt && controls && !commands.is_empty() {
+            (&commands[..commands.len() - 1], commands.last().copied())
+        } else {
+            (commands, None)
+        };
+        for &command in separate {
+            if grip_due(self.grip, command, self.last_bt_write.map(|t| t.elapsed())) {
                 self.send_effect([0; 47], command)?;
                 self.grip = command;
+                if bt { self.last_bt_write = Some(Instant::now()); }
             }
         }
-        if report[0] != 0 || report[1] != 0 || (active && self.bluetooth_audio.is_some() && !self.enhanced) {
-            self.send_effect(report, self.grip)?;
+        if controls {
+            let command = final_grip.unwrap_or(self.grip);
+            self.send_effect(report, command)?;
+            self.grip = command;
+            if bt { self.last_bt_write = Some(Instant::now()); }
             self.owned = owned;
             self.speaker_routed = routed;
             self.enhanced = true;

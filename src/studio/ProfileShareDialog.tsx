@@ -1,7 +1,7 @@
 import {useEffect, useState} from 'react';
 import {isSensorOutput,sensorOutputLabel} from '../sensor-passthrough';
 import {invoke} from '@tauri-apps/api/core';
-import {inputLabel, outputLabel, type Profile, type LibraryGame} from '../types';
+import {gyroInputLabel, inputLabel, outputLabel, type Profile, type LibraryGame} from '../types';
 import {GameDestination} from './GameGroups';
 import {availableGameName, newGameValue} from '../game-library';
 import {
@@ -48,8 +48,10 @@ function ProfilePreview({profile}: {profile: Profile}) {
       <div><dt>体感控制</dt><dd>{gyro.enabled ? mode : '体感已关闭'}</dd></div>
       {gyro.enabled && <>
         <div><dt>开启方式</dt><dd>{gyro.activation === 'always' ? '始终开启' : <>
-          {gyro.activation_mode === 'hold' ? '按住开启' : '按一下切换开关'} · {inputLabel(gyro.activation)}
+          {gyro.activation_mode === 'hold' ? '按住开启' : '按一下切换开关'} · {gyroInputLabel(gyro.activation)}
         </>}</dd></div>
+        {gyro.pause_input && (gyro.activation === 'always' || gyro.activation_mode === 'toggle') &&
+          <div><dt>按住暂停</dt><dd>{gyroInputLabel(gyro.pause_input)}</dd></div>}
         {!passthrough&&<div><dt>体感灵敏度</dt><dd>{Number(gyro.sensitivity.toFixed(2))}×</dd></div>}
       </>}
     </dl>
