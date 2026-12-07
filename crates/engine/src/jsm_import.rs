@@ -1194,6 +1194,7 @@ fn convert_files(files: &[JsmFile]) -> Result<JsmImport> {
             }
         }
         p.actions.push(Action {
+            id: None,
             name,
             // Native NO_MOUSE directions activate immediately beyond the input deadzone.
             threshold: if directional { 0. } else { 0.5 },

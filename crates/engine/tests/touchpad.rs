@@ -178,6 +178,7 @@ fn touch_contact_activators_and_chords_work_even_with_pointer_routing_disabled()
     let mut p = profile();
     p.touchpad.enabled = false;
     p.actions.push(Action {
+        id: None,
         name: "contact".into(),
         input: "touch1+left_shoulder".into(),
         output: "key:SPACE".into(),
@@ -204,6 +205,7 @@ fn touch_contact_activators_and_chords_work_even_with_pointer_routing_disabled()
 fn invalid_coordinates_cancel_touch_state_without_releasing_another_mapping() {
     let mut p = profile();
     p.actions.push(Action {
+        id: None,
         name: "hold".into(),
         input: "south".into(),
         output: "key:SPACE".into(),

@@ -2118,27 +2118,27 @@ impl Runtime {
         }
         Ok(())
     }
-    fn sync_layers(&mut self) -> Result<()> {
+    fn sync_layers(&mut self) -> Result<bool> {
         self.sync_layer_edges(true)
     }
-    fn sync_layer_edges(&mut self, allow_edges: bool) -> Result<()> {
+    fn sync_layer_edges(&mut self, allow_edges: bool) -> Result<bool> {
         let Some(config) = self.config.as_ref() else {
-            return Ok(());
+            return Ok(false);
         };
         if config.profile.layers.is_empty() && self.active_layers.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         if self.engine.is_none() || self.engine.as_ref().is_some_and(Engine::is_measuring) {
-            return Ok(());
+            return Ok(false);
         }
         let engine = self.engine.as_ref().unwrap();
         let active =
             self.layer_activation
-                .sample(&config.profile, allow_edges, |input, pressed| {
+                .sample_at(&config.profile, allow_edges, engine.layer_time_ns(), |input, pressed| {
                     engine.layer_input_value(input, &config.profile, pressed)
                 });
         if active == self.active_layers {
-            return Ok(());
+            return Ok(false);
         }
         let profile = motion_core::layers::resolve(&config.profile, &active)?;
         let feedback_changed = self.engine.as_ref().unwrap().profile.feedback != profile.feedback;
@@ -2153,7 +2153,7 @@ impl Runtime {
         }
         // Dispatcher diffs desired state: a shared ADS key remains held.
         self.publish_status();
-        Ok(())
+        Ok(true)
     }
     fn set_binding_capture(&mut self, active: bool) -> Result<()> {
         if active {
@@ -2500,10 +2500,11 @@ impl Runtime {
                 let trigger_changed = before != engine.base_trigger_inputs();
                 self.status.processed_axes = engine.processed_axes();
                 self.track_pad_shortcut(false);
-                if trigger_changed {
-                    self.sync_layers()?;
-                }
-                if changed || trigger_changed {
+                // Long presses, delayed taps and pulse expiry can change a
+                // layer without a new SDL edge or a change in output keys.
+                let layer_changed = (trigger_changed || self.layer_activation.has_action_conditions())
+                    && self.sync_layers()?;
+                if changed || trigger_changed || layer_changed {
                     self.dispatch_current(true)?;
                 }
             }
@@ -3317,6 +3318,7 @@ mod tests {
         let (mut runtime, held, _rx) = fixture();
         let mut base = runtime.config.as_ref().unwrap().profile.clone();
         base.actions = vec![motion_core::profile::Action {
+            id: None,
             name: "ADS".into(),
             input: "left_shoulder".into(),
             output: "mouse:right".into(),
@@ -3371,6 +3373,39 @@ mod tests {
         assert!(runtime.status.active_layers.is_empty());
         assert!(events.borrow().is_empty());
         assert!(runtime.status.visibility.active);
+    }
+    #[test]
+    fn layer_can_replace_its_own_base_action_without_retriggering_or_leaking_output() {
+        let (mut runtime, held, _rx) = fixture();
+        let mut base = runtime.config.as_ref().unwrap().profile.clone();
+        base.actions = serde_json::from_value(serde_json::json!([{
+            "id":"aim", "name":"Aim", "input":"left_shoulder", "output":"mouse:right"
+        }])).unwrap();
+        base.layers = serde_json::from_value(serde_json::json!([{
+            "id":"scope", "name":"Scope", "input":"action:aim",
+            "actions":[{"name":"Alternate", "input":"left_shoulder", "output":"key:SPACE"}]
+        }])).unwrap();
+        base.validate().unwrap();
+        runtime.engine = Some(Engine::from_base_profile(&base).unwrap());
+        runtime.config.as_mut().unwrap().profile = base;
+        let events = automatic(&mut runtime, held.clone(), false, false, false);
+        let shoulder = |down, ms| InputEvent::Button {
+            time: SampleTime { host_ns: ms * 1_000_000, sensor_ns: ms * 1_000_000 },
+            index: 9,
+            down,
+        };
+        runtime.input(shoulder(true, 1u64), false).unwrap();
+        assert_eq!(runtime.status.active_layers, ["Scope"]);
+        assert!(held.borrow().contains("key:SPACE"));
+        assert!(!held.borrow().contains("mouse:right"));
+        for ms in 2..10 {
+            runtime.engine.as_mut().unwrap().advance_input(ms * 1_000_000);
+            assert!(!runtime.sync_layers().unwrap());
+        }
+        runtime.input(shoulder(false, 10), false).unwrap();
+        assert!(runtime.status.active_layers.is_empty());
+        assert!(held.borrow().is_empty());
+        assert!(events.borrow().is_empty());
     }
     struct FakeVisibility {
         events: Rc<RefCell<Vec<&'static str>>>,

@@ -6,7 +6,7 @@ import ts from 'typescript';
 // Pure configuration transforms, with translation identity and no browser/IPC.
 const source=readFileSync(new URL('../src/layers.ts',import.meta.url),'utf8').replace("import {t} from './i18n';",'const t=(value:string)=>value;');
 const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
-const {layerConflicts,updateLayer}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
+const {layerConflicts,updateLayer,layerTerms,actionUsers,layerAction,invalidLayer,layerChanges,linkedOverrides,restoreLayerSetting}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
 const action=(name,input,trigger='down')=>({name,input,trigger,output:'key:SPACE',threshold:0.5});
 const layer=(id,actions=[])=>({id,name:id,input:'left_shoulder',settings:{},actions,disabled_inputs:[]});
 
@@ -25,4 +25,32 @@ test('layer editing preserves activation controls and isolates toggled action ov
   const p={actions:[action('Base','south')],layers:[edit],layer_reset_input:'start',gyro:{sensitivity:1},stick_deadzone:0.1};
   updateLayer(p,'edit',profile=>{profile.actions.push({...action('Latch','east'),toggle:true});profile.gyro.sensitivity=2;});
   assert.equal(p.actions.length,1);assert.equal(edit.actions[0].toggle,true);assert.equal(edit.activation_mode,'toggle');assert.equal(edit.exit_input,'east');assert.equal(p.layer_reset_input,'start');assert.deepEqual(edit.settings,{gyro:{sensitivity:2}});
+});
+
+test('layer action references follow stable ids, including mixed and legacy groups',()=>{
+  const aim={...action('Zoom','left_shoulder'),id:'aim'};
+  const p={actions:[action('Zoom','east'),aim],layers:[{...layer('edit'),input:'action:aim|right_trigger'}]};
+  const l=p.layers[0];
+  assert.deepEqual(layerTerms(l),['action:aim','right_trigger']);
+  assert.deepEqual(layerTerms({...l,input:'left_shoulder + south'}),['left_shoulder','south']);
+  aim.name='Scope';aim.input='west';p.actions.reverse();
+  assert.equal(layerAction(p,'action:aim'),aim);
+  assert.deepEqual(actionUsers(p,aim),[l]);
+  assert.equal(invalidLayer(p,l),false);
+  p.actions.shift();
+  assert.equal(invalidLayer(p,l),true);
+});
+test('layer changes show both values and restore linked overrides without dropping siblings',()=>{
+  const p={gyro:{sensitivity:2,pause_input:'south',activation:'always',motion:{angle_snap:15,angle_snap_ease:true}}};
+  const l={...layer('edit'),settings:{gyro:{pause_input:{clear:true},activation:'west',motion:{angle_snap:0,angle_snap_ease:false}}}};
+  assert.deepEqual(layerChanges(p,l),[
+    {path:'gyro.pause_input',before:'south',after:null},
+    {path:'gyro.activation',before:'always',after:'west'},
+    {path:'gyro.motion.angle_snap',before:15,after:0},
+    {path:'gyro.motion.angle_snap_ease',before:true,after:false},
+  ]);
+  for(const key of linkedOverrides(l,'gyro.activation'))restoreLayerSetting(l,key);
+  restoreLayerSetting(l,'gyro.motion.angle_snap');
+  assert.deepEqual(l.settings,{gyro:{motion:{angle_snap_ease:false}}});
+  assert.equal(p.gyro.motion.angle_snap,15);
 });

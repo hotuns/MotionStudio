@@ -37,7 +37,7 @@ import { pickImportFile } from './import-file';
 import {GamepadNavigation} from './studio/GamepadNavigation';
 import {LayerToolbar} from './studio/LayerToolbar';
 import {PadInputCaptureContext, type PadPickerRequest} from './studio/PadInputPicker';
-import {editingProfile,updateLayer,restoreLayerSetting} from './layers';
+import {actionUsers,editingProfile,updateLayer,restoreLayerSetting} from './layers';
 import type {SettingRequest} from './studio/settings-catalog';
 import {useLanguage,setLanguage,getLanguage,t} from './i18n';
 import { chordParts,inputLabel,outputLabel,replaceKeyMouseOutput, type Action, type Entry, type Profile, type Settings, type Snapshot, type Workspace } from './types';
@@ -896,6 +896,9 @@ export default function App() {
     const triggerPair=['left_trigger','right_trigger'].includes(action.input)&&['left_trigger','right_trigger'].includes(padOutput);
     const occupiedTrigger=['left_trigger','right_trigger'].includes(padOutput)&&bindings.some((binding,i)=>i!==previousPad&&binding.output===padOutput);
     const keepPad=travel || (singlePad && original && !occupiedTrigger && !triggerPair && action.name===gamepadControlLabel(original.output,profile.virtual_gamepad));
+    if(keepPad && index!==null && !editingLayer && actionUsers(profile,action).length){
+      notify('此动作正在触发配置层。转成模拟量映射前，请先在管理配置层中更换触发条件。',true);return;
+    }
     if(keepPad && previousPad===undefined && bindings.length>=maxGamepadBindings){notify('每个配置最多支持 64 条手柄映射',true);return;}
     const count=draft.profile.actions.length+(draft.profile.layers??[]).reduce((sum,layer)=>sum+layer.actions.length,0);
     if(!keepPad && index===null && count>=128){notify('基础层与所有配置层合计最多 128 个动作',true);return;}
@@ -904,7 +907,7 @@ export default function App() {
     }
     update(profile => {
       if(keepPad){
-        const {name,output,repeat_ms,...fields}=action;
+        const {id:actionId,name,output,repeat_ms,...fields}=action;
         const binding={...fields,output:padOutput,...(travel?{trigger:'down' as const,toggle:false,turbo_ms:null,allow_simultaneous:false}:{})};
         const list=profile.gamepad_bindings ??= structuredClone(bindings);
         if(previousPad===undefined)list.push(binding);

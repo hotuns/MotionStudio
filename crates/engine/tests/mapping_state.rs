@@ -349,3 +349,97 @@ fn old_profiles_default_to_momentary_behavior_and_new_settings_roundtrip() {
         serde_json::from_value(json!({"name":"old","input":"south","output":"key:SPACE"})).unwrap();
     assert!(!old.toggle);
 }
+
+#[test]
+fn alternate_layer_inputs_share_one_edge_but_keep_their_own_hysteresis() {
+    let mut p = base();
+    p.layers = vec![
+        layer("left_trigger|right_trigger", "toggle"),
+        layer("left_trigger+right_trigger", "hold"),
+    ];
+    p.validate().unwrap();
+    let mut s = LayerActivation::default();
+    let mut step = |l, r| layers(&mut s, &p, true, &[("left_trigger", l), ("right_trigger", r)]);
+    assert_eq!(step(0.6, 0.0), [0]);
+    assert_eq!(step(0.45, 0.45), [0]);
+    assert_eq!(step(0.45, 0.6), [0, 1]);
+    assert_eq!(step(0.0, 0.45), [0]);
+    assert_eq!(step(0.0, 0.0), [0]);
+    assert!(step(0.0, 0.6).is_empty());
+}
+
+#[test]
+fn action_conditions_track_rebinding_and_advance_without_an_input_edge() {
+    let mut p = base();
+    let mut aim = action("long");
+    aim.id = Some("aim".into());
+    aim.toggle = false;
+    aim.turbo_ms = Some(100);
+    p.actions = vec![action("down"), aim];
+    p.layers = vec![
+        layer("action:aim+left_shoulder", "hold"),
+        layer("action:aim|right_shoulder", "hold"),
+    ];
+    // The actions share a display name. Rebinding and reordering must not
+    // redirect the reference to a different action.
+    p.actions[1].input = "east".into();
+    p.actions.reverse();
+    let p = parse_profile(&toml::to_string(&p).unwrap()).unwrap();
+    let mut s = LayerActivation::default();
+    let mut step = |ms, down, left, right| {
+        s.sample_at(&p, true, time(ms).host_ns, |pin, _| match pin {
+            "east" => down,
+            "left_shoulder" => left,
+            "right_shoulder" => right,
+            _ => 0.,
+        })
+    };
+    assert_eq!(step(1, 0., 0., 1.), [1]);
+    assert!(step(2, 1., 1., 0.).is_empty());
+    assert!(step(101, 1., 1., 0.).is_empty());
+    assert_eq!(step(102, 1., 1., 0.), [0, 1]);
+    assert_eq!(step(162, 1., 1., 0.), [0, 1]);
+    assert_eq!(step(163, 1., 0., 0.), [1]);
+    assert!(step(164, 0., 0., 0.).is_empty());
+}
+
+#[test]
+fn action_layer_observes_each_recognized_pulse_and_ignores_snapshot_presses() {
+    let mut p = base();
+    let mut a = action("on_press");
+    a.id = Some("pulse".into());
+    a.toggle = false;
+    p.actions = vec![a];
+    p.layers = vec![layer("action:pulse", "toggle"), layer("action:pulse", "hold")];
+    p.layers[1].id = "held".into();
+    p.validate().unwrap();
+    let mut s = LayerActivation::default();
+    let mut step = |ms, edges, down| {
+        s.sample_at(&p, edges, time(ms).host_ns, |input, _| f32::from(input == "south" && down))
+    };
+    assert!(step(1, false, true).is_empty());
+    assert!(step(2, true, false).is_empty());
+    assert_eq!(step(3, true, true), [0, 1]);
+    assert_eq!(step(4, true, false), [0, 1]);
+    assert_eq!(step(5, true, true), [1]);
+    assert!(step(106, true, false).is_empty());
+}
+
+#[test]
+fn layer_references_and_condition_groups_are_validated_before_activation() {
+    let mut p = base();
+    p.layers = vec![layer("dpad_up|dpad_down", "hold")];
+    p.validate().unwrap();
+    for invalid in [
+        "dpad_up+dpad_down", "south|south", "south|", "south|east+north",
+        "action:missing", "south|west|north|east|left_shoulder",
+    ] {
+        p.layers[0].input = invalid.into();
+        assert!(p.validate().is_err(), "{invalid}");
+    }
+    let mut a = action("down");
+    a.id = Some("duplicate".into());
+    p.layers[0].input = "action:duplicate".into();
+    p.actions = vec![a.clone(), a];
+    assert!(p.validate().is_err());
+}

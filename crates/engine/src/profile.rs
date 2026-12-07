@@ -590,6 +590,9 @@ pub enum TimestampSource {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Action {
+    /// Stable only when referenced by a layer. Old profiles require no migration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
     pub input: String,
     pub output: String,
@@ -740,7 +743,13 @@ impl Profile {
         {
             bail!("摇杆外圈阈值或回差无效");
         }
+        let mut action_ids = std::collections::HashSet::new();
         for action in &self.actions {
+            if let Some(id) = &action.id {
+                if !crate::layers::valid_action_id(id) || !action_ids.insert(id) {
+                    bail!("游戏动作标识无效或重复");
+                }
+            }
             validate_chord_wait(action.chord_wait_ms)?;
             validate_activation(action.threshold, action.trigger_ms, action.turbo_ms)?;
             if action.name.trim().is_empty()

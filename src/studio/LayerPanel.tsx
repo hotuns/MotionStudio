@@ -1,78 +1,147 @@
+import {useContext,useMemo,useState} from 'react';
 import type {Profile,Status} from '../types';
-import {inputLabel,outputLabel} from '../types';
-import {newLayer,layerConflicts} from '../layers';
-import {InputChordFields,triggerNames} from './BindingFields';
-import {t} from '../i18n';
+import {chordParts,outputLabel} from '../types';
+import {invalidLayer,layerConflicts,layerTerms,newLayer} from '../layers';
+import {triggerNames} from './BindingFields';
+import {t,useLanguage} from '../i18n';
 import {Range} from './Controls';
-import {PadInputPicker} from './PadInputPicker';
+import {PadInputCaptureContext,PadInputPicker} from './PadInputPicker';
 import {padChoices} from './binding-choices';
-import {useState} from 'react';
-import styles from './CursorSwitchPanel.module.css';
-import layout from './LayerToolbar.module.css';
-export function LayerPanel({profile,selected,onSelect,onUpdate,blocked,status}:{profile:Profile;selected:string;onSelect:(id:string)=>void;onUpdate:(change:(profile:Profile)=>void)=>void;blocked:boolean;status?:Status}){
- const layers=profile.layers??[],layer=layers.find(layer=>layer.id===selected);
- const [disabledInput,setDisabledInput]=useState('south');
- const [deleteId,setDeleteId]=useState<string|null>(null);
- const split=(status?.device?.touchpads??0)>=2;
- const conflicts=layerConflicts(profile,selected);
- const optionalGroups=[{options:[{value:'',label:'不设置'}]},...padChoices(undefined,[],split)];
- const patch=(change:(layer:NonNullable<Profile['layers']>[number])=>void)=>onUpdate(profile=>{const layer=profile.layers?.find(layer=>layer.id===selected);if(layer)change(layer);});
- const selectLayer=(id:string)=>{setDeleteId(null);onSelect(id);};
- return <fieldset className={layout.manager} disabled={blocked}>
-   <div className={layout.list} role="group" aria-label="管理的配置层">
-     <button type="button" aria-pressed={!layer} onClick={()=>selectLayer('')}>基础层</button>
-     {layers.map(item=><button type="button" key={item.id} aria-pressed={item.id===selected} onClick={()=>selectLayer(item.id)}>
-       <strong translate="no">{item.name||t('新配置层')}</strong><small>{inputLabel(item.input)} · {t(item.activation_mode==='toggle'?'切换':'按住')}</small>
-     </button>)}
-     <button type="button" className="secondary-btn" disabled={layers.length>=8} onClick={()=>{const next=newLayer();onUpdate(profile=>{(profile.layers??=[]).push(next);});selectLayer(next.id);}}>添加配置层</button>
-   </div>
-   <div key={selected} className={layout.editor}>
-   {!layer&&<><h3>基础层</h3>
-   <p className={styles.hint}>添加配置层后，就能实现“按住开镜键临时换一套低灵敏度体感或专属键位”，或者按一下切套键位。</p>
-   <div className={styles.field}>返回基础层<PadInputPicker label="返回基础层" value={profile.layer_reset_input??''} groups={optionalGroups} onChange={input=>onUpdate(profile=>{profile.layer_reset_input=input||null;})}/></div>
-   <p className={styles.hint}>按这个键一键退回基础层（如果还按着某个层的触发键，需松开再按才会重新进入）。该键原来的动作映射照常生效。</p>
-   </>}
-   {layer&&<>
-     <div className={styles.controls}><label>配置层名称<input aria-label="配置层名称" value={layer.name} maxLength={60} onChange={event=>patch(layer=>{layer.name=event.target.value;})}/></label></div>
-     <InputChordFields key={layer.id} value={layer.input} split={split} onChange={input=>patch(layer=>{layer.input=input;})}/>
-     <div className={styles.controls}><label>层启用方式<select aria-label="层启用方式" value={layer.activation_mode??'hold'} onChange={event=>patch(layer=>{layer.activation_mode=event.target.value as 'hold'|'toggle';})}>
-       <option value="hold">按住启用，松开恢复</option><option value="toggle">按一下开启，再按一下关闭</option>
-     </select></label></div>
-     {layer.activation_mode==='toggle'&&<p className={styles.hint}>停止映射、手柄断开或开始录键时，切换层会自动关掉。</p>}
-     <details className={layout.section}><summary>其他触发设置</summary>
-     <div className={styles.field}>关闭此层<PadInputPicker key={'exit:'+layer.id} label="关闭此层" value={layer.exit_input??''} groups={optionalGroups} onChange={input=>patch(layer=>{layer.exit_input=input||null;})}/></div>
-     {layer.input.split('+').some(input=>/trigger|stick_(up|down|left|right)$/.test(input))&&<>
-       <Range label="层触发阈值" value={layer.activation_threshold??0.5} min={0.05} max={0.95} step={0.05} onChange={value=>patch(layer=>{layer.activation_threshold=value;layer.activation_hysteresis=Math.min(layer.activation_hysteresis??0.1,value/2);})}/>
-       <Range label="层释放回差" value={layer.activation_hysteresis??0.1} min={0} max={Math.min(0.3,(layer.activation_threshold??0.5)-0.01)} step={0.01} onChange={value=>patch(layer=>{layer.activation_hysteresis=value;})}/>
-     </>}
-     </details>
-     <details className={layout.section}><summary>优先级与继承</summary>
-     <p className={styles.hint}>多个配置层同时触发时，排在后面的层说了算。</p>
-     <div className={styles.controls}><button type="button" className="secondary-btn" disabled={layers[0]?.id===layer.id} onClick={()=>onUpdate(profile=>{const all=profile.layers!;const i=all.findIndex(item=>item.id===layer.id);[all[i-1],all[i]]=[all[i],all[i-1]];})}>降低层优先级</button>
-       <button type="button" className="secondary-btn" disabled={layers.at(-1)?.id===layer.id} onClick={()=>onUpdate(profile=>{const all=profile.layers!;const i=all.findIndex(item=>item.id===layer.id);[all[i+1],all[i]]=[all[i],all[i+1]];})}>提高层优先级</button>
-       {Object.keys(layer.settings).map(key=><button key={key} type="button" className="ghost-btn" onClick={()=>patch(layer=>{delete layer.settings[key];})}>恢复继承：{({gyro:'体感',gamepad_bindings:'虚拟手柄映射',stick_mouse:'摇杆鼠标',stick_deadzone:'摇杆死区',stick_curves:'摇杆响应曲线',stick_zones:'摇杆区域',stick_rebound_ms:'防回弹'} as Record<string,string>)[key]??key}</button>)}
-     </div>
-     <p className={styles.hint}>在这一层重新绑定某个按键后，它会覆盖基础层该按键的所有触发方式；没改动的按键照常沿用基础层。删掉这里的映射就能恢复继承。</p>
-     <div className={styles.controls}><div className={styles.field}>禁用继承的手柄输入<PadInputPicker key={layer.id} label="禁用继承输入" value={disabledInput} groups={padChoices(undefined, [], split)} onChange={setDisabledInput}/></div>
-       <button type="button" className="secondary-btn" disabled={layer.disabled_inputs.includes(disabledInput)} onClick={()=>patch(layer=>{layer.disabled_inputs.push(disabledInput);})}>在此层禁用</button>
-       {layer.disabled_inputs.map(input=><button type="button" className="ghost-btn" key={input} onClick={()=>patch(layer=>{layer.disabled_inputs=layer.disabled_inputs.filter(value=>value!==input);})}>恢复输入：{inputLabel(input)}</button>)}
-     </div>
-     </details>
-     <details className={layout.section} data-layer-conflicts><summary>层覆盖预览 · {conflicts.length}</summary>
-       <p className={styles.hint}>下列覆盖在对应层同时启用时生效。同一输入的短按、长按、双击会一起被覆盖。</p>
-       {conflicts.length?<ul className={styles.ruleList}>{conflicts.map((item,index)=><li key={index} className={styles.ruleTarget}>
-         <strong>{t(item.kind==='overridden'?'会被高优先级层覆盖':item.kind==='disabled'?'禁用继承':'替换继承')} · <span translate="no">{item.source}</span></strong>
-         <span><span translate="no">{item.action.name}</span> · {inputLabel(item.action.input)} · {t(triggerNames[item.action.trigger??'down'])} → {outputLabel(item.action.output)}</span>
-       </li>)}</ul>:<p>此层没有相同输入的动作覆盖。</p>}
-       {Object.hasOwn(layer.settings,'gamepad_bindings')&&<p>此层会整体替换虚拟手柄映射列表。</p>}
-     </details>
-     <div className={layout.remove}>
-       {deleteId===layer.id ? <><span>{t('删除此层及其映射？')}</span>
-         <button type="button" className="secondary-btn" onClick={()=>setDeleteId(null)}>取消</button>
-         <button type="button" className="danger-btn" onClick={()=>{onUpdate(profile=>{profile.layers=profile.layers?.filter(item=>item.id!==layer.id);});selectLayer('');}}>确认删除</button>
-       </> : <button type="button" className="ghost-btn" onClick={()=>setDeleteId(layer.id)}>删除配置层</button>}
-     </div>
-   </>}
-   </div>
- </fieldset>;
+import {controllerInputLabel} from './controller-layout';
+import {useControllerLayout} from './ControllerLayoutPicker';
+import {LayerConditions,conditionSummary,type PatchLayer} from './LayerConditions';
+import {changeRows,LayerChanges} from './LayerChanges';
+import styles from './LayerToolbar.module.css';
+
+const groupNames:Record<string,string>={
+  gyro:'体感',gamepad_bindings:'虚拟手柄映射',stick_mouse:'摇杆鼠标',stick_deadzone:'摇杆死区',
+  stick_curves:'摇杆响应曲线',stick_zones:'摇杆区域',stick_rebound_ms:'防回弹',input:'手柄输入',
+  feedback:'震动与灯光',touchpad:'触摸板',
+};
+type Props={profile:Profile;selected:string;onSelect:(id:string)=>void;onUpdate:(change:(profile:Profile)=>void)=>void;blocked:boolean;status?:Status};
+export function LayerPanel({profile,selected,onSelect,onUpdate,blocked,status}:Props){
+  const layers=profile.layers??[],index=layers.findIndex(layer=>layer.id===selected),layer=layers[index];
+  const [disabledInput,setDisabledInput]=useState('south');
+  const [deleteId,setDeleteId]=useState<string|null>(null);
+  const split=(status?.device?.touchpads??0)>=2;
+  const layout=useControllerLayout(status?.device);
+  const language=useLanguage();
+  const capture=useContext(PadInputCaptureContext);
+  const recording=!!capture?.recording;
+  const inputLabel=useMemo(()=>(value:string)=>chordParts(value).map(k=>controllerInputLabel(k,layout,split)).join(' + '),[layout,split,language]);
+  const changes=useMemo(()=>profile.layers?.map(item=>changeRows(profile,item,inputLabel))??[],[profile,inputLabel]);
+  const conflicts=useMemo(()=>layerConflicts(profile,selected),[profile,selected]);
+  const optionalGroups=[{options:[{value:'',label:'不设置'}]},...padChoices(undefined,[],split,layout)];
+  const patch:PatchLayer=change=>onUpdate(next=>{
+    const item=next.layers?.find(row=>row.id===selected);
+    if(item)change(item,next);
+  });
+  const selectLayer=(id:string)=>{setDeleteId(null);onSelect(id);};
+  const move=(step:number)=>onUpdate(next=>{
+    const all=next.layers!,i=all.findIndex(item=>item.id===selected);
+    if(i>=0&&all[i+step])[all[i],all[i+step]]=[all[i+step],all[i]];
+  });
+  const analog=layer&&layerTerms(layer).some(k=>/^(left|right)_(trigger|stick_(up|down|left|right))$/.test(k));
+  return <fieldset className={styles.manager} disabled={blocked}>
+    <div className={styles.list} role="group" aria-label="管理的配置层">
+      {status?.emitting&&<p className={styles.running} role="status">运行：<strong translate="no">{status.active_layers?.join(' + ')||t('基础层')}</strong></p>}
+      <button type="button" disabled={recording} aria-pressed={!layer} onClick={()=>selectLayer('')}>
+        <strong>基础层</strong><small>查看所有层的修改</small>
+      </button>
+      {layers.map((item,i)=><button type="button" key={item.id} disabled={recording} aria-pressed={item.id===selected} onClick={()=>selectLayer(item.id)}>
+        <span className={styles.layerTitle}><strong translate="no">{item.name||t('新配置层')}</strong>
+          <small data-invalid={invalidLayer(profile,item)}>{invalidLayer(profile,item)?t('待补全'):t('{0} 项修改').replace('{0}',String(changes[i].length))}</small>
+        </span>
+        <small>{item.activation_mode==='toggle'?'切换':'按住'} · <span translate="no">{conditionSummary(profile,item,layout,split)}</span></small>
+      </button>)}
+      <button type="button" className="secondary-btn" disabled={recording||layers.length>=8} onClick={()=>{
+        const next=newLayer();
+        onUpdate(profile=>{(profile.layers??=[]).push(next);});
+        selectLayer(next.id);
+      }}>＋ 添加配置层</button>
+      <p>{layers.length} / 8 · 越靠下优先级越高</p>
+    </div>
+    <div key={selected} className={styles.editor}>
+      {!layer?<><div className={styles.heading}><h3>全部修改</h3><small>与基础层对比</small></div>
+        {!layers.length&&<p className={styles.empty}>添加配置层后，可以按住开镜键降低灵敏度，松开后恢复。只需修改与基础层不同的设置。</p>}
+        {layers.map((item,i)=><section key={item.id} className={styles.overview}>
+          <div className={styles.heading}>
+            <strong translate="no">{item.name||t('新配置层')}</strong>
+            <button type="button" className="secondary-btn" disabled={recording} onClick={()=>selectLayer(item.id)}>管理此层</button>
+          </div>
+          <LayerChanges rows={changes[i]}/>
+        </section>)}
+        <div className={styles.field}>返回基础层<PadInputPicker label="返回基础层" value={profile.layer_reset_input??''} groups={optionalGroups}
+          onChange={input=>onUpdate(profile=>{profile.layer_reset_input=input||null;})}/></div>
+        <p>按下后退出所有层，仍按住的触发键要松开再按。这个键原来的映射仍然生效。</p>
+      </>:<>
+        <div className={styles.fields}>
+          <label className={styles.field}>配置层名称<input aria-label="配置层名称" value={layer.name} maxLength={60} onChange={event=>{
+            const name=event.currentTarget.value;patch(item=>{item.name=name;});
+          }}/></label>
+          <label className={styles.field}>层启用方式<select aria-label="层启用方式" value={layer.activation_mode??'hold'} onChange={event=>{
+            const mode=event.currentTarget.value as 'hold'|'toggle';patch(item=>{item.activation_mode=mode;});
+          }}>
+            <option value="hold">条件满足时启用，结束后恢复</option>
+            <option value="toggle">满足一次开启，再次满足关闭</option>
+          </select></label>
+        </div>
+        <LayerConditions profile={profile} layer={layer} patch={patch} layout={layout} split={split}/>
+        <section>
+          <div className={styles.heading}><h3>本层修改 <small>{changes[index].length}</small></h3>
+            <small>与基础层对比</small></div>
+          <LayerChanges rows={changes[index]} patch={patch}/>
+          {Object.hasOwn(layer.settings,'gamepad_bindings')&&<p>此层会整体替换虚拟手柄映射列表。</p>}
+        </section>
+        <details className={styles.section}>
+          <summary>退出条件与触发阈值</summary>
+          <div className={styles.field}>关闭此层<PadInputPicker label="关闭此层" value={layer.exit_input??''} groups={optionalGroups}
+            onChange={input=>patch(item=>{item.exit_input=input||null;})}/></div>
+          {layer.activation_mode==='toggle'&&<p>停止映射、手柄断开或开始录键时，切换层会自动关掉。</p>}
+          {analog&&<div className={styles.fields}>
+            <Range label="层触发阈值" value={layer.activation_threshold??0.5} min={0.05} max={0.95} step={0.05}
+              onChange={value=>patch(item=>{item.activation_threshold=value;item.activation_hysteresis=Math.min(item.activation_hysteresis??0.1,value/2);})}/>
+            <Range label="层释放回差" value={layer.activation_hysteresis??0.1} min={0} max={Math.min(0.3,(layer.activation_threshold??0.5)-0.01)} step={0.01}
+              onChange={value=>patch(item=>{item.activation_hysteresis=value;})}/>
+          </div>}
+        </details>
+        <details className={styles.section}>
+          <summary>优先级与继承</summary>
+          <p>多个配置层同时触发时，排在后面的层说了算。</p>
+          <div className={styles.controls}>
+            <button type="button" className="secondary-btn" disabled={index===0} onClick={()=>move(-1)}>降低层优先级</button>
+            <button type="button" className="secondary-btn" disabled={index===layers.length-1} onClick={()=>move(1)}>提高层优先级</button>
+          </div>
+          {Object.keys(layer.settings).length>0&&<div className={styles.controls}>
+            {Object.keys(layer.settings).map(key=><button key={key} type="button" className="ghost-btn"
+              onClick={()=>patch(item=>{delete item.settings[key];})}>{t('恢复整组继承 · {0}').replace('{0}',t(groupNames[key]??key))}</button>)}
+          </div>}
+          <p>本层重新绑定一个输入时，会覆盖该输入的所有触发方式。删掉本层的映射即可恢复继承。</p>
+          <div className={styles.controls}>
+            <div className={styles.field}>禁用继承的手柄输入<PadInputPicker label="禁用继承输入" value={disabledInput} groups={padChoices(undefined,[],split,layout)} onChange={setDisabledInput}/></div>
+            <button type="button" className="secondary-btn" disabled={recording||layer.disabled_inputs.includes(disabledInput)}
+              onClick={()=>patch(item=>{item.disabled_inputs.push(disabledInput);})}>在此层禁用</button>
+            {layer.disabled_inputs.map(input=><button type="button" className="ghost-btn" key={input}
+              onClick={()=>patch(item=>{item.disabled_inputs=item.disabled_inputs.filter(value=>value!==input);})}>恢复输入：{inputLabel(input)}</button>)}
+          </div>
+        </details>
+        <details className={styles.section} data-layer-conflicts>
+          <summary>层覆盖预览 · {conflicts.length}</summary>
+          <p>下列覆盖在对应层同时启用时生效。同一输入的短按、长按、双击会一起被覆盖。</p>
+          {conflicts.length?conflicts.map((item,i)=><div key={i} className={styles.conflict}>
+            <strong>{item.kind==='overridden'?'会被高优先级层覆盖':item.kind==='disabled'?'禁用继承':'替换继承'} · <span translate="no">{item.source}</span></strong>
+            <span translate="no">{item.action.name} · {inputLabel(item.action.input)} · {t(triggerNames[item.action.trigger??'down'])} → {outputLabel(item.action.output)}</span>
+          </div>):<p>此层没有相同输入的动作覆盖。</p>}
+        </details>
+        <div className={styles.remove}>
+          {deleteId===layer.id?<><span>删除此层及其映射？</span>
+            <button type="button" className="secondary-btn" onClick={()=>setDeleteId(null)}>取消</button>
+            <button type="button" className="danger-btn" disabled={recording} onClick={()=>{
+              onUpdate(profile=>{profile.layers=profile.layers?.filter(item=>item.id!==selected);});selectLayer('');
+            }}>确认删除</button>
+          </>:<button type="button" className="ghost-btn" disabled={recording} onClick={()=>setDeleteId(layer.id)}>删除配置层</button>}
+        </div>
+      </>}
+    </div>
+  </fieldset>;
 }

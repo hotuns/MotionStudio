@@ -28,9 +28,17 @@ export function MotionChoice({label,value,options,onChange,disabled,settingPath}
   return <SettingField label={label} path={settingPath} disabled={disabled}><div className={settingStyles.row}><SettingLabel label={label} htmlFor={id}/><select id={id} value={value} disabled={disabled} onChange={e=>onChange(e.target.value)}>{options.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></div></SettingField>;
 }
 const Choice=MotionChoice;
-export function FilterAxisChoice({profile,update,field,label}:Props&{field:'smooth_axis'|'euro_axis'|'idle_axis'|'snap_axis'|'brake_axis'|'script_axis';label:string}) {
+const filterAxes=[['both','水平与垂直'],['horizontal','仅水平（左右）'],['vertical','仅垂直（上下）']] as const;
+// Profiles store the component being corrected. The user picks the direction to straighten.
+const snapDirections={both:'水平与垂直',vertical:'水平优先',horizontal:'垂直优先'};
+const snapHints={
+  both:'接近水平时减少上下偏移，接近垂直时减少左右偏移。',
+  vertical:'水平移动时减少上下偏移，保留原本的左右移动。',
+  horizontal:'垂直移动时减少左右偏移，保留原本的上下移动。',
+};
+export function FilterAxisChoice({profile,update,field,label}:Props&{field:'smooth_axis'|'euro_axis'|'idle_axis'|'brake_axis'|'script_axis';label:string}) {
   return <MotionChoice label={label} settingPath={'gyro.motion.'+field} value={profile.gyro.motion[field]??'both'}
-    options={[['both','水平与垂直'],['horizontal','仅水平'],['vertical','仅垂直']]}
+    options={filterAxes}
     onChange={v=>mutate(update,field,v)}/>;
 }
 export function ControlInput({label,value,onChange}:{label:string;value:string|null;onChange:(v:string|null)=>void}) {
@@ -201,7 +209,7 @@ function ButtonStabilitySettings({profile,update}:Props) {
         {g.inputs.length<8&&<PadInputPicker label="添加触发按键" placeholder="添加触发按键" value="" groups={padChoices(undefined,g.inputs)}
           onChange={key=>{if(key&&!g.inputs.includes(key))set({inputs:[...g.inputs,key]});}}/>}
       </SettingField>
-      <Choice label="抑制作用轴" settingPath={path+'axis'} value={g.axis} options={[['both','水平与垂直'],['horizontal','仅水平'],['vertical','仅垂直']]} onChange={axis=>set({axis:axis as typeof g.axis})}/>
+      <Choice label="抑制作用轴" settingPath={path+'axis'} value={g.axis} options={filterAxes} onChange={axis=>set({axis:axis as typeof g.axis})}/>
       <Choice label="扰动触发时机" settingPath={[path+'press',path+'release']} value={g.press?(g.release?'both':'press'):'release'}
         options={[['both','按下和松开'],['press','仅按下'],['release','仅松开']]} onChange={v=>set({press:v!=='release',release:v!=='press'})}/>
       <Range label="扰动抑制强度" settingPath={path+'strength'} value={Math.round(g.strength*100)} min={0} max={100} step={1} unit="%" onChange={v=>set({strength:v/100})}/>
@@ -243,11 +251,19 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
   const response=gyro.jsm_response;
   const {enabled:preEnabled,window:nativeWindow,threshold:nativeThreshold,decay:nativeDecay}=nativeSmoothing(gyro);
   const oneEuro=jsm?(response?.one_euro??(m.smoothing==='one_euro')):m.smoothing==='one_euro';
+  const snapAxis=m.snap_axis??'both';
+  const [previewAxis,setPreviewAxis]=useState<'horizontal'|'vertical'>('horizontal');
+  const splitSmoothing=jsm&&preEnabled&&oneEuro&&(m.smooth_axis??'both')!==(m.euro_axis??'both');
+  // The preview uses a single isolated motion. Only include stages active on this axis.
+  const previewGyro=splitSmoothing?{...gyro,jsm_response:{...response,
+    smoothing_enabled:m.smooth_axis===undefined||m.smooth_axis==='both'||m.smooth_axis===previewAxis,
+    one_euro:m.euro_axis===undefined||m.euro_axis==='both'||m.euro_axis===previewAxis,
+  }}:gyro;
   const setResponse=(change:NonNullable<typeof response>)=>update(p=>{
     p.gyro.jsm_response={...p.gyro.jsm_response,...change};
   });
   const set = (key: string, value: unknown) => mutate(update, key, value);
-  const {curves, failed} = useStabilityPreview(gyro, deviceNoise);
+  const {curves, failed} = useStabilityPreview(previewGyro, deviceNoise);
   const chartColumns = settingStyles.columns;
   const graph = {gyro, curves, deviceNoise, onChange:(key:Parameters<typeof withStabilityValue>[1], value:number)=>
     update(p=>{p.gyro=withStabilityValue(p.gyro,key,value);})};
@@ -295,7 +311,16 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
           {jsm&&<ButtonStabilitySettings profile={profile} update={update}/>}
           <p className={styles.hint}>预览图按每 2 ms 采样模拟，用来对比慢转和快转时的平滑效果。</p>
         </div>
-        <StabilityCurve kind="smoothing" {...graph}/>
+        <div>
+          {splitSmoothing&&<div className={settingStyles.row}>
+            <span>预览方向</span>
+            <div className={styles.activationModes} role="group" aria-label="预览方向">
+              <button type="button" className="secondary-btn" aria-pressed={previewAxis==='horizontal'} onClick={()=>setPreviewAxis('horizontal')}>水平移动</button>
+              <button type="button" className="secondary-btn" aria-pressed={previewAxis==='vertical'} onClick={()=>setPreviewAxis('vertical')}>垂直移动</button>
+            </div>
+          </div>}
+          <StabilityCurve kind="smoothing" {...graph} gyro={previewGyro}/>
+        </div>
       </div>
     </SettingSection>
     <SettingSection id="motion-idle" title="死区与恢复" summary={jsm?<>{m.cutoff_dps} °/s</>:<>{gyro.noise_threshold} °/s · {m.recovery_ms} ms</>}>
@@ -327,12 +352,14 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
       </div>
       </div>}
     </SettingSection>
-    <SettingSection id="motion-direction-stability" title="方向稳定" summary={<>{m.angle_snap}°</>}>
+    <SettingSection id="motion-direction-stability" title="方向稳定" summary={m.angle_snap>0?<>{snapDirections[snapAxis]} · {m.angle_snap}°</>:'关闭'}>
       <div className={styles.stabilityGrid}>
       <div className={chartColumns}>
         <div>
-          <FilterAxisChoice profile={profile} update={update} field="snap_axis" label="吸附作用轴"/>
-          <Numbers sliders object={m} specs={[["angle_snap","水平／垂直吸附角",0,45,0.5,"°"]]} onChange={set}/>
+          <Choice label="吸附方向" settingPath="gyro.motion.snap_axis" value={snapAxis} options={Object.entries(snapDirections)}
+            onChange={axis=>set('snap_axis',axis)}/>
+          <p className={styles.hint}>{snapHints[snapAxis]}</p>
+          <Numbers sliders object={m} specs={[["angle_snap","体感吸附角度",0,45,0.5,"°"]]} onChange={set}/>
           <Toggle label="柔和进入角度吸附" value={m.angle_snap_ease} onChange={v=>set('angle_snap_ease',v)}/>
         </div>
           <StabilityCurve kind="snap" {...graph}/>

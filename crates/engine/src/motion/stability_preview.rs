@@ -4,7 +4,7 @@ use super::{
     AimSmoothing, MotionRuntime,
 };
 use crate::{
-    motion_config::Curve,
+    motion_config::{Curve, FilterAxis},
     profile::{Gyro, GyroAcceleration},
     timing::SampleTime,
 };
@@ -118,7 +118,7 @@ pub fn preview(gyro: &Gyro, sensor_noise: Option<f32>) -> Result<StabilityPrevie
         smoothing: smoothing(gyro),
         idle: idle(gyro, noise_floor),
         recovery: if gyro.uses_jsm_aim() { vec![] } else { recovery(gyro) },
-        snap: snap(&settings),
+        snap: snap(&settings, gyro.motion.snap_axis),
         brake: brake(&settings),
         drift: if gyro.uses_jsm_aim() { vec![] } else { drift(gyro.motion.drift_correction) },
         measured_noise: measured.is_some(),
@@ -213,13 +213,14 @@ fn recovery(gyro: &Gyro) -> Vec<Point> {
         .collect()
 }
 
-fn snap(settings: &cc::Settings) -> Vec<Point> {
+fn snap(settings: &cc::Settings, axis: FilterAxis) -> Vec<Point> {
     (0..=180)
         .map(|index| {
             let angle = index as f32 / 2.;
             let (sin, cos) = angle.to_radians().sin_cos();
-            let (x, y) = cc::angle_snap(settings, cos, sin);
-            [angle, angle, y.atan2(x).to_degrees().clamp(0., 90.)]
+            let snapped = cc::angle_snap(settings, cos, sin);
+            let out = axis.select(Vec2::new(cos, sin), snapped.into());
+            [angle, angle, out.y.atan2(out.x).to_degrees().clamp(0., 90.)]
         })
         .collect()
 }
@@ -291,6 +292,23 @@ fn drift(enabled: bool) -> Vec<Point> {
 mod tests {
     use super::*;
     use crate::motion_config::Smoothing;
+
+    #[test]
+    fn snap_preview_only_straightens_the_selected_direction() {
+        let mut gyro = Gyro::default();
+        gyro.motion.angle_snap = 15.;
+        gyro.motion.angle_snap_ease = false;
+        gyro.motion.snap_axis = FilterAxis::Vertical;
+        let horizontal = preview(&gyro, None).unwrap().snap;
+        assert_eq!(horizontal[20], [10., 10., 0.]);
+        assert!((80.0..81.0).contains(&horizontal[160][2]));
+
+        gyro.motion.snap_axis = FilterAxis::Horizontal;
+        let vertical = preview(&gyro, None).unwrap().snap;
+        assert!((vertical[160][2] - 90.).abs() < 0.001);
+        assert!((9.0..10.0).contains(&vertical[20][2]));
+        assert!((vertical[20][2] + horizontal[160][2] - 90.).abs() < 0.001);
+    }
 
     #[test]
     fn previews_follow_the_selected_stages_and_keep_the_reference() {

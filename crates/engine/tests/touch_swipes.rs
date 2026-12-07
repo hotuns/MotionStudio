@@ -13,6 +13,7 @@ fn profile() -> Profile {
         .zip(["key:W", "key:S", "key:A", "key:D"])
     {
         profile.actions.push(Action {
+            id: None,
             name: input.into(),
             input: input.into(),
             output: output.into(),

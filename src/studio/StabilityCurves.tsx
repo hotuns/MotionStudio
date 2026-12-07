@@ -43,6 +43,7 @@ function stabilityArgs(gyro: Gyro, deviceNoise?: number) {
         noise_gate: m.noise_gate,
         cutoff_dps: m.cutoff_dps,
         recovery_ms: m.recovery_ms,
+        snap_axis: m.snap_axis,
         angle_snap: m.angle_snap,
         angle_snap_ease: m.angle_snap_ease,
         brake_strength: m.brake_strength,
@@ -110,9 +111,12 @@ export function StabilityCurve({kind, curves, gyro, deviceNoise, onChange}: {
     case 'recovery':
       controls.push({...parameter('recovery_ms','离开死区后的恢复时间',m.recovery_ms,0,1000,1,' ms'),guideHeight:100});
       break;
-    case 'snap':
-      controls.push(parameter('angle_snap','水平／垂直吸附角',m.angle_snap,0,45,0.5,'°'));
+    case 'snap': {
+      const angle=parameter('angle_snap','体感吸附角度',m.angle_snap,0,45,0.5,'°');
+      // Correcting X straightens vertical movement, measured from the 90° end of this plot.
+      controls.push(m.snap_axis==='horizontal'?{...angle,offset:90,factor:-1,guideHeight:90}:angle);
       break;
+    }
     case 'brake':
       controls.push({...parameter('brake_threshold','刹车触发减速量',m.brake_threshold,0.01,1000,0.1,' °/s'),guideHeight:100},
         {...parameter('brake_strength','减速刹车强度',m.brake_strength,0,1,0.01,'','y'),offset:100,factor:-100});

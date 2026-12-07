@@ -42,7 +42,30 @@ function mergePatch(target:Record<string,unknown>,patch:Record<string,unknown>){
     else target[key]=structuredClone(value);
   }
 }
-export function newLayer():ProfileLayer{return {id:crypto.randomUUID(),name:t('新配置层'),input:'left_shoulder',activation_threshold:0.5,activation_hysteresis:0.1,settings:{},actions:[],disabled_inputs:[]};}
+export function newLayer():ProfileLayer{return {id:crypto.randomUUID(),name:t('新配置层'),input:'',activation_threshold:0.5,activation_hysteresis:0.1,settings:{},actions:[],disabled_inputs:[]};}
+
+// Shared with layers.rs. A single legacy chord remains an all-of expression.
+export const layerTerms=(layer:ProfileLayer)=>layer.input.split(/[+|]/).map(s=>s.trim()).filter(Boolean);
+export const layerAction=(profile:Profile,term:string)=>term.startsWith('action:')
+  ?profile.actions.find(action=>action.id===term.slice(7)):undefined;
+export const actionUsers=(profile:Profile,action:Action)=>action.id
+  ?(profile.layers??[]).filter(layer=>layerTerms(layer).includes('action:'+action.id)):[];
+export const invalidLayer=(profile:Profile,layer:ProfileLayer)=>!layer.name.trim()||!layer.input||
+  layerTerms(layer).some(term=>term.startsWith('action:')&&!layerAction(profile,term));
+
+export type LayerChange={path:string;before:unknown;after:unknown};
+export function layerChanges(base:Profile,layer:ProfileLayer):LayerChange[]{
+  const changes:LayerChange[]=[];
+  const visit=(path:string,before:unknown,patch:unknown)=>{
+    if(object(patch)&&patch.clear!==true){
+      for(const [key,value] of Object.entries(patch)){
+        visit(path?path+'.'+key:key,object(before)?before[key]:undefined,value);
+      }
+    }else changes.push({path,before,after:object(patch)?null:patch});
+  };
+  visit('',base,layer.settings);
+  return changes;
+}
 
 export type LayerConflict={source:string;action:Action;kind:'replaces'|'disabled'|'overridden'};
 // Input identity matches Rust layers::input_key. Every trigger on that input
@@ -72,6 +95,21 @@ export function layerSettingOverridden(layer: ProfileLayer, path: string): boole
     value = value[key];
   }
   return value !== undefined;
+}
+
+// Keep the same linked controls as the main profile editor. Restoring only
+// half a mode, curve or activation choice can produce an invalid profile.
+const linkedSettings=[
+  ['gyro.activation','gyro.activation_mode','gyro.pause_input'],
+  ['gyro.motion.mode','gyro.output','gyro.motion.edge.mode'],
+  ['gyro.acceleration.curve','gyro.acceleration.bezier_points'],
+  ['enabled','only','rotate_only','stick_aim'].map(key=>'gyro.motion.flick.'+key),
+  ['enabled','model','bezier_points','points'].map(key=>'gyro.right_stick_curve.'+key),
+  ['stick_mouse.response_model','stick_mouse.response_bezier','stick_mouse.response_points'],
+  ...['left','right'].map(side=>['mode','points','bezier'].map(key=>'stick_curves.'+side+'.'+key))
+];
+export function linkedOverrides(layer:ProfileLayer,path:string){
+  return (linkedSettings.find(group=>group.includes(path))??[path]).filter(key=>layerSettingOverridden(layer,key));
 }
 
 // Delete the patch itself. Assigning the base value would leave an override

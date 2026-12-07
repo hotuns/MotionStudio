@@ -2,6 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {isSensorOutput} from '../sensor-passthrough';
 import {chordParts,outputLabel,type Action,type Device,type GamepadBinding,type Profile,type Status} from '../types';
 import {t} from '../i18n';
+import {actionUsers} from '../layers';
 import {useControllerLayout} from './ControllerLayoutPicker';
 import {controllerInputLabel} from './controller-layout';
 import {triggerNames} from './BindingFields';
@@ -150,9 +151,10 @@ export function ActionMappings({view, profile, baseProfile, layerId='', onEditBa
     else if(entry.kind==='gamepad')editGamepad(entry.value,entry.index);
     else setExtra({action:entry,index:entry.index});
   }
-  const rowActions = (key: string, name: string, edit: ()=>void, remove: ()=>void) =>
+  const rowActions = (key: string, name: string, edit: ()=>void, remove: ()=>void, usedBy?:string) =>
     <div className={styles.rowActions}>{removing===key ? <>
-      <button type="button" className={styles.deleteButton} disabled={blocked||!!capture} onClick={()=>{remove();setRemoving(null);}}>确认删除</button>
+      {!usedBy&&
+        <button type="button" className={styles.deleteButton} disabled={blocked||!!capture} onClick={()=>{remove();setRemoving(null);}}>确认删除</button>}
       <button type="button" onClick={()=>setRemoving(null)}>取消</button>
     </> : <>
       <button type="button" disabled={blocked||!!capture} aria-label={'设置 '+name} onClick={edit}>设置</button>
@@ -182,11 +184,15 @@ export function ActionMappings({view, profile, baseProfile, layerId='', onEditBa
       </tr>;
     }
     const {value,kind} = action;
-    if (kind === 'binding') return <tr key={'binding:'+index} data-selected={selected === index}>
+    if (kind === 'binding') {
+      const usedBy=layerId?'':actionUsers(overviewBase,value).map(item=>item.name).join(' / ');
+      return <tr key={'binding:'+index} data-selected={selected === index}>
       <td><div className={styles.actionName}>
         <button type="button" translate="no" disabled={locked} onClick={() => edit(index)}>{value.name}</button>
         {value.turbo_ms!=null&&<span className={styles.triggerBadge}>连发</span>}
         {value.toggle&&<span className={styles.triggerBadge}>输出保持</span>}
+        {usedBy&&<span className={styles.triggerBadge}>{t('触发层 · {0}').replace('{0}',usedBy)}</span>}
+        {usedBy&&removing==='binding:'+index&&<small role="status">{t('请先在管理配置层中更换「{0}」的触发条件。').replace('{0}',usedBy)}</small>}
       </div></td>
       <td><button type="button" className={styles.bindingButton} disabled={locked} aria-label={'录入键鼠 ' + value.name}
         onClick={() => { setSelected(index); onCapture('key', index); }}><kbd>{output}</kbd>{value.repeat_ms!=null&&<small> · 每 {value.repeat_ms} ms</small>}</button></td>
@@ -200,8 +206,9 @@ export function ActionMappings({view, profile, baseProfile, layerId='', onEditBa
         onUpdate(draft=>{draft.actions.splice(index,1);});
         onCancelCapture();
         setSelected(null);
-      })}</td>
+      },usedBy)}</td>
     </tr>;
+    }
 
     const open = () => setExtra({action,index});
     return <tr key={kind+':'+index}>

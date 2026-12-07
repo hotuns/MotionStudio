@@ -8,6 +8,8 @@ use serde_json::{Map, Value};
 pub struct Layer {
     pub id: String,
     pub name: String,
+    /// '+' requires all terms, '|' accepts any. Terms are physical inputs
+    /// or action:<stable base action id>. Legacy chord strings stay valid.
     pub input: String,
     #[serde(default)]
     pub activation_mode: LayerMode,
@@ -34,7 +36,7 @@ pub enum LayerMode {
 
 #[derive(Default)]
 struct LayerState {
-    pressed: bool,
+    held: u8,
     blocked: bool,
     latch: flexinput_engine::eval::SwitchLatch,
 }
@@ -43,35 +45,72 @@ struct LayerState {
 #[derive(Default)]
 pub struct LayerActivation {
     states: Vec<LayerState>,
+    actions: crate::engine::layer_actions::LayerActions,
 }
 impl LayerActivation {
+    pub fn has_action_conditions(&self) -> bool {
+        !self.actions.is_empty()
+    }
+
     pub fn sample(
         &mut self,
         profile: &Profile,
         allow_edges: bool,
+        value: impl FnMut(&str, bool) -> f32,
+    ) -> Vec<usize> {
+        self.sample_at(profile, allow_edges, 0, value)
+    }
+
+    /// Called once for each FIFO control edge and through the drained input
+    /// watermark. The host replaces the activation state on profile changes.
+    pub fn sample_at(
+        &mut self,
+        profile: &Profile,
+        allow_edges: bool,
+        now_ns: u64,
         mut value: impl FnMut(&str, bool) -> f32,
     ) -> Vec<usize> {
-        self.states
-            .resize_with(profile.layers.len(), Default::default);
+        if self.states.len() != profile.layers.len() {
+            self.states.resize_with(profile.layers.len(), Default::default);
+            self.actions = crate::engine::layer_actions::LayerActions::new(profile);
+        }
+        if !self.actions.is_empty() {
+            self.actions.sample(now_ns, allow_edges, |input| value(input, false));
+        }
         let reset = profile.layer_reset_input.as_ref().is_some_and(|input| {
             crate::bindings::input_chord(input)
                 .is_some_and(|parts| parts.iter().all(|p| value(p, false) > 0.5))
         });
-        let mut active = Vec::with_capacity(profile.layers.len());
+        let mut active = Vec::new();
         for (index, (layer, state)) in profile.layers.iter().zip(&mut self.states).enumerate() {
-            let threshold = layer.activation_threshold
-                - if state.pressed {
-                    layer.activation_hysteresis
+            // Update every term even when one already decides the result.
+            // Each analog input has its own press/release band.
+            let any = layer.input.contains('|');
+            let previous = state.held;
+            let mut held = 0u8;
+            let mut members = 0u8;
+            let mut fresh = 0u8;
+            for (i, part) in layer.input.split(['+', '|']).map(str::trim)
+                .take(crate::bindings::MAX_CHORD).enumerate()
+            {
+                let bit = 1u8 << i;
+                members |= bit;
+                let (down, pulse) = if let Some(id) = part.strip_prefix("action:") {
+                    self.actions.level(id)
                 } else {
-                    0.0
+                    let was_down = previous & bit != 0;
+                    let release = if was_down { layer.activation_hysteresis } else { 0. };
+                    (value(part, was_down) > layer.activation_threshold - release, false)
                 };
-            let pressed = crate::bindings::input_chord(&layer.input)
-                .is_some_and(|parts| parts.iter().all(|p| value(p, state.pressed) > threshold));
+                if down { held |= bit; }
+                if pulse { fresh |= bit; }
+            }
+            state.held = held;
+            let pressed = if any { held != 0 } else { held == members };
             let exit = layer.exit_input.as_ref().is_some_and(|input| {
                 crate::bindings::input_chord(input)
                     .is_some_and(|parts| parts.iter().all(|p| value(p, false) > 0.5))
             });
-            state.pressed = pressed;
             if reset || exit || (!allow_edges && layer.activation_mode == LayerMode::Toggle) {
                 state.latch = Default::default();
                 state.blocked = pressed;
@@ -84,7 +123,12 @@ impl LayerActivation {
             } else {
                 match layer.activation_mode {
                     LayerMode::Hold => pressed,
-                    LayerMode::Toggle => state.latch.sample(pressed),
+                    LayerMode::Toggle => {
+                        if fresh != 0 && (!any || held & !fresh == 0) {
+                            state.latch.sample(false);
+                        }
+                        state.latch.sample(pressed)
+                    }
                 }
             };
             if on {
@@ -93,6 +137,25 @@ impl LayerActivation {
         }
         active
     }
+}
+pub(crate) fn valid_action_id(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
+fn validate_conditions(layer: &Layer, base: &Profile) -> Result<()> {
+    let any = layer.input.contains('|');
+    let parts = crate::bindings::unique_parts(&layer.input, if any { '|' } else { '+' })
+        .context("配置层启用输入无效")?;
+    ensure!(any || crate::bindings::compatible_inputs(&parts), "配置层启用输入无效");
+    for item in parts {
+        if let Some(id) = item.strip_prefix("action:") {
+            ensure!(valid_action_id(id) && base.actions.iter().any(|a| a.id.as_deref() == Some(id)),
+                "配置层「{}」引用的游戏动作不存在，请重新选择触发条件", layer.name);
+        } else {
+            ensure!(crate::profile::input_pin(item).is_some(), "配置层启用输入无效");
+        }
+    }
+    Ok(())
 }
 fn default_threshold() -> f32 {
     0.5
@@ -220,10 +283,7 @@ pub fn validate(base: &Profile) -> Result<()> {
             !layer.name.trim().is_empty() && layer.name.chars().count() <= 60,
             "配置层名称需为 1–60 个字符"
         );
-        ensure!(
-            crate::bindings::input_chord(&layer.input).is_some(),
-            "配置层启用输入无效"
-        );
+        validate_conditions(layer, base)?;
         ensure!(
             layer.settings.keys().all(|k| matches!(
                 k.as_str(),

@@ -3,7 +3,7 @@ pub const MAX_CHORD: usize = 4;
 fn parts(value: &str) -> Option<Vec<&str>> {
     unique_parts(value, '+')
 }
-fn unique_parts(value: &str, separator: char) -> Option<Vec<&str>> {
+pub(crate) fn unique_parts(value: &str, separator: char) -> Option<Vec<&str>> {
     let values: Vec<_> = value.split(separator).map(str::trim).collect();
     if values.is_empty()
         || values.len() > MAX_CHORD
@@ -31,6 +31,9 @@ pub fn input_chord(value: &str) -> Option<Vec<&str>> {
     if p.iter().any(|v| crate::profile::input_pin(v).is_none()) {
         return None;
     }
+    compatible_inputs(&p).then_some(p)
+}
+pub(crate) fn compatible_inputs(p: &[&str]) -> bool {
     for pair in [
         ["left_stick_up", "left_stick_down"],
         ["left_stick_left", "left_stick_right"],
@@ -40,17 +43,17 @@ pub fn input_chord(value: &str) -> Option<Vec<&str>> {
         ["dpad_left", "dpad_right"],
     ] {
         if pair.iter().all(|v| p.contains(v)) {
-            return None;
+            return false;
         }
     }
     // The whole outer ring can be held together with its active sector.
     for zones in &crate::profile::STICK_ZONE_PINS {
         let sectors = zones[2..].iter().filter(|pin| p.contains(pin)).count();
         if sectors > 1 || (p.contains(&zones[0]) && (sectors > 0 || p.contains(&zones[1]))) {
-            return None;
+            return false;
         }
     }
-    Some(p)
+    true
 }
 pub fn valid_button(value: &str) -> bool {
     value

@@ -53,7 +53,7 @@ export const settingsCatalog: SettingTarget[] = [
   ...group('motion','motion-idle','gyro.',[['noise_threshold','静止抑制']]),
   ...group('motion','motion-idle','gyro.motion.',[['noise_gate','实测噪声抑制宽度'], ['cutoff_dps','死区'], ['recovery_ms','离开死区后的恢复时间']]),
   ...group('motion','motion-brake','gyro.motion.',[['brake_strength','减速刹车强度'], ['brake_threshold','刹车触发减速量']]),
-  ...group('motion','motion-direction-stability','gyro.motion.',[['angle_snap','水平／垂直吸附角'], ['angle_snap_ease','柔和进入角度吸附'], ['snap_axis','吸附作用轴']]),
+  ...group('motion','motion-direction-stability','gyro.motion.',[['angle_snap','体感吸附角度','水平／垂直吸附角'], ['angle_snap_ease','柔和进入角度吸附'], ['snap_axis','吸附方向','吸附作用轴 水平优先 垂直优先']]),
   ...group('motion','motion-drift','gyro.motion.',[['drift_correction','使用重力修正姿态漂移']]),
   ...group('motion','motion-smoothing','gyro.motion.',[['smooth_axis','平滑作用轴'],['euro_axis','One Euro 作用轴'],['button_stability.inputs','触发按键','按键扰动抑制']]),
   ...group('motion','motion-smoothing','gyro.jsm_response.',[['smoothing_enabled','防抖预设','轻微 均衡 更稳 自定义']]),

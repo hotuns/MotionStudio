@@ -116,7 +116,7 @@ export function OptionDialog({title, description, ...list}: OptionListProps & {t
   </Dialog>, document.body);
 }
 
-export function OptionPicker({label, value, groups, onChange, disabled, placeholder = '选择选项', className}: {
+export function OptionPicker({label, value, groups, onChange, disabled, placeholder = '选择选项', className, layout}: {
   label: string;
   value: string | null;
   groups: PickerGroup[];
@@ -124,6 +124,7 @@ export function OptionPicker({label, value, groups, onChange, disabled, placehol
   disabled?: boolean;
   placeholder?: string;
   className?: string;
+  layout?: OptionListProps['layout'];
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -141,7 +142,7 @@ export function OptionPicker({label, value, groups, onChange, disabled, placehol
       disabled={disabled} onClick={() => setOpen(true)}>
       <span id={valueId} title={shown} translate="no">{shown}</span><StudioIcon name="search" size={14}/>
     </button>
-    {open && <OptionDialog title={label} value={value} groups={groups} onClose={close} onChoose={next => {
+    {open && <OptionDialog title={label} layout={layout} value={value} groups={groups} onClose={close} onChoose={next => {
       if (!trigger.current?.matches(':disabled')) onChange(next);
       close();
     }}/>}

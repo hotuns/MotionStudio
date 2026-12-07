@@ -1,4 +1,5 @@
 mod handoff;
+pub(crate) mod layer_actions;
 pub(crate) mod jsm;
 mod gamepad_motion;
 pub use handoff::PressHandoff;
@@ -510,26 +511,14 @@ impl ControlGraph {
     }
 }
 
-fn controls(profile: &Profile, actions: &[Action]) -> (ControlGraph, Vec<PressCompetition>) {
-    let pins: Vec<String> = BUTTON_PINS
+fn press_competitions(actions: &[Action], chords: &[Vec<&str>]) -> Vec<PressCompetition> {
+    actions
         .iter()
-        .chain(AXES)
-        .chain(DIRECTIONS)
-        .chain(STICK_ZONE_PINS.iter().flatten())
-        .chain(crate::profile::TOUCH_PINS)
-        .chain(&crate::touchpad::SWIPE_PINS)
-        .chain(&TRIGGER_STAGE_PINS)
-        .map(|p| p.to_string())
-        .collect();
-    let mut nodes = vec![source(pins.clone(), 0.)];
-    let chords: Vec<_> = actions.iter().map(action_condition).collect();
-    let competitions = actions
-        .iter()
-        .zip(&chords)
+        .zip(chords)
         .map(|(action, chord)| {
             let analog = analog_condition(chord);
             let mut competition = PressCompetition::default();
-            for (other, _) in actions.iter().zip(&chords).filter(|(other, inputs)| {
+            for (other, _) in actions.iter().zip(chords).filter(|(other, inputs)| {
                 *inputs == chord
                     && (!analog || action.threshold == other.threshold)
                     && (std::ptr::eq(action, *other)
@@ -554,7 +543,23 @@ fn controls(profile: &Profile, actions: &[Action]) -> (ControlGraph, Vec<PressCo
             }
             competition
         })
+        .collect()
+}
+
+fn controls(profile: &Profile, actions: &[Action]) -> (ControlGraph, Vec<PressCompetition>) {
+    let pins: Vec<String> = BUTTON_PINS
+        .iter()
+        .chain(AXES)
+        .chain(DIRECTIONS)
+        .chain(STICK_ZONE_PINS.iter().flatten())
+        .chain(crate::profile::TOUCH_PINS)
+        .chain(&crate::touchpad::SWIPE_PINS)
+        .chain(&TRIGGER_STAGE_PINS)
+        .map(|p| p.to_string())
         .collect();
+    let mut nodes = vec![source(pins.clone(), 0.)];
+    let chords: Vec<_> = actions.iter().map(action_condition).collect();
+    let competitions = press_competitions(actions, &chords);
     let conditions: Vec<_> = actions
         .iter()
         .zip(&chords)
@@ -753,6 +758,94 @@ struct ActionState {
     blocked: bool,
     pending_scroll: [i32; 2],
 }
+impl ActionState {
+    // Both output bindings and layer observers use exactly the same recognizer.
+    fn recognize(
+        &mut self,
+        action: &Action,
+        condition: bool,
+        raw: bool,
+        disposition: crate::chord_wait::Disposition,
+        allow_toggle: bool,
+        now_ns: u64,
+    ) -> bool {
+        if disposition.consumed {
+            self.gate = Default::default();
+            self.hold_back = Default::default();
+            self.latch = Default::default();
+            self.latch_serial = 0;
+            self.turbo_gate = Default::default();
+            self.reason = "consumed";
+            // Suppress this release, but clear the baseline immediately.
+            // FIFO release/repress edges need not have an idle tick between them.
+            self.blocked = raw;
+            self.active = false;
+            self.repeat_armed = false;
+            self.pending_scroll = [0; 2];
+            self.raw = raw;
+            return false;
+        }
+        let immediate =
+            !action.toggle && action.trigger == Trigger::Down && self.competition.is_empty();
+        if !immediate && raw && (!allow_toggle || !condition) {
+            self.blocked = true;
+        }
+        let active = if self.blocked {
+            if !raw {
+                self.blocked = false;
+                self.gate = Default::default();
+                self.latch_serial = 0;
+            }
+            false
+        } else {
+            self.gate.sample_at(
+                condition,
+                action.trigger.as_str(),
+                action.trigger_ms,
+                action.toggle || action.sustain,
+                if action.toggle { None } else { action.turbo_ms },
+                self.competition,
+                now_ns,
+            )
+        };
+        let active = self.hold_back.sample_at(active, disposition.waiting, now_ns);
+        let active = if action.toggle {
+            let serial = self.gate.activation_serial();
+            if allow_toggle && active && serial != self.latch_serial {
+                self.latch.sample(false);
+                self.latch.sample(true);
+                self.latch_serial = serial;
+            }
+            let latched = self.latch.active();
+            self.turbo_gate.sample_at(
+                latched,
+                "down",
+                action.trigger_ms,
+                true,
+                action.turbo_ms,
+                PressCompetition::default(),
+                now_ns,
+            )
+        } else {
+            active
+        };
+        self.reason = if self.blocked {
+            "blocked"
+        } else if disposition.waiting {
+            "waiting_chord"
+        } else if action.toggle && self.latch.active() {
+            "latched"
+        } else if active {
+            "active"
+        } else {
+            self.gate
+                .pending_reason(self.competition)
+                .unwrap_or("idle")
+        };
+        active
+    }
+}
+
 struct PendingTurn {
     degrees: f32,
     seconds: f32,
@@ -1546,6 +1639,10 @@ impl Engine {
             .and_then(|pin| self.signals.get_pin(SOURCE, pin))
             .map_or(0.0, |signal| signal.as_float())
     }
+    pub fn layer_time_ns(&self) -> u64 {
+        self.action_time_ns
+    }
+
     /// Hold modifiers use physical values and base ring geometry. A layer may
     /// change filtering, deadzones or rings without changing its own trigger.
     pub fn layer_input_value(&self, input: &str, base: &Profile, _active: bool) -> f32 {
@@ -1704,83 +1801,7 @@ impl Engine {
             let pins = &self.action_pins[i];
             let condition = get(&pins.condition) && !disposition.rejected;
             let raw = get(&pins.raw);
-            if disposition.consumed {
-                state.gate = Default::default();
-                state.hold_back = Default::default();
-                state.latch = Default::default();
-                state.latch_serial = 0;
-                state.turbo_gate = Default::default();
-                state.reason = "consumed";
-                // Suppress this release, but clear the baseline immediately.
-                // FIFO release/repress edges need not have an idle tick between them.
-                state.blocked = raw;
-                state.active = false;
-                state.repeat_armed = false;
-                state.pending_scroll = [0; 2];
-                state.raw = raw;
-                continue;
-            }
-            let immediate =
-                !action.toggle && action.trigger == Trigger::Down && state.competition.is_empty();
-            if !immediate && raw && (!allow_toggle || !condition) {
-                state.blocked = true;
-            }
-            let active = if state.blocked {
-                if !raw {
-                    state.blocked = false;
-                    state.gate = Default::default();
-                    state.latch_serial = 0;
-                }
-                false
-            } else {
-                state.gate.sample_at(
-                    condition,
-                    action.trigger.as_str(),
-                    action.trigger_ms,
-                    action.toggle || action.sustain,
-                    if action.toggle { None } else { action.turbo_ms },
-                    state.competition,
-                    self.action_time_ns,
-                )
-            };
-            let active =
-                state
-                    .hold_back
-                    .sample_at(active, disposition.waiting, self.action_time_ns);
-            let active = if action.toggle {
-                let serial = state.gate.activation_serial();
-                if allow_toggle && active && serial != state.latch_serial {
-                    state.latch.sample(false);
-                    state.latch.sample(true);
-                    state.latch_serial = serial;
-                }
-                let latched = state.latch.active();
-                state.turbo_gate.sample_at(
-                    latched,
-                    "down",
-                    action.trigger_ms,
-                    true,
-                    action.turbo_ms,
-                    PressCompetition::default(),
-                    self.action_time_ns,
-                )
-            } else {
-                active
-            };
-            state.reason = if state.blocked {
-                "blocked"
-            } else if disposition.waiting {
-                "waiting_chord"
-            } else if action.toggle && state.latch.active() {
-                "latched"
-            } else if active {
-                "active"
-            } else {
-                state
-                    .gate
-                    .pending_reason(state.competition)
-                    .unwrap_or("idle")
-            };
+            let active = state.recognize(action, condition, raw, disposition, allow_toggle, self.action_time_ns);
             if active {
                 pins.hold(&mut self.physical_pad, &mut self.controls_held);
             }

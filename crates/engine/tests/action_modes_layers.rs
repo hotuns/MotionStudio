@@ -10,6 +10,7 @@ fn profile() -> motion_core::profile::Profile {
 }
 fn action(mode: Trigger) -> Action {
     Action {
+        id: None,
         name: "test".into(),
         input: "south".into(),
         output: "key:SPACE".into(),

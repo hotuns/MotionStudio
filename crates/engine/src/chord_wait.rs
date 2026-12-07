@@ -113,7 +113,7 @@ impl ChordWait {
         *self = next;
     }
 
-    pub fn sample(&mut self, now_ns: u64, allow_press: bool, value: impl Fn(&str) -> f32) {
+    pub fn sample(&mut self, now_ns: u64, allow_press: bool, mut value: impl FnMut(&str) -> f32) {
         for chord in &mut self.chords {
             if chord.clear_next {
                 chord.phase = Phase::Idle;

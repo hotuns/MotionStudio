@@ -7,7 +7,7 @@ use std::{
 };
 
 // v42 adds independent gyro and thumb game-response routing to strict profiles.
-pub const PROTOCOL_VERSION: u32 = 43;
+pub const PROTOCOL_VERSION: u32 = 44;
 pub const MAX_MESSAGE: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
