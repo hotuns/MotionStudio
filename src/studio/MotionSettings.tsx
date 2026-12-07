@@ -1,18 +1,17 @@
 import {isSensorOutput,sensorOutputLabel} from '../sensor-passthrough';
 import {memo} from 'react';
 import {Range, Toggle} from './Controls';
-import {applyJsmResponse,isJsmResponse,nativeSmoothing,usesJsmAim} from '../motion-presets';
+import {usesJsmAim} from '../motion-presets';
 import type {ImuFilter, FilterStatus, Gyro, Profile} from '../types';
 import {useLanguage} from '../i18n';
 import styles from './MotionControls.module.css';
-import {FilterAxisChoice, MotionBehavior, AccelerationSettings, StabilitySettings, MotionChoice, MotionOutputChoice, MotionOutputSettings} from './AdvancedMotion';
+import {FilterAxisChoice, MotionControlSettings, MotionBehavior, AccelerationSettings, StabilitySettings, MotionChoice, MotionOutputChoice, MotionCalibrationSettings} from './AdvancedMotion';
 import {CustomFilters} from './CustomFilters';
 import {gyroInputs} from '../types';
 import {GyroBindingInput} from './GyroBindingInput';
 import {SettingField, SettingLabel, SettingSection, settingStyles} from './SettingLayout';
 
 type Update=(update:(profile:Profile)=>void)=>void;
-const smoothingPresets=[['线性',0],['均衡',16],['更稳',32]] as const;
 
 export type MotionSettingsInputs = {
   split:boolean;
@@ -27,9 +26,9 @@ export type MotionSettingsInputs = {
 };
 
 export const MotionSettings = memo(function MotionSettings({profile,profileId,update,split,missingImu,
-  bindingLocked,onOpenDevice,onPreviewOutput,filtersRunning,filterStatuses,onMotionAction,deviceNoise,vigemGamepad,
+  bindingLocked,onOpenDevice,onPreviewOutput,filtersRunning,filterStatuses,onMotionAction,deviceNoise,
   canMeasure,onOpenCalibration}: MotionSettingsInputs & {
-  profile:Profile; profileId:string; update:Update; vigemGamepad:boolean; canMeasure:boolean; onOpenCalibration:()=>void;
+  profile:Profile; profileId:string; update:Update; canMeasure:boolean; onOpenCalibration:()=>void;
 }) {
   useLanguage();
   const gyro=profile.gyro;
@@ -43,10 +42,7 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
   });
   const activation=gyro.activation==='always'?'always':gyro.activation_mode;
   const passTouch=profile.virtual_gamepad==='dualsense' && !!profile.touchpad?.passthrough;
-  const smooth=nativeSmoothing(gyro);
-  const preset=smoothingPresets.find(([,ms])=>ms===0?isJsmResponse(gyro):jsm
-    ?smooth.enabled&&smooth.window===ms&&smooth.threshold===60&&!smooth.decay&&!smooth.oneEuro
-    :gyro.motion.smoothing==='ema'&&gyro.smoothing_ms===ms);
+  const steering=gyro.motion.mode==='steering';
 
   return <div className={settingStyles.page}>
     <section className={styles.gyroHeader} data-enabled={gyro.enabled} data-setting-section="motion-main" aria-label="体感设置">
@@ -54,12 +50,13 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
         <Toggle label="启用体感" value={gyro.enabled} disabled={bindingLocked} onChange={value=>setGyro('enabled',value)}
           help={passthrough?'开启后按所选方式，把校准后的体感数据直接传给虚拟手柄。':undefined}/>
       </div>
-      <MotionOutputChoice profile={profile} update={update} vigemGamepad={vigemGamepad} disabled={bindingLocked}/>
+      <MotionOutputChoice profile={profile} update={update} disabled={bindingLocked}/>
       <button type="button" className="secondary-btn" onClick={passthrough?onOpenDevice:onPreviewOutput}>
         {passthrough?'打开设备校准':'查看输出预览'}
       </button>
     </section>
     {gyro.enabled&&<>
+      {!passthrough&&<MotionControlSettings profile={profile} update={update}/>}
       <SettingSection id="motion-activation" title="开启和暂停" defaultOpen
         summary={activation==='always'?'始终开启':activation==='hold'?'按住开启':'按一下切换开关'}>
         <SettingField label="开启和暂停" path={['gyro.activation','gyro.activation_mode','gyro.pause_input']} disabled={bindingLocked}>
@@ -101,22 +98,13 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
         {(activation!=='always'||gyro.pause_input)&&<Range label="扳机与摇杆阈值" value={gyro.activation_threshold}
           min={0} max={0.95} step={0.05} onChange={value=>setGyro('activation_threshold',value)}/>}
       </SettingSection>
-      {!passthrough&&<SettingSection id="motion-sensitivity" title="灵敏度与防抖" defaultOpen summary={<>{gyro.sensitivity}×</>}>
+      {!passthrough&&gyro.motion.mode!=='stick_rotation'&&<SettingSection id="motion-sensitivity" title="灵敏度" defaultOpen summary={<>{gyro.sensitivity}×</>}>
         <div className={settingStyles.fieldGrid}>
           <Range label="体感灵敏度" value={gyro.sensitivity} min={0.1} max={10} step={0.1} unit="×"
             onChange={value=>setGyro('sensitivity',value)} help="转得太慢就调高，容易转过头就调低。"/>
-          <Range label="垂直灵敏度比例" value={gyro.vertical_ratio} min={0.1} max={2} step={0.05} unit="×"
-            onChange={value=>setGyro('vertical_ratio',value)}/>
+          {(!steering||!gyro.motion.steering_exclude_y)&&<Range label="垂直灵敏度比例" value={gyro.vertical_ratio} min={0.1} max={2} step={0.05} unit="×"
+            onChange={value=>setGyro('vertical_ratio',value)}/>}
         </div>
-        <FilterAxisChoice profile={profile} update={update} field={!jsm&&gyro.motion.smoothing==='one_euro'?'euro_axis':'smooth_axis'} label="平滑作用轴"/>
-        <SettingField label="防抖预设"><div className={settingStyles.row}><SettingLabel label="防抖预设" help="线性预设：关闭所有平滑、防抖、吸附和刹车，体感直接跟手。"/><div className={styles.activationModes} role="group" aria-label="防抖预设">
-          {smoothingPresets.map(([label,ms])=><button key={ms} type="button" className="secondary-btn" aria-pressed={preset?.[1]===ms}
-            onClick={()=>update(draft=>{
-              if(ms===0)applyJsmResponse(draft.gyro);
-              else if(jsm)draft.gyro.jsm_response={...draft.gyro.jsm_response,smoothing_enabled:true,smooth_time_ms:ms,smooth_threshold_dps:60,decay_smoothing:false,one_euro:false};
-              else {draft.gyro.motion.smoothing='ema';draft.gyro.smoothing_ms=ms;}
-            })}>{label}</button>)}
-        </div></div></SettingField>
         {jsm&&gyro.motion.edge.mode!=='off'&&
           <p className={settingStyles.notice}>此配置的边缘自动转身只在旧版角速度瞄准下生效。</p>}
       </SettingSection>}
@@ -128,17 +116,17 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
       {missingImu&&<p className={settingStyles.notice}>传感器直通需要手柄同时提供陀螺仪和加速度计数据。</p>}
       <SampleClock value={gyro.timestamp_source} onChange={value=>setGyro('timestamp_source',value)}/>
     </SettingSection>}
-    <MotionOutputSettings profile={profile} update={update} tab="motion" vigemGamepad={vigemGamepad}
+    {gyro.enabled&&!passthrough&&<>
+        {!steering&&<AccelerationSettings profile={profile} update={update}/>}
+        <StabilitySettings profile={profile} update={update} onOpenDevice={onOpenDevice} deviceNoise={deviceNoise}/>
+        <MotionBehavior profile={profile} update={update}/>
+    </>}
+    <MotionCalibrationSettings profile={profile} update={update}
       canMeasure={canMeasure} onOpenCalibration={onOpenCalibration}/>
     {gyro.enabled&&<>
-      {!passthrough&&<>
-        <StabilitySettings profile={profile} update={update} onOpenDevice={onOpenDevice} deviceNoise={deviceNoise}/>
-        <AccelerationSettings profile={profile} update={update}/>
-        <MotionBehavior profile={profile} update={update}/>
-      </>}
       <SettingSection key={passthrough?'ds4':'aim'} id={passthrough?'motion-ds4-filters':'motion-filters'}
-        title={passthrough?'直通滤波':'采样与扩展滤波'} defaultOpen={passthrough} lazy={!passthrough}
-        summary={!passthrough&&<>{gyro.motion.custom_filters?.length??0} 个滤波器</>}>
+        title={passthrough?'直通滤波':'采样与自定义滤波'} defaultOpen={passthrough} lazy={!passthrough}
+        summary={!passthrough&&<>{gyro.motion.custom_filters?.filter(filter=>!steering||filter.stage==='raw_gyro').length??0} 个滤波器</>}>
         {passthrough?<>
           <p className={styles.hint}>数据发给虚拟手柄前，可以先对陀螺仪做平滑或降噪；加速度计保持设备校准结果。</p>
           <div className={settingStyles.fieldGrid}>
@@ -156,9 +144,9 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
         {jsm&&<Toggle label="自动校准陀螺仪偏移" value={gyro.jsm_response?.auto_calibrate_gyro??false}
           onChange={v=>update(p=>{p.gyro.jsm_response={...p.gyro.jsm_response,auto_calibrate_gyro:v};})}
           help="手柄静止时自动修正残留漂移（默认关闭）。"/>}
-        {!passthrough&&<FilterAxisChoice profile={profile} update={update} field="script_axis" label="屏幕坐标脚本作用轴"/>}
+        {!passthrough&&!steering&&<FilterAxisChoice profile={profile} update={update} field="script_axis" label="屏幕坐标脚本作用轴"/>}
         <SettingField label="自定义滤波" path="gyro.motion.custom_filters"><SettingLabel label="自定义滤波"/>
-          <CustomFilters key={profileId} profile={profile} update={update} embedded rawGyroOnly={passthrough}
+          <CustomFilters key={profileId} profile={profile} update={update} embedded rawGyroOnly={passthrough||steering}
             running={(!passthrough||!!sensorFilter?.use_custom_filters)&&filtersRunning}
             statuses={filterStatuses}
             onReset={()=>onMotionAction('reset_filters')}/>

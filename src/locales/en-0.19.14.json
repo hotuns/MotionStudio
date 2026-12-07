@@ -117,8 +117,6 @@
   "反转触摸板滚动方向，变成像手机触屏一样手指往哪推、页面往哪走。": "Reverse touchpad scrolling so content follows your fingers. Choose whichever direction feels natural.",
   "软件每秒读取和处理输入的次数（Hz）。调高响应更及时但 CPU 占用略增；不会突破手柄硬件本身的回报率上限。": "Target input-processing frequency in Hz. Higher rates may reduce waiting but cost more CPU and cannot increase the controller hardware sample rate.",
   "软件每秒向游戏发送鼠标位移和摇杆数据的频率（Hz）。按键按下/松开会立刻发送，不受此限制；并非越高越好，保持默认通常最稳。": "Target rate in Hz for continuous mouse motion and stick axes. Button edges are handled promptly; higher rates do not always improve game response.",
-  "选择软件用哪种方式向系统模拟键盘和鼠标。全部配置共用，需先停止映射再切换。": "Choose how keyboard and mouse input is sent to the system. Shared by all profiles; stop mapping before changing it.",
-  "选择用哪套驱动来虚拟 Xbox 或 DS4 手柄。需安装对应驱动，全部配置共用。": "Choose the implementation that creates virtual Xbox or DS4 controllers. Requires its driver and is shared by all profiles.",
   "手柄平放不动时的陀螺仪底噪大小，用来区分“手真动了”和“传感器自己抖”。建议直接跑静止校准自动测。": "Small gyro fluctuations at rest, used to identify likely noise. Prefer values measured by stationary calibration.",
   "手柄平放不动时的加速度计底噪基准，属于校准数据，不是灵敏度。": "Baseline accelerometer fluctuations at rest. This is sensor calibration data, not aim sensitivity.",
   "按下组合键第一个键时，软件稍等片刻看你会不会接着按第二个键。等得越久组合越容易按出，但单按这个键会多一点延迟；设为 0 则不等待。": "Allow time for other chord buttons to arrive. Single actions wait; longer windows make chords easier but delay singles. 0 disables waiting.",

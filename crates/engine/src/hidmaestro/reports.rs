@@ -101,7 +101,7 @@ pub fn profile_json(target: GamepadTarget) -> Option<&'static str> {
 
 fn ds4_profile_json() -> &'static str {
     use flexinput_hidmaestro::profile::presets::DUALSHOCK_4_V2_JSON;
-    // Use the same Sony product identity as ViGEm. A PID-only comparison in
+    // Retain the original DS4 0x05C4 Sony product identity. A PID-only comparison in
     // Delta Force eliminated slow-motion stutter at both 250 and 1000 Hz.
     // Retain the pinned descriptor/encoder and the existing Sony feature model:
     // this is an identity compatibility adapter, not a full DS4 v1 emulation.

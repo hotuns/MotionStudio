@@ -1,7 +1,9 @@
-export type StudioIconName = 'overview' | 'curve' | 'games' | 'controllerStatus' | 'gyro' | 'keybinds' | 'touchpad' | 'feedback' | 'profiles' | 'communityProfiles' | 'settings' | 'help' | 'search' | 'code' | 'folder' | 'refresh' | 'arrow' | 'more' | 'check' | 'close' | 'play' | 'stop' | 'heart'
+export type StudioIconName = 'overview' | 'flick' | 'curve' | 'games' | 'controllerStatus' | 'gyro' | 'keybinds' | 'touchpad' | 'feedback' | 'profiles' | 'communityProfiles' | 'settings' | 'help' | 'search' | 'code' | 'folder' | 'refresh' | 'arrow' | 'more' | 'check' | 'close' | 'play' | 'stop' | 'heart' | 'alert'
 
 const paths: Record<StudioIconName, string> = {
+  alert: 'M10.3 4a2 2 0 0 1 3.4 0l8.1 14a2 2 0 0 1-1.7 3H3.9a2 2 0 0 1-1.7-3z M12 9v5 M12 17h.01',
   feedback: 'M3 10v4 M7.5 6v12 M12 3v18 M16.5 7v10 M21 10v4',
+  flick: 'M3 15a9 9 0 1 1 17-1 M16 10l4 4 3-5 M12 18l-4 3 4-14 4 14z',
   curve: 'M3 3v18h18 M6 17L19 4 M6 17c9 0 13-5 13-13',
   heart: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0l-1 1-1-1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z',
   communityProfiles: 'M8 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M2 21v-3a6 6 0 0 1 12 0v3 M17 3a4 4 0 0 1 0 8 M18 15a5 5 0 0 1 4 5v1',

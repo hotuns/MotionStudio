@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, cpSync, copyFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, cpSync, copyFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -6,6 +6,7 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const build=resolve(root,process.env.CARGO_TARGET_DIR||'target','release');
 const sha=file=>createHash('sha256').update(readFileSync(file)).digest('hex');
 const directories=['resources','drivers','licenses'];
+const retiredDriver=/^(?:ViGEmBus.*|USBip-.*)\.exe$/i;
 const documents=['LICENSE','README.md','THIRD_PARTY_NOTICES.md'];
 export const portableEntries=['Motion Studio.exe',...directories,...documents,'docs','examples'];
 
@@ -20,7 +21,14 @@ export function stagePortable(version,output){
   }
   mkdirSync(output,{recursive:true});
   copyFileSync(resolve(build,'motion-studio.exe'),resolve(output,'Motion Studio.exe'));
-  for(const dir of directories)cpSync(resolve(build,dir),resolve(output,dir),{recursive:true});
+  for(const dir of directories){
+    // Package the current verified resource set, never stale files in target/release/drivers.
+    const source=dir==='drivers'?resolve(root,'src-tauri/drivers'):resolve(build,dir);
+    cpSync(source,resolve(output,dir),{recursive:true});
+  }
+  if(readdirSync(resolve(output,'drivers')).some(name=>retiredDriver.test(name))){
+    throw new Error('Old driver installers in portable staging directory. Use a clean staging directory.');
+  }
   for(const file of documents)copyFileSync(resolve(root,file),resolve(output,file));
   for(const dir of ['docs','examples'])cpSync(resolve(root,dir),resolve(output,dir),{recursive:true});
 }

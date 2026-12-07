@@ -2,7 +2,7 @@
 use super::gamepad_motion::GamepadMotion;
 use crate::{
     motion::{cc_settings, filter_sample, filter_screen_rate},
-    motion_config::{FlickSnap, Smoothing, Space},
+    motion_config::{Flick, FlickSnap, Smoothing, Space},
     profile::{Gyro, GyroOutput},
     stick_response::RightStickCurve,
     timing::SampleTime,
@@ -13,19 +13,25 @@ use jsm::StickResponse;
 use motion_filters::{FilterChain, Stage};
 use std::collections::HashSet;
 
-/// A linearized thumb already expresses a target rate. The mixer's return
-/// conversion still uses the game's actual response for the combined rate.
-struct StickCarrier<'a>(&'a RightStickCurve);
+/// FlexInput calls speed_at for the thumb, then travel_at once after mixing.
+/// With rate compensation off, only the thumb may be corrected before the sum.
+enum StickCarrier<'a> {
+    CameraRates(&'a RightStickCurve),
+    ThumbOnly(&'a RightStickCurve, f32),
+}
 impl StickResponse for StickCarrier<'_> {
     fn speed_at(&self, travel: f32) -> f32 {
-        if self.0.linearize_stick {
-            travel
-        } else {
-            self.0.speed_at(travel)
+        match self {
+            Self::CameraRates(curve) if curve.linearize_stick => travel,
+            Self::CameraRates(curve) => curve.speed_at(travel),
+            Self::ThumbOnly(curve, scale) => curve.travel_at(travel * scale),
         }
     }
     fn travel_at(&self, speed: f32) -> f32 {
-        self.0.travel_at(speed)
+        match self {
+            Self::CameraRates(curve) => curve.travel_at(speed),
+            Self::ThumbOnly(..) => speed,
+        }
     }
 }
 
@@ -38,6 +44,7 @@ struct Settings {
     curves: jsm_motion_curves::Settings,
     analog: jsm::AnalogSettings,
     pad: jsm::PadSettings,
+    linearize_gyro: bool,
     right_stick_curve: Option<RightStickCurve>,
     gesture_mode: jsm::StickMode,
     stick_scale: f32,
@@ -51,6 +58,77 @@ fn axis_mask(bits: u8) -> jsm::AxisMask {
         x: bits & 1 != 0,
         y: bits & 2 != 0,
         z: bits & 4 != 0,
+    }
+}
+
+fn flick_settings(f: &Flick) -> jsm::Settings {
+    jsm::Settings {
+        flick_time: f.smooth_ms / 1000.,
+        flick_time_exponent: f.time_exponent,
+        flick_deadzone_angle: f.forward_deadzone,
+        flick_snap: match f.snap_mode {
+            FlickSnap::None => jsm::SnapMode::None,
+            FlickSnap::Four => jsm::SnapMode::Four,
+            FlickSnap::Eight => jsm::SnapMode::Eight,
+        },
+        flick_snap_strength: f.snap_strength,
+        flick_snap_range_deg: f.snap_range_deg,
+        rotate_smooth_override: f.rotate_smooth_override,
+        ..Default::default()
+    }
+}
+
+// The physical source already rescaled travel above the inner deadzone.
+fn flick_outer_dz(f: &Flick, inner: f32) -> f32 {
+    ((1. - f.deadzone) / (1. - inner)).clamp(0., 1. - f32::EPSILON)
+}
+
+#[derive(serde::Serialize)]
+pub struct FlickPreview {
+    point: [f32; 2],
+    reached: bool,
+    angle: Option<f32>,
+    target: Option<f32>,
+    duration_ms: Option<f32>,
+}
+
+/// Stateless initial-edge prediction for a draft. UI coordinates are Y down
+/// and positive clockwise. FlexInput receives Y up and turns counterclockwise.
+pub fn preview_flick(
+    f: &Flick,
+    point: [f32; 2],
+    inner: f32,
+    center: [f32; 2],
+    radial: &[f32],
+    stick_dps: Option<f32>,
+) -> FlickPreview {
+    use flexinput_engine::eval::{flick_time_scale, preview_stick, STICK_RADIAL_BUCKETS};
+    let inner = inner.clamp(0., 1. - f32::EPSILON);
+    let (calibrated, active) = preview_stick(
+        Vec2::new(point[0], -point[1]),
+        center.into(),
+        radial.try_into().unwrap_or(&[1.; STICK_RADIAL_BUCKETS]),
+        inner,
+    );
+    let raw = (active.length_squared() > 0.).then(|| (-active.x).atan2(active.y));
+    let settings = flick_settings(f);
+    let turn = raw
+        .filter(|_| !f.rotate_only && !f.stick_aim)
+        .map(|a| settings.initial_flick_angle(a));
+    FlickPreview {
+        point: [calibrated.x, -calibrated.y],
+        reached: active.length() >= 1. - flick_outer_dz(f, inner),
+        angle: raw.map(|a| -a.to_degrees()),
+        target: turn.map(|a| -a.to_degrees()),
+        duration_ms: turn.map(|a| {
+            if a == 0. {
+                0.
+            } else if let Some(speed) = stick_dps {
+                1000. * jsm::Settings::stick_flick_time(a, speed)
+            } else {
+                1000. * settings.flick_time.max(1e-6) * flick_time_scale(a, settings.flick_time_exponent)
+            }
+        }),
     }
 }
 
@@ -93,18 +171,8 @@ impl Settings {
             cutoff_speed: m.cutoff_dps,
             cutoff_recovery: g.jsm_response.cutoff_recovery_dps,
             trackball_decay: m.trackball.decay,
-            flick_time: f.smooth_ms / 1000.,
-            flick_time_exponent: f.time_exponent,
-            flick_deadzone_angle: f.forward_deadzone,
-            flick_snap: match f.snap_mode {
-                FlickSnap::None => jsm::SnapMode::None,
-                FlickSnap::Four => jsm::SnapMode::Four,
-                FlickSnap::Eight => jsm::SnapMode::Eight,
-            },
-            flick_snap_strength: f.snap_strength,
-            rotate_smooth_override: f.rotate_smooth_override,
             stick_sens: (stick_speed, stick_speed * f.vertical_ratio),
-            ..Default::default()
+            ..flick_settings(f)
         };
         let motion = jsm::MotionSettings {
             space: match m.space {
@@ -160,10 +228,7 @@ impl Settings {
         // stick into JSM's rate mixer, including cross-stick and empty layouts.
         let mut analog = jsm::AnalogSettings::default();
         analog.left.inner_dz = 0.;
-        // The source has already rescaled travel above the inner deadzone.
-        // Express JSM's physical outer boundary in that same coordinate system.
-        analog.left.outer_dz =
-            ((1. - f.deadzone) / (1. - inner_deadzone)).clamp(0., 1. - f32::EPSILON);
+        analog.left.outer_dz = flick_outer_dz(f, inner_deadzone);
         analog.right.inner_dz = 0.;
         analog.right.outer_dz = 0.;
         analog.right.mode = if dest == jsm::Dest::RightStick || flick_dest == jsm::Dest::RightStick {
@@ -196,6 +261,7 @@ impl Settings {
             curves,
             analog,
             pad,
+            linearize_gyro: g.right_stick_curve.as_ref().is_none_or(|c| c.linearize_gyro),
             right_stick_curve: RightStickCurve::configured(g),
             gesture_mode,
             stick_scale: stick_speed / pad.calibration,
@@ -262,7 +328,9 @@ impl JsmAim {
         {
             self.clear_rate();
         }
-        if next.right_stick_curve != self.settings.right_stick_curve {
+        if next.linearize_gyro != self.settings.linearize_gyro
+            || next.right_stick_curve != self.settings.right_stick_curve
+        {
             self.right = None;
         }
         self.settings = next;
@@ -441,6 +509,31 @@ impl JsmAim {
         )
     }
 
+    /// Evaluate one isolated camera rate through the live game's inverse response.
+    /// No physical thumb, aim history or user sensitivity is part of this probe.
+    pub(super) fn probe_right_travel(&self, fraction: f32) -> Option<f32> {
+        let s = &self.settings;
+        let pad = jsm::PadSettings {
+            gyro_dest: jsm::Dest::RightStick,
+            flick_dest: jsm::Dest::Mouse,
+            ..s.pad
+        };
+        let response = s.right_stick_curve.as_ref().map(|curve| curve as &dyn StickResponse);
+        jsm::Pad::default()
+            .tick_with_response(
+                &pad,
+                0.,
+                &jsm::Analog::default(),
+                s.aim.stick_power,
+                Vec2::new(fraction * pad.calibration, 0.),
+                Vec2::ZERO,
+                None,
+                [None, response],
+            )
+            .sticks[1]
+            .map(|stick| stick.x)
+    }
+
     pub fn mapped_right(&self, stick: Vec2) -> Vec2 {
         let Some(curve) = self.settings.right_stick_curve.as_ref().filter(|c| c.linearize_stick) else {
             return stick;
@@ -467,6 +560,11 @@ impl JsmAim {
         let s = &self.settings;
         let mut analog = s.analog;
         let mut pad = s.pad;
+        if !s.linearize_gyro {
+            // Disable the native power/deadzone fallback for live camera rates.
+            // Keep s.pad intact so in-game calibration can still probe the curve.
+            pad.out[1] = Default::default();
+        }
         if gesture.is_none() && pad.gyro_dest == jsm::Dest::Mouse {
             pad.flick_dest = jsm::Dest::Mouse;
             analog.right.mode = jsm::StickMode::Inert;
@@ -508,7 +606,15 @@ impl JsmAim {
             &|_| false,
             jsm::JsmGyroClock::Unchanged,
         );
-        let carrier = s.right_stick_curve.as_ref().map(StickCarrier);
+        let carrier = match s.right_stick_curve.as_ref() {
+            Some(curve) if s.linearize_gyro => Some(StickCarrier::CameraRates(curve)),
+            Some(curve) if curve.linearize_stick => {
+                // Apply stick-aim sensitivity before inverting the game response.
+                let scale = std::mem::replace(&mut pad.out[1].virtual_scale, 1.);
+                Some(StickCarrier::ThumbOnly(curve, scale))
+            }
+            _ => None,
+        };
         self.right = self
             .pad
             .tick_with_response(

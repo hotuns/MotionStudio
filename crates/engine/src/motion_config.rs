@@ -222,6 +222,7 @@ pub struct Flick {
     pub rotate_smooth_override: f32,
     pub snap_mode: FlickSnap,
     pub snap_strength: f32,
+    pub snap_range_deg: f32,
     pub standalone: bool,
     pub stick: Stick,
     #[serde(rename = "output", skip_serializing)]
@@ -254,6 +255,7 @@ impl Default for Flick {
             rotate_smooth_override: -1.0,
             snap_mode: FlickSnap::None,
             snap_strength: 1.0,
+            snap_range_deg: 45.0,
             standalone: false,
             stick: Stick::Right,
             _legacy_output: serde::de::IgnoredAny,
@@ -510,6 +512,7 @@ impl MotionConfig {
             ("拨动时间", self.flick.smooth_ms, 0., 2000.),
             ("拨动时间指数", self.flick.time_exponent, 0., 2.),
             ("拨动角度吸附强度", self.flick.snap_strength, 0., 1.),
+            ("吸附角度范围", self.flick.snap_range_deg, 0., 45.),
             (
                 "拨动缓出强度",
                 self.flick.release_ease,

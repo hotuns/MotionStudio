@@ -5,8 +5,7 @@
   "请确认游戏支持同时接收鼠标和手柄输入。两种输出需要分别校准转角。": "Make sure the game accepts mouse and gamepad input at the same time. Calibrate the two outputs separately.",
   "校准快速转向（虚拟右摇杆）": "Calibrate Flick Stick (virtual right stick)",
   "校准快速转向（鼠标）": "Calibrate Flick Stick (mouse)",
-  "体感输出与转角校准": "Gyro output and turn calibration",
-  "这里设置体感输出。拨动、转动和连续摇杆瞄准的输出可在「摇杆 → 快速转向」中单独选择。": "Set gyro output here. Choose a separate output for flicks, rotation and continuous stick aiming under Sticks → Flick Stick.",
+  "快速转向和体感使用同一种输出，共用转角校准结果。": "Flick Stick and gyro share the same output and turn calibration.",
   "体感或快速转向使用了虚拟右摇杆。请在上方选择虚拟手柄，或将对应的输出改为鼠标。": "Gyro or Flick Stick is set to the virtual right stick. Select a virtual gamepad above or switch that output to mouse.",
   "体感或快速转向输出到右摇杆时，请先选择虚拟手柄。": "Select a virtual gamepad before sending gyro or Flick Stick to the right stick.",
   "无法转换当前体感输出设置": "Unable to convert the current gyro output settings."

@@ -16,6 +16,8 @@
 .gyroMaster { flex: 0 1 12rem; min-inline-size: min(100%, 10rem); }
 .gyroMaster label { font-size: 16px; font-weight: 650; }
 .gyroHeader > [data-setting-path="gyro.output"] { flex: 0 1 17rem; min-inline-size: min(100%, 12rem); }
+.gyroHeader > [data-setting-path="gyro.motion.flick.stick"] { flex: 1 1 10rem; max-inline-size: 15rem; }
+.gyroHeader > [data-setting-path="gyro.motion.flick.destination"] { flex: 1 1 17rem; max-inline-size: 24rem; }
 .gyroHeader > button { align-self: center; }
 .modeHeader { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 18px; }
 .modeHeader h2 { margin: 0; font-size: 15px; font-weight: 600; }
@@ -35,10 +37,6 @@
 .panel { display: flex; flex-direction: column; gap: var(--section-gap); }
 .panel > h2 { margin-bottom: 0; }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; }
-.flickSwitches { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 4px 24px; }
-.flickGroup { min-width: 0; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border-1); }
-.flickGroup > h3 { margin: 0 0 10px; color: var(--text-strong); font-size: 14px; font-weight: 600; }
-.flickGroup > h3 + p { margin-top: 0; margin-bottom: 10px; }
 .stabilityGrid {
   display: grid;
   container-type: inline-size;
@@ -56,6 +54,19 @@
 .curveLegend span { display: inline-flex; align-items: center; gap: 6px; }
 .curveLegend span::before { content: ''; width: 18px; border-top: 2px dashed var(--text-muted); }
 .curveLegend span + span::before { border-top: 2px solid var(--accent); }
+.compensationTargets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  max-inline-size: 58rem;
+  gap: 4px 28px;
+  border-bottom: 1px solid var(--border-1);
+  padding-bottom: 12px;
+  margin-bottom: 4px;
+}
+.compensationTargets p { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.curveCalibration { display: flex; align-items: center; gap: 8px 20px; flex-wrap: wrap; margin-top: 10px; }
+.curveCalibration > :first-child { flex: 0 1 22rem; min-inline-size: min(100%, 15rem); }
+.curveCalibration > .hint { margin: 0; }
 .responseCurve { margin: 4px 0 0; min-width: 0; }
 .responseCurve figcaption { margin-bottom: 8px; color: var(--text-strong); font-size: 13px; font-weight: 600; }
 .responseCurve svg { display: block; box-sizing: border-box; width: 100%; height: 112px; border: 1px solid var(--panel-border); border-radius: var(--section-radius); background: var(--bg-2); }

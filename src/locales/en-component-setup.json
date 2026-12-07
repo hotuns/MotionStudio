@@ -29,7 +29,6 @@
   "HidHide 已就绪，引擎读取权限已确认。": "HidHide is ready. Engine access is confirmed.",
   "这是系统共享驱动，其他使用它的软件也会受到影响。": "Uninstalling this shared driver also affects other apps that use it.",
   "卸载后，映射时自动隐藏实体手柄的功能将无法使用。": "Mapping will no longer be able to hide your physical controller automatically.",
-  "卸载后，使用 ViGEmBus 的虚拟 Xbox 360 和 DualShock 4 将无法创建。": "Apps that use ViGEmBus will no longer be able to create virtual Xbox 360 or DualShock 4 controllers.",
   "卸载后，使用 HIDMaestro 的键鼠和虚拟手柄输出将无法使用。": "Keyboard, mouse and virtual controller output using HIDMaestro will be unavailable.",
   "卸载后，虚拟 DualSense 和其他使用 USB/IP 的设备将断开。": "The virtual DualSense and other USB/IP devices will disconnect.",
   "在 Windows 的应用列表中选择 {0}，然后点击卸载。": "Select {0} in Windows Installed apps, then choose Uninstall.",

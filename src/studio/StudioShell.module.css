@@ -12,7 +12,7 @@
 .utilityActions > button, .preferences > label { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 34px; padding: 4px 8px; text-align: start; }
 .utilityActions > button:not(.supportButton) { border: 0; border-radius: var(--control-radius); background: transparent; color: var(--text-mid); font: inherit; }
 .utilityActions > button:not(.supportButton):hover { background: var(--bg-btn-hover); }
-@media (max-height: 720px) {
+@media (max-height: 770px) {
   .sidebar { padding-block: 8px; gap: 8px; }
   .nav { gap: 10px; }
   .navGroup, .utilityActions { gap: 2px; }
@@ -40,6 +40,7 @@
 .outputControls { display: flex; align-items: center; }
 .outputStatus { display: inline-flex; align-items: center; gap: 6px; color: var(--text-mid); white-space: nowrap; }
 .outputStatus[data-running='true'] { color: var(--toast-success-text); }
+.outputStatus[data-faulted='true'] { color: var(--danger-text); font-weight: 700; }
 .mappingAction { min-height: 30px; padding-inline: 12px; white-space: nowrap; }
 .calibrationAction { flex-shrink: 0; white-space: nowrap; }
 .statusDot, .dirtyDot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }

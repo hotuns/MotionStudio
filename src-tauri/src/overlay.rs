@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex};
 struct Notice {
     name: String,
     duration: std::time::Duration,
+    fault: bool,
 }
 fn label(value: &str) -> String {
     value.chars().filter(|c| !c.is_control()).take(80).collect()
@@ -34,6 +35,17 @@ impl Overlay {
         overlay
     }
     pub fn show(&self, settings: &Settings, name: &str) -> Result<(), String> {
+        self.show_notice(settings, name, false)
+    }
+    pub fn show_fault(&self, settings: &Settings) -> Result<(), String> {
+        let text = if settings.language == motion_core::storage::Language::En {
+            "Mapping error · Check Motion Studio"
+        } else {
+            "映射异常 · 请查看 Motion Studio"
+        };
+        self.show_notice(settings, text, true)
+    }
+    fn show_notice(&self, settings: &Settings, name: &str, fault: bool) -> Result<(), String> {
         if !settings.overlay_enabled {
             return Ok(());
         }
@@ -49,6 +61,7 @@ impl Overlay {
         slot.dismiss = false;
         slot.pending = Some(Notice {
             name: label(name),
+            fault,
             duration: std::time::Duration::from_millis(u64::from(
                 settings.overlay_duration_ms.clamp(1000, 8000),
             )),
@@ -94,6 +107,7 @@ mod native {
     const EX_STYLE: u32 =
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
     const COLOR_BG: u32 = 0x00231d18;
+    const COLOR_FAULT: u32 = 0x002b265f;
     const NAME_PADDING: i32 = 12;
     struct Paint {
         notice: Option<Notice>,
@@ -172,7 +186,8 @@ mod native {
                 let context = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Paint;
                 let mut rect: RECT = zeroed();
                 GetClientRect(hwnd, &mut rect);
-                let brush = CreateSolidBrush(COLOR_BG);
+                let fault = context.as_ref().and_then(|p| p.notice.as_ref()).is_some_and(|n| n.fault);
+                let brush = CreateSolidBrush(if fault { COLOR_FAULT } else { COLOR_BG });
                 FillRect(dc, &rect, brush);
                 DeleteObject(brush);
                 if let Some(Paint {
@@ -369,6 +384,18 @@ mod tests {
         let notice = state.pending.as_ref().unwrap();
         assert_eq!(notice.name, "鼠标 & 体感");
         assert_eq!(notice.duration.as_millis(), 4000);
+    }
+    #[test]
+    fn background_fault_replaces_profile_once_and_respects_overlay_preference() {
+        let overlay = Overlay(Arc::new((Mutex::new(Slot::default()), Condvar::new())));
+        let mut settings = Settings { language: motion_core::storage::Language::En, ..Default::default() };
+        overlay.show(&settings, "Test").unwrap();
+        overlay.show_fault(&settings).unwrap();
+        let notice = overlay.0 .0.lock().unwrap().pending.take().unwrap();
+        assert!(notice.fault && notice.name.contains("Motion Studio"));
+        settings.overlay_enabled = false;
+        overlay.show_fault(&settings).unwrap();
+        assert!(overlay.0 .0.lock().unwrap().pending.is_none());
     }
     #[test]
     fn rapid_switches_replace_notice_and_disabling_discards_it() {

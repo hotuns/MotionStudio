@@ -1,12 +1,14 @@
 # 输出路径与游戏兼容性
 
-核查日期：2026-11-08。用户反馈三角洲行动可能不接受 SendInput；本次未进入真实游戏测试，也未找到能确认具体拦截原因或保证特定驱动兼容的官方结论。
+键鼠、Xbox 360 和 DualShock 4 使用 HIDMaestro，虚拟 DualSense 使用 USB/IP。可以在「组件管理」检查各驱动和虚拟设备状态。具体游戏是否接收输入，需要实际验证。
 
-Motion Studio **0.10.0 分别选择键鼠和手柄后端**：默认 HIDMaestro 键鼠配合 FlexInput 原生 ViGEm Xbox／DualShock 4，也可明确选 HIDMaestro 手柄。键鼠覆盖组合键、相对位移、双向滚轮和侧键。用户在「设置与组件」安装驱动、选择输出后端，开始映射时授权创建虚拟设备。输入层使用 FlexInput SDL provider 逐事件链路。具体使用、异常释放和版本限制见 [HIDMaestro 输出](hidmaestro-output.md)。
+升级后会保留映射并自动迁移旧的后端选择。仅在系统仍检测到 ViGEmBus 时提供卸载入口。其他应用仍依赖它时可以保留。
+
+## 历史兼容性调查
 
 Motion Studio 0.5.0 的键盘、鼠标按钮、侧键、滚轮和相对位移使用 SendInput；键盘已使用扫描码，位移带 MOVE_NOCOALESCE。引擎检查系统返回值并在失败时释放输出，但系统接收事件不代表游戏已经采用。SendInput 受 UIPI 限制，只能向相同或更低完整性等级的应用注入。[Microsoft 文档](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)
 
-虚拟 Xbox／DualShock 4 使用 ViGEm 手柄报告。游戏原生支持手柄时，可把体感输出改为右摇杆并重新调校；本文没有确认三角洲国服当前版本的原生手柄支持。
+虚拟 Xbox 使用 XUSB 伴随接口，DualShock 4 使用 HID 报告。游戏原生支持手柄时，可把体感输出改为右摇杆并重新调校；本文没有确认三角洲国服当前版本的原生手柄支持。
 
 | 候选路径 | 评估 |
 |---|---|

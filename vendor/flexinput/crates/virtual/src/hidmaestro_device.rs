@@ -90,6 +90,7 @@ pub struct HidMaestroDevice {
     /// same source (avoids any lossy reconstruction from parsed fields).
     profile_json: String,
     pins: PinState,
+    ds4_sensors: Option<crate::pins::SensorStream>,
     /// Reused report buffer (profile.input_report_size bytes).
     report_buf: Vec<u8>,
     /// Open input section (write target). `None` when the device/helper isn't
@@ -115,6 +116,19 @@ pub struct HidMaestroDevice {
 }
 
 impl HidMaestroDevice {
+    /// DS4 USB 0x02 advertises the same scales as the composite Sony model.
+    /// The 16-bit DS4 clock advances once per physical sample, in 16/3 µs units.
+    pub fn set_ds4_sample(&mut self, timestamp_ns: u64, gyro: [f32; 3], accel: [f32; 3]) {
+        self.ds4_sensors.get_or_insert_with(Default::default)
+            .sample(&mut self.pins, timestamp_ns, 16_000, gyro, accel);
+    }
+
+    pub fn clear_ds4_sample(&mut self, active: bool) {
+        if active || self.ds4_sensors.is_some() {
+            self.ds4_sensors.get_or_insert_with(Default::default).clear(&mut self.pins, active);
+        }
+    }
+
     /// Last encoded HID report, including its report ID; read-only diagnostics.
     /// Xbox companion output uses GIP instead, so this is not its gamepad state.
     pub fn last_input_report(&self) -> &[u8] { &self.report_buf }
@@ -146,6 +160,7 @@ impl HidMaestroDevice {
             profile,
             profile_json: profile_json.to_string(),
             pins: PinState::new(),
+            ds4_sensors: None,
             report_buf,
             input,
             output,
@@ -287,6 +302,9 @@ impl crate::VirtualDevice for HidMaestroDevice {
             &self.report_buf[..]
         } else {
             encode_report_into(&self.profile, &state, &mut self.report_buf);
+            if let Some(stream) = &self.ds4_sensors {
+                stream.stamp_ds4(&mut self.report_buf);
+            }
             // The SHM frame strips the Report-ID byte (driver re-prepends it).
             if self.profile.report.report_id != 0 {
                 &self.report_buf[1..]
@@ -299,6 +317,7 @@ impl crate::VirtualDevice for HidMaestroDevice {
 
     fn reset_outputs(&mut self) {
         self.pins.reset();
+        self.clear_ds4_sample(false);
         self.flush();
     }
 
@@ -736,7 +755,7 @@ mod offline_feedback_tests {
     fn original_rumble_ping_is_fresh_without_opening_any_shared_section() {
         let json=flexinput_hidmaestro::profile::presets::XBOX360_JSON;
         let profile=Profile::from_json(json).unwrap();
-        let mut device=HidMaestroDevice{id:"offline".into(),display_name:"offline".into(),report_buf:vec![0;profile.input_report_size],profile,profile_json:json.into(),pins:PinState::new(),input:None,output:None,rumble:(0.,0.),feedback_sequence:0,last_rumble_cmd:None,helper_instance_id:None,sony:SonyFeedback::default()};
+        let mut device=HidMaestroDevice{id:"offline".into(),display_name:"offline".into(),report_buf:vec![0;profile.input_report_size],profile,profile_json:json.into(),pins:PinState::new(),ds4_sensors:None,input:None,output:None,rumble:(0.,0.),feedback_sequence:0,last_rumble_cmd:None,helper_instance_id:None,sony:SonyFeedback::default()};
         assert!(!device.is_connected());device.inject_rumble_ping(0.5,0.25);let first=device.poll_outputs();assert_eq!(device.feedback_sequence(),1);
         device.inject_rumble_ping(0.5,0.25);assert_eq!(device.poll_outputs(),first);assert_eq!(device.feedback_sequence(),2);
         device.inject_rumble_ping(0.,0.);assert_eq!(device.poll_outputs()[0].1.as_float(),0.);assert_eq!(device.feedback_sequence(),3);

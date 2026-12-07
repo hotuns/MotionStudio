@@ -442,12 +442,10 @@ async fn save_settings(
         if settings.mouse_display_sync != current.mouse_display_sync && active(&state) {
             return Err("请先停止映射或观察，再调整输出显示同步".into());
         }
-        if (settings.output_backend != current.output_backend
-            || settings.gamepad_backend != current.gamepad_backend
-            || settings.auto_hide != current.auto_hide)
+        if settings.auto_hide != current.auto_hide
             && active(&state)
         {
-            return Err("请先停止映射，再切换输出后端或自动隐藏设置".into());
+            return Err("请先停止映射，再切换自动隐藏设置".into());
         }
         settings.calibrations = current.calibrations.clone();
         settings.motion_calibrations = current.motion_calibrations.clone();
@@ -552,8 +550,6 @@ async fn start_mapping(
                 emit,
                 auto_hide: runtime_settings.auto_hide && hide_target.as_deref()!=Some("off"),
                 hide_target: hide_target.filter(|id| id!="off"),
-                output_backend: runtime_settings.output_backend,
-                gamepad_backend: runtime_settings.gamepad_backend,
                 mouse_display_sync: runtime_settings.mouse_display_sync,
                 io_rates: runtime_settings.io_rates,
                 bias,
@@ -749,6 +745,17 @@ fn preview_bezier_travel(points: Vec<[f32; 2]>, target_percent: f32) -> Result<f
     Ok(100. * motion_core::bezier::sample(&points, target_percent / 100., 1))
 }
 #[tauri::command]
+fn preview_flick(
+    flick: motion_core::motion_config::Flick,
+    point: [f32; 2],
+    inner: f32,
+    center: [f32; 2],
+    radial: Vec<f32>,
+    stick_dps: Option<f32>,
+) -> motion_core::engine::FlickPreview {
+    motion_core::engine::preview_flick(&flick, point, inner, center, &radial, stick_dps)
+}
+#[tauri::command]
 async fn preview_flick_release(strength: f32) -> Result<Vec<[f32; 3]>, String> {
     background(move || {
         motion_core::motion::stability_preview::flick_release(strength).map_err(text)
@@ -849,6 +856,7 @@ async fn repair_hidhide(
         {
             return Err("请先停止映射或观察，再修复 HidHide。".into());
         }
+        prepare_maintenance(&state)?;
         components::repair_hidhide(&app, &state)
     })
     .await
@@ -878,19 +886,33 @@ async fn component_action(
     })
     .await
 }
+fn prepare_maintenance(state: &AppState) -> Result<(),String> {
+    if state.client.snapshot.lock().map_err(text)?.engine_ready {
+        state.client.request(Command::PrepareMaintenance)?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
-async fn install_component(
-    app: tauri::AppHandle,
+async fn install_components(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
-    kind: String,
+    kinds: Vec<component_removal::Component>,
+    repair: bool,
+    progress: tauri::ipc::Channel<motion_core::hidmaestro::maintenance::Progress>,
 ) -> Result<installers::InstallResult, String> {
+    if window.label() != "main" {
+        return Err("请在主窗口的组件管理中操作。".into());
+    }
+    let app = window.app_handle().clone();
     let state = state.inner().clone();
     background(move || {
         let _lock = state.operations.lock().map_err(text)?;
         if active(&state) {
             return Err("请先停止映射或观察，再安装组件。".into());
         }
-        installers::install(&app, &kind)
+        prepare_maintenance(&state)?;
+        installers::install(&app, &kinds, repair, |event| { let _=progress.send(event); })
     })
     .await
 }
@@ -911,6 +933,7 @@ async fn uninstall_component(
         if active(&state) {
             return Err("请先停止映射或观察，再卸载组件。".into());
         }
+        prepare_maintenance(&state)?;
         component_removal::uninstall(&app, &state, kind, method)
     }).await
 }
@@ -1104,12 +1127,13 @@ fn main() {
             split_bezier_curve,
             preview_bezier_travel,
             preview_flick_release,
+            preview_flick,
             save_sensor_calibration,
             restore_backup,
             component_status,
             repair_hidhide,
             component_action,
-            install_component,
+            install_components,
             uninstall_component,
             open_location,
             export_diagnostics

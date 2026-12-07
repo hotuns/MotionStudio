@@ -106,25 +106,29 @@ impl IoClock {
         self.schedule.flushed(Instant::now());
     }
 
-    /// Keep the native scheduling deadlines. Only bound how much FIFO work we
-    /// do before checking them again. A simultaneous poll still has a chance
-    /// to supply fresh input to this slot, even after a long SDL pump.
-    pub fn yield_input(&mut self, pass: IoPass, now: Instant) -> bool {
-        if pass.output_due {
-            let budget = (pass.output_interval / 2).min(Duration::from_micros(750));
-            let limit = pass.started + budget;
-            return now >= pass.display_tick.map_or(limit, |t| t.min(limit));
+    /// A slow pump must not consume the entire dequeue budget. Keep a small
+    /// slice for fresh events without adding another half-period to a late slot.
+    pub fn drain_limit(pass: IoPass, drain_start: Instant) -> Option<Instant> {
+        if !pass.output_due {
+            return None;
         }
+        let budget = (pass.output_interval / 2).min(Duration::from_micros(750));
+        let minimum = (pass.output_interval / 8).min(Duration::from_micros(100));
+        let limit = (pass.started + budget).max(drain_start + minimum);
+        Some(pass.display_tick.map_or(limit, |t| t.min(limit)))
+    }
+
+    pub fn output_due_at(&mut self, pass: IoPass, now: Instant) -> bool {
         // Reuse this pass's display prediction. The native clock accounts for
         // lead time and slack without taking the display lock for every event.
         self.begin_at(now, pass.output_interval, pass.display_tick).output_due
     }
 
-    pub fn finish(&mut self, pass: IoPass, backlog: bool) {
+    pub fn finish(&mut self, pass: IoPass, backlog: bool, stop_at: Option<Instant>) {
         let tick = self.display_tick(pass.output_interval);
         let wake = self.schedule.finish(pass, Instant::now(), tick);
         if !backlog {
-            self.wait_until(wake);
+            self.wait_until(stop_at.map_or(wake, |stop| stop.min(wake)));
         }
     }
 
@@ -141,5 +145,23 @@ impl IoClock {
             });
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slow_pump_leaves_a_short_slice_without_crossing_a_display_tick() {
+        let start = Instant::now();
+        let period = Duration::from_millis(1);
+        let mut schedule = IoSchedule::new(start);
+        let pass = schedule.begin(start, period, period, None, Duration::ZERO);
+        let us = |n| start + Duration::from_micros(n);
+        assert_eq!(IoClock::drain_limit(pass, us(25)), Some(us(500)));
+        assert_eq!(IoClock::drain_limit(pass, us(900)), Some(us(1000)));
+        let sync = schedule.begin(start, period, period, Some(us(930)), Duration::ZERO);
+        assert_eq!(IoClock::drain_limit(sync, us(900)), Some(us(930)));
     }
 }

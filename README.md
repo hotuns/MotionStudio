@@ -8,7 +8,7 @@ Motion Studio is the successor to JSM Studio. It is a Windows controller mapper 
 
 从 [Motion Studio 官网](https://objectstorageapi.bja.sealos.run/xxnaqnbp-motionstudio/index.html#download) 下载最新 Windows x64 安装包。[GitHub Releases](https://github.com/hotuns/MotionStudio/releases) 提供备用下载、SHA-256 校验值和版本说明。
 
-安装版可在「设置与组件 → 软件更新」检查、下载并原位升级。从旧免安装版或 0.15.2 及更早版本升级时，请退出正在运行的程序，再手动下载安装包。已有配置和本机设置继续使用原来的应用数据目录。详见[软件更新与发布](docs/software-updates.md)。
+安装版可在「更新诊断 → 软件更新」检查、下载并原位升级。从旧免安装版或 0.15.2 及更早版本升级时，请退出正在运行的程序，再手动下载安装包。已有配置和本机设置继续使用原来的应用数据目录。详见[软件更新与发布](docs/software-updates.md)。
 
 从 [JSM Studio](https://github.com/hotuns/JSM_Studio) 迁移时，在「游戏配置」或「配置库」选择「导入文本配置」，打开旧版导出的 TXT，核对转换报告，再创建新的 Studio 配置。两款应用各自保存本机数据，试用时请一次只启动一个映射会话。复杂的轻按／长按绑定和部分高级 JSM 命令需要按报告核验或补配。详见 [JSM 导入与兼容范围](docs/jsm-import.md)。
 
@@ -28,7 +28,9 @@ Motion Studio is the successor to JSM Studio. It is a Windows controller mapper 
 
 0.11.0 补齐游戏震动／灯光回传，以及原生触摸板鼠标、双指滚动、轻点、拖动与双板组合。新增触摸接触输入，可用于体感启停、动作和按住配置层；旧配置默认关闭触摸板鼠标。设置和原生复用边界见[游戏反馈与触摸板](docs/peripheral-feedback-and-touch.md)。
 
-在「游戏配置 → 体感」的简易模式中，可以选择鼠标或右摇杆瞄准、启用方式、灵敏度和防抖预设。切到进阶模式可以调整其余体感参数，包括触摸板按下或手指接触来启用和暂停体感。连接手柄后可以直接录入，松开后写入当前草稿。
+在「配置编辑 → 体感」选择输出、启用方式和控制模式。灵敏度、加速曲线和防抖可独立调节。防抖预设只改变平滑，保留死区、加速、方向吸附、刹车和按键扰动抑制设置。
+
+在「配置编辑 → 快速转向」选择左／右摇杆与输出方式，切换拨动与转动、仅拨动、仅转动或连续瞄准。推摇杆或在圆盘上拖动，可查看当前方向、推幅、预计拨动角度和耗时。用鼠标试拨不会向游戏发送输入。「跟随手柄」可恢复实时显示。
 
 面向 Windows 的体感与手柄映射桌面工具。Tauri 2 + React 界面，独立 Rust 输入进程，SDL3 传感器事件输入。
 
@@ -38,7 +40,7 @@ Motion Studio is the successor to JSM Studio. It is a Windows controller mapper 
 
 「自动切换」可添加多条键盘或手柄快捷键，每条单独选择目标配置，并设置再次触发时是否返回。手柄支持单键和最多四键的组合。录入暂停输出并等待松开，保持连接与隐藏会话，详见[配置快捷键](docs/controller-shortcuts.md)。摇杆输入完整经过 FlexInput 原生校准、左右死区、防回弹与数字扳机处理，Flick／配套瞄准、普通鼠标和虚拟摇杆共用结果，详见[摇杆输入与死区](docs/stick-aim-deadzones.md)。
 
-虚拟手柄直接使用 FlexInput 原生设备实现；键鼠与手柄后端可分别选择，默认 HIDMaestro 键鼠配合 ViGEm Xbox／DS4。「检查虚拟手柄」显示实际创建状态和 XInput 槽位。复用清单和未接入边界见[原生输入／输出核查](docs/native-input-output.md)。
+键盘、鼠标、Xbox 360 与 DualShock 4 统一使用 HIDMaestro。虚拟 DualSense 使用 USB/IP。选择游戏配置中的输出方式后，软件会自动匹配驱动。「检查虚拟手柄」会显示实际连接状态。详见[原生输入与输出](docs/native-input-output.md)。
 
 0.9.1 在动作名旁用小标签显示触发方式及连发，并补齐键盘输出：共用 115 键清单覆盖 Caps Lock、Esc、标点、导航键、左右修饰键、数字小键盘和扩展功能键（F12 保留停止）。Esc 在选键区第一排；录入时可点「映射 Esc」，直接按 Esc 仍取消。HID 使用 FlexInput 原始键码查询，前后端选择、录入、保存校验及兼容输出共用清单。详见[键鼠映射](docs/bindings.md)与 [0.9.1 验证记录](docs/verification-0.9.1.md)。
 
@@ -64,7 +66,7 @@ Motion Studio is the successor to JSM Studio. It is a Windows controller mapper 
 - 体感瞄准可输出鼠标位移或虚拟右摇杆。支持常开、按住开启、按一下切换，以及按住暂停。可调灵敏度、纵向比例、反转、时间平滑、静止抑制和快速转动倍率。
 - 体感高级控制：本地俯仰／偏航或横滚、玩家／世界坐标、握持补偿、姿态摇杆与归零、边缘持续转向、体感旋转摇杆与接管、Flick Stick、定角转身和 Trackball 惯性体感。
 - 体感加速支持按转速编辑贝塞尔曲线。横轴为手柄角速度（°/s），纵轴为灵敏度倍率。游戏摇杆响应、摇杆鼠标和体感动作也支持拖动锚点与手柄，以及按段输入 `cubic-bezier(x1,y1,x2,y2)`。
-- 在「摇杆设置 → 虚拟右摇杆响应」填入游戏的原始摇杆曲线，启用「矫正实体摇杆输出」即可让实体推杆量与游戏转速成正比。关闭体感也能单独使用。体感和快速转向同时输出到右摇杆时，共用同一条游戏曲线。
+- 在「配置编辑 → 线性补偿」填入或校准游戏曲线。「应用到体感」补偿输出到虚拟右摇杆的体感瞄准和快速转向。「应用到右摇杆」在个人手感曲线之后补偿实体摇杆输入。两项可独立开关，关掉后保留曲线。鼠标输出和传感器直通不受影响。
 - 稳态处理包括 EMA、速度衰减平滑、One Euro、角度吸附、减速刹车、低速截止与恢复，以及实测噪声抑制。
 - 体感动作：角速度、倾斜与去重力加速度绑定键鼠或虚拟手柄，支持保持、切换、连发和动作曲线。设备静止噪声测量、加速度六面校准、安装方向修正与游戏转角测量。
 - 摇杆鼠标：持续按住摇杆即可持续移动；速度、死区和响应指数可调。
@@ -75,7 +77,7 @@ Motion Studio is the successor to JSM Studio. It is a Windows controller mapper 
 - 配置切换：手动启用。光标显示、隐藏可分别选择目标或恢复切换前配置，状态确认时间为 0–5000 ms，默认 250 ms。可配置多条全局快捷键，键盘支持 Ctrl／Alt／Shift 组合。
 - 配置切换提示：系统原生浮层，支持四角位置、显示时长和预览，不抢焦点或拦截鼠标。适用于窗口／无边框全屏，真正独占全屏下的显示由游戏和系统决定。
 - 自动重连：固定设备接口路径，断开释放输出，重新接入相同接口后重开。不会因名称相似改用另一个手柄或 XInput 接口。实验性音圈输出先报告身份检查超时时会进入故障停止，需手动重新开始映射。
-- 组件管理：首次使用安装指引，按当前配置检查 HIDMaestro、HidHide、ViGEmBus 和 usbip-win2；提供内置驱动部署、官方安装说明、引擎读取权限和本应用规则恢复。
+- 组件管理支持一键安装缺少的驱动、重新检测、修复和卸载。旧版 ViGEmBus 只在已安装时提供清理入口，其他应用仍在使用时可以保留。
 - 异常恢复：F12 停止、独立按键释放保护进程、引擎崩溃/无响应恢复待机、有效配置备份、诊断导出。
 - 简体中文与 English 界面可即时切换，保留未保存编辑；手柄导航、搜索、无障碍标签与原生切换提示随语言变化，用户配置名和按键标识保持原值。
 
@@ -97,20 +99,22 @@ Motion Studio is the successor to JSM Studio. It is a Windows controller mapper 
     cargo clippy -p motion-core -p motion-engine -p motion-studio --no-deps -- -D warnings
     npm run build
 
-构建生成 target/release/bundle/nsis 下的安装包。安装包包含输入引擎、修复版 SDL、内嵌 HIDMaestro 驱动包及 HidHide／ViGEmBus 的原版安装程序。主界面和输入引擎使用普通权限；点击 HIDMaestro 安装或首次启用 HID 输出时，Windows 会为输出辅助进程请求管理员授权。
+构建产物在 `target/release/bundle/nsis`。安装包包含输入引擎、共享 SDL3、HIDMaestro、HidHide 原版安装程序，以及 usbip-win2 的签名虚拟主控制器和音频时序驱动。主界面和输入引擎使用普通权限，维护驱动和首次创建虚拟 HID 设备会请求管理员授权。
 
 ## 第一次使用
 
-工作台集中提供游戏配置、体感调校、设备与输入、配置库、自动切换及设置与组件入口。「快速上手」从准备组件开始，再检查手柄输入、选择配置和启动映射。进入功能页后，点击顶栏「工作台」即可回到总览。
+左侧「快速上手」可以重新打开首次启动向导。在「组件管理」可以随时检查驱动状态。
 
-1. 首次启动检测到所需组件未安装时，会自动打开「组件安装指引」。点击「一键安装所需组件」，完成 Windows 管理员授权后，软件会依次安装缺少的内置组件并自动重新检测，无需逐页操作安装向导。HidHide 安装后由软件自动登记引擎权限、隐藏实体手柄并在停止时恢复，日常使用无需 CLI 或官方管理工具。指引只列出当前配置需要的组件；选用虚拟 DualSense 时，可以直接安装内置的 usbip-win2 x64 驱动。关闭指引后，未就绪提醒仍显示在顶栏，也可从「快速上手」或「设置与组件」重新打开。取消或失败会停止后续安装，重试时跳过已安装项目；若提示需要重启，可先完成其余组件安装，再保存工作并重启 Windows。HidHide／ViGEm 安装失败时可在数据目录查看 `driver-install-hidhide.log`／`driver-install-vigem.log`。
+1. 在向导里选择配置，点击「一键安装所需组件」。「虚拟输出驱动」一次安装 HIDMaestro 和 usbip-win2，支持键鼠、Xbox 360、DualShock 4 和 DualSense。开启自动隐藏时，还会安装「手柄隐藏驱动」HidHide。同一批次共用一次管理员授权，安装失败或取消后可以重新检测并补齐。
 2. 在「设备与输入」选择接口。需要体感时，选择标有「体感可用」的接口。点击「开始观察输入」检查按键和采样数据；仅观察输入不要求先安装输出组件。
 3. 从顶栏「更多工具 → 新建配置」选择模板，也可在配置选择器或配置库中新建。「手柄与体感」使用虚拟手柄，按住左扳机就能用体感控制右摇杆。
-4. 在「游戏配置」页头选择键鼠、Xbox 360、DualShock 4 或 DualSense 输出。「动作映射 → 添加动作」可选或录入手柄输入，再选择触发方式和键鼠输出。选择虚拟手柄后，可以在动作映射中点击「填入标准布局」或「添加手柄映射」。体感动作与定角转身也从动作列表编辑。在「摇杆」调死区和 Flick Stick，在「扳机」调轻拉、全拉和行程，在「触控」调触摸板手势，在「体感」调灵敏度、方向和防抖。姿态／摇杆旋转模式需要虚拟手柄，玩家／世界坐标及倾斜动作需要加速度计。
+4. 在「游戏配置」页头选择键鼠、Xbox 360、DualShock 4 或 DualSense 输出。「动作映射 → 添加动作」可选或录入手柄输入，再选择触发方式和键鼠输出。选择虚拟手柄后，可以在动作映射中点击「填入标准布局」或「添加手柄映射」。体感动作与定角转身也从动作列表编辑。在「摇杆」调死区和响应曲线，在「快速转向」调拨动与转动，在「扳机」调轻拉、全拉和行程，在「触控」调触摸板手势，在「体感」调灵敏度、方向和防抖。姿态／摇杆旋转模式需要虚拟手柄，玩家／世界坐标及倾斜动作需要加速度计。
 5. 点击顶栏的「启动映射」开始输出。若当前配置明确缺少必要组件，会先打开安装指引；组件准备完成后再次点击启动。「停止映射」或 F12 会释放输出。关闭应用会停止输出，最小化时可继续运行。
 6. 要在菜单使用手柄布局，可创建“虚拟手柄”配置，然后设置光标显示时切过去、隐藏时恢复。没有系统光标变化的游戏可在「自动切换 → 快捷键切换」添加规则，选择键盘或手柄输入与目标配置。录入时按 Esc 取消。F12 保留为紧急停止键。
 
-默认键鼠后端为 HIDMaestro；虚拟 Xbox／DS4 默认使用 FlexInput 原生 ViGEm，需要 ViGEmBus，也可单独改选 HIDMaestro 手柄。HidHide 用于解决实体和映射输出同时被游戏读取的问题。安装组件后，开始映射默认自动隐藏所选实体手柄，保留虚拟输出可见；断线等待保留会话，停止、F12 或退出恢复本次新增规则。仅观察和手柄操作界面不会新增隐藏。可以在「设置与组件」关闭自动隐藏并自行管理规则。详见[隐藏生命周期](docs/hidhide-lifecycle.md)和[游戏转角校准](docs/game-angle-calibration.md)。
+**从旧版升级** 可以直接更新。Motion Studio 会迁移旧版输出设置，保留游戏配置和按键映射，并复用已就绪的驱动，包括旧版安装的完整 USB/IP 客户端。只装过 HIDMaestro 的用户可以继续使用键鼠、Xbox 360 和 DualShock 4，需要 DualSense 时再点「补齐安装」。原来使用 SendInput 或 ViGEmBus 的用户如缺少 HIDMaestro，请安装「虚拟输出驱动」。ViGEmBus 可保留给其他软件。遇到版本不匹配或安装不完整时，进入「组件管理 → 虚拟输出驱动 → 驱动详情」处理对应驱动。
+
+HidHide 用于解决实体和映射输出同时被游戏读取的问题。安装组件后，开始映射默认自动隐藏所选实体手柄，保留虚拟输出可见；断线等待保留会话，停止、F12 或退出恢复本次新增规则。仅观察和手柄操作界面不会新增隐藏。可以在「组件管理 → 手柄隐藏」关闭自动隐藏并自行管理规则。详见[隐藏生命周期](docs/hidhide-lifecycle.md)和[游戏转角校准](docs/game-angle-calibration.md)。
 
 在「游戏配置 → 配置工具」或「配置库 → 导入与文件」选择「导入文本配置」，先查看报告再创建。顶栏「更多工具 → 手柄操作界面」暂停映射并进入界面导航，Menu 可继续游戏，前台 View + Menu 可切回界面。详见 [JSM 导入](docs/jsm-import.md)和[手柄操作](docs/gamepad-ui.md)。
 
@@ -122,25 +126,25 @@ Motion Studio is the successor to JSM Studio. It is a Windows controller mapper 
 
 一份 TOML 包含配置名、动作、体感、摇杆、配置层和虚拟手柄设置，可以直接导出分享。设备路径、HidHide 规则、静止零偏、全局切换规则、界面语言和浮层偏好属于本机，不混入分享文件。0.8.0 配置层和触发方式需要对应版本读取；旧配置缺失新字段时使用原行为的默认值。
 
-默认数据位置为当前用户的 AppData/Roaming/io.hotuns.motionstudio，可在「设置与组件」打开。测试可用 MOTION_STUDIO_DATA_DIR 指定隔离目录。保存采用临时文件、刷新、原子替换，并保留上一份有效文件的 .bak。配置 ID 不随名字改变。
+默认数据位置为当前用户的 AppData/Roaming/io.hotuns.motionstudio，可在「更新诊断」打开。测试可用 MOTION_STUDIO_DATA_DIR 指定隔离目录。保存采用临时文件、刷新、原子替换，并保留上一份有效文件的 .bak。配置 ID 不随名字改变。
 
 示例见 examples/。格式版本为 `schema_version = 1`。旧配置中的 `virtual_gamepad = true` 对应 `"xbox_360"`，`false` 对应 `"none"`。保存或导出时写入目标名称，DualShock 4 使用 `"dualshock_4"`。新版本自动补齐新增设置的默认值，旧单键动作可直接读取；组合键、滚轮、侧键及连续滚动配置需要 0.4.0 或后续版本。未知字段和版本会被明确拒绝。动作说明见 [docs/bindings.md](docs/bindings.md)，完整体感说明见 [docs/motion.md](docs/motion.md)。
 
 ## 当前边界
 
 - 支持 Windows x64。玩家／世界坐标、倾斜与去重力加速度已接入；轴向、长期握持与游戏手感需要用户在真实设备上验收。当前使用单个设备的 IMU，不包含多传感器融合。
-- DualShock 4 输出提供标准输入报告，实体手柄有触摸板按键时也可映射点按。DualSense（PS5）是另一种设备，FlexInput 使用单独的 HIDMaestro 后端。当前的 ViGEmBus 输出范围为 Xbox 360 和 DualShock 4。 [ViGEmBus 支持的设备](https://github.com/nefarius/ViGEmBus#emulated-devices)
+- 虚拟 DualShock 4 支持手柄按键、触摸板点按和六轴传感器直通。需要完整触点、自适应扳机、触觉音频或扬声器时请选择虚拟 DualSense。
 - 光标切换读取 Windows 系统光标可见性，不能识别游戏自己绘制的光标或判断是否进入战斗。
 - 自动重连要求原设备路径一致。换 USB 口、接收器或连接模式后需要重新选择接口。只报告 XInput 槽位的设备断开后也需要重新选择。
 - 引擎崩溃后恢复待机，不自动重新发送按键。连续一分钟内三次故障后停止自动重试。
 - JSM 关联文件在预览时展开。复杂手柄重排和动态载入规则需查看转换报告并手动调整。
 - 不保证跨权限等级输入或任意游戏/反作弊兼容性；软件不修改游戏进程。
 
-0.6.0 默认使用 FlexInput 的 HIDMaestro 原生 HID 输出，覆盖键盘、组合键、相对鼠标、双向滚轮、侧键及 Xbox／DS4。兼容模式保留 SendInput／ViGEm；观察和手柄操作界面不创建输出设备。首次安装及设备创建需要用户在 Windows 中授权。详见 [HIDMaestro 使用说明](docs/hidmaestro-output.md) 和 [游戏兼容性边界](docs/output-compatibility.md)。
+仅观察和手柄操作界面不会创建输出设备。首次安装及设备创建需要在 Windows 中授权。详见 [HIDMaestro 使用说明](docs/hidmaestro-output.md) 和 [游戏兼容性边界](docs/output-compatibility.md)。
 
 ## 来源
 
-FlexInput 源码固定在 c69f53ad3bca4ed34ef5f2d63509addaa7c767be，保留 MIT 许可。Motion Studio 直接复用核心数据和求值器、SDL 输入、物理源预处理、JSM Config 双段扳机、节点描述、HIDMaestro 和 ViGEm 手柄设备。Studio 管理配置、设备、输出生命周期和界面。
+FlexInput 源码固定在 c69f53ad3bca4ed34ef5f2d63509addaa7c767be，保留 MIT 许可。Motion Studio 直接复用核心数据和求值器、SDL 输入、物理源预处理、JSM Config 双段扳机、节点描述、HIDMaestro 和 USB/IP 复合手柄设备。Studio 管理配置、设备、输出生命周期和界面。
 
 SDL3 使用官方主线的 3.5.0 Windows x64 开发构建和配套导入库。Apex 6 Pro 固件修复轴向问题后，已撤掉原 Flydigi device 150 陀螺仪换轴补丁。来源、固定哈希及补丁退役记录见 [vendor/sdl3/](vendor/sdl3/README.md)。引擎使用标准 SDL 到 FlexInput 的坐标转换。
 

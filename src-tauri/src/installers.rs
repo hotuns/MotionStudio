@@ -1,25 +1,10 @@
-use serde::{Deserialize, Serialize};
+use super::component_removal::Component;
+use motion_core::hidmaestro::maintenance::{self, Job, Progress};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::{
-    collections::BTreeMap,
-    fs::File,
-    io::Read,
-    path::{Path, PathBuf},
-};
-use tauri::{AppHandle, Manager};
+use std::{fs::File, io::Read, path::Path};
+use tauri::AppHandle;
 
-const MANIFEST: &str = include_str!("../drivers/manifest.json");
-#[derive(Deserialize)]
-struct Manifest {
-    version: u32,
-    installers: BTreeMap<String, Installer>,
-}
-#[derive(Deserialize)]
-struct Installer {
-    file: String,
-    sha256: String,
-    size: u64,
-}
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallResult {
@@ -27,24 +12,7 @@ pub struct InstallResult {
     pub reboot_required: bool,
     pub exit_code: u32,
 }
-fn installer(kind: &str) -> Result<Installer, String> {
-    if !["hidhide", "vigem", "usbip"].contains(&kind) {
-        return Err("Unknown driver installer".into());
-    }
-    let mut manifest: Manifest = serde_json::from_str(MANIFEST).map_err(|e| e.to_string())?;
-    if manifest.version != 1 {
-        return Err("Unsupported driver manifest".into());
-    }
-    let value = manifest
-        .installers
-        .remove(kind)
-        .ok_or("Bundled driver installer is missing")?;
-    if value.file.contains(['/', '\\']) || !value.file.ends_with(".exe") {
-        return Err("Invalid bundled installer filename".into());
-    }
-    Ok(value)
-}
-fn verify(path: &Path, expected: &Installer) -> Result<File, String> {
+fn verify(path: &Path, sha256: &str) -> Result<File, String> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
@@ -54,10 +22,7 @@ fn verify(path: &Path, expected: &Installer) -> Result<File, String> {
     }
     let mut file = options
         .open(path)
-        .map_err(|e| format!("Bundled driver installer was not found: {e}"))?;
-    if file.metadata().map_err(|e| e.to_string())?.len() != expected.size {
-        return Err("Bundled driver installer size mismatch. Reinstall Motion Studio.".into());
-    }
+        .map_err(|e| format!("Bundled engine was not found: {e}"))?;
     let mut digest = Sha256::new();
     let mut buffer = [0u8; 65536];
     loop {
@@ -67,8 +32,8 @@ fn verify(path: &Path, expected: &Installer) -> Result<File, String> {
         }
         digest.update(&buffer[..size]);
     }
-    if format!("{:x}", digest.finalize()) != expected.sha256 {
-        return Err("Bundled driver installer checksum mismatch. Reinstall Motion Studio.".into());
+    if format!("{:x}", digest.finalize()) != sha256 {
+        return Err("Bundled engine checksum mismatch. Reinstall Motion Studio.".into());
     }
     Ok(file)
 }
@@ -79,19 +44,6 @@ pub(super) fn result(code: u32) -> Result<InstallResult, String> {
         1223 | 1602 | 0x80070642 => Ok(InstallResult {cancelled:true,reboot_required:false,exit_code:code}),
         _ => Err(format!("Driver installer exited with code {code} (0x{code:08X}). Check the installer message and try again.")),
     }
-}
-fn resource(app: &AppHandle, filename: &str) -> Result<PathBuf, String> {
-    if cfg!(debug_assertions) {
-        return Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("drivers")
-            .join(filename));
-    }
-    Ok(app
-        .path()
-        .resource_dir()
-        .map_err(|e| e.to_string())?
-        .join("drivers")
-        .join(filename))
 }
 pub fn expected_engine_hash() -> Result<String, String> {
     #[cfg(debug_assertions)]
@@ -111,79 +63,90 @@ pub fn expected_engine_hash() -> Result<String, String> {
 }
 pub fn verify_engine(path: &Path) -> Result<File, String> {
     let sha256 = expected_engine_hash()?;
-    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
-    verify(
-        path,
-        &Installer {
-            file: "motion-engine.exe".into(),
-            sha256,
-            size,
-        },
-    )
+    verify(path, &sha256)
 }
-pub(super) fn hidmaestro_result(operation: anyhow::Result<()>) -> Result<InstallResult, String> {
+
+// Called with the component lock held. The parent locks the engine image and
+// the elevated peer stages and verifies each payload from its own manifest.
+pub(super) fn maintain(
+    app: &AppHandle,
+    jobs: &[Job],
+    mut notify: impl FnMut(Progress),
+) -> Result<InstallResult, String> {
+    let path = super::runtime::engine_path(app)?;
+    let _verified = verify_engine(&path)?;
+    let mut code = 0;
+    let operation = maintenance::run(&path, jobs, |step| {
+        if let Some(exit) = step.exit_code {
+            if exit != 0 {
+                code = exit;
+            }
+        }
+        notify(step);
+    });
     match operation {
-        Ok(()) => result(0),
+        Ok(()) => result(code),
         Err(e) if e.to_string().contains("已取消 Windows 管理员授权") => result(1223),
         Err(e) => Err(format!("{e:#}")),
     }
 }
-pub fn install(app: &AppHandle, kind: &str) -> Result<InstallResult, String> {
+
+pub fn install(
+    app: &AppHandle,
+    kinds: &[Component],
+    repair: bool,
+    mut notify: impl FnMut(Progress),
+) -> Result<InstallResult, String> {
     if !cfg!(all(windows, target_arch = "x86_64")) {
         return Err("Bundled drivers require Windows x64".into());
     }
-    if kind == "hidmaestro" {
-        let _gate = super::components::GATE
-            .lock()
-            .map_err(|_| "Component control lock failed")?;
-        let (status, error) = motion_core::hidmaestro::driver_status();
-        if status != "missing" {
-            return Err(error.unwrap_or_else(|| "HIDMaestro 已安装，请重新检测组件状态".into()));
-        }
-        let path = super::runtime::engine_path(app)?;
-        let _verified_engine = verify_engine(&path)?;
-        return hidmaestro_result(motion_core::hidmaestro::install_driver(&path))
-            .map_err(|e| format!("HIDMaestro 安装失败：{e}"));
+    if kinds.is_empty() || kinds.len() > 3 || (repair && kinds.len() != 1) {
+        return Err("Invalid component maintenance plan".into());
     }
-    let entry = installer(kind)?;
     let _gate = super::components::GATE
         .lock()
         .map_err(|_| "Component control lock failed")?;
-    use super::component_removal::Component;
-    let component = match kind {
-        "hidhide" => Component::HidHide,
-        "vigem" => Component::Vigem,
-        "usbip" => Component::Usbip,
-        _ => return Err("Unknown driver installer".into()),
-    };
-    let (status, _) = component.inspect();
-    if status.status != "missing" {
-        return Err("The driver is already installed or its state is unknown. Detect again; restart Windows if the installed driver is not running.".into());
-    }
-    let path = resource(app, &entry.file)?;
-    let _verified_file = verify(&path, &entry)?;
-    let log = super::runtime::runtime_dir(app)?.join(format!("driver-install-{kind}.log"));
-    if let Some(parent) = log.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let parameters = if kind == "usbip" {
-        // The upstream compact type includes the client and virtual host controller.
-        format!(r#"/SILENT /TYPE=compact /NORESTART /RESTARTEXITCODE=3010 /LOG="{}""#, log.display())
-    } else {
-        setup_parameters(&log)
-    };
-    launch(&path, &parameters, "runas").and_then(|code| {
-        if kind == "usbip" && matches!(code, 2 | 5) {
-            Ok(InstallResult { cancelled: true, reboot_required: false, exit_code: code })
-        } else {
-            result(code)
+    let mut jobs = Vec::new();
+    for (i, &kind) in kinds.iter().enumerate() {
+        if kinds[..i].contains(&kind) || kind == Component::Vigem {
+            return Err("Invalid component selection".into());
         }
-    })
-        .map_err(|error| format!("{error} 安装日志：{}", log.display()))
+        // Recheck under the application lock after observation has stopped.
+        let (info, removal) = kind.inspect();
+        if info.status == "restart_required" {
+            return result(3010);
+        }
+        if repair {
+            match (kind, removal) {
+                (Component::HidMaestro, Some(super::component_removal::Removal::HidMaestro)) => {
+                    jobs.push(Job::RepairHidmaestro)
+                }
+                (Component::Usbip, Some(super::component_removal::Removal::Usbip)) => {
+                    jobs.push(Job::RepairUsbip)
+                }
+                _ => return Err("组件来源或状态已变化，请重新检测。".into()),
+            }
+        } else if info.status == "missing" {
+            jobs.push(match kind {
+                Component::HidMaestro => Job::Hidmaestro,
+                Component::HidHide => Job::Hidhide,
+                Component::Usbip => Job::Usbip,
+                Component::Vigem => unreachable!(),
+            });
+        } else if info.status != "running" {
+            return Err(info
+                .error
+                .unwrap_or_else(|| "已有组件未就绪，请先修复或重启 Windows。".into()));
+        }
+    }
+    if jobs.is_empty() {
+        return result(0);
+    }
+    maintain(app, &jobs, &mut notify)
 }
 
 #[cfg(windows)]
-pub(super) fn uninstall_product(id: uuid::Uuid) -> Result<InstallResult, String> {
+pub(super) fn msi_product(id: uuid::Uuid, repair:bool) -> Result<InstallResult, String> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
     let mut directory = [0u16; 32768];
@@ -192,22 +155,27 @@ pub(super) fn uninstall_product(id: uuid::Uuid) -> Result<InstallResult, String>
     if len == 0 || len >= directory.len() {
         return Err("Windows system directory unavailable".into());
     }
-    let exe = PathBuf::from(OsString::from_wide(&directory[..len])).join("msiexec.exe");
+    let exe = std::path::PathBuf::from(OsString::from_wide(&directory[..len])).join("msiexec.exe");
     let code = id.braced().to_string().to_ascii_uppercase();
     // Let Windows Installer resolve the registered product and request its own
     // privileges, just as it does from Installed apps.
-    launch(&exe, &format!("/x {code} /norestart"), "open").and_then(result)
+    let action = if repair { "/fa" } else { "/x" };
+    launch(&exe, &format!("{action} {code} /norestart"), "open").and_then(result)
 }
 #[cfg(not(windows))]
-pub(super) fn uninstall_product(_: uuid::Uuid) -> Result<InstallResult, String> {
+pub(super) fn msi_product(_: uuid::Uuid, _:bool) -> Result<InstallResult, String> {
     Err("Driver removal requires Windows".into())
 }
 
-// Both pinned official EXEs use Advanced Installer. Hide the bootstrapper and
-// MSI wizard, retaining explicit Windows elevation and suppressing auto-reboot.
-fn setup_parameters(log: &Path) -> String {
-    format!("/exenoui /qn /norestart /L*V \"{}\"", log.display())
+pub(super) fn usbip_uninstaller(path: &Path) -> Result<InstallResult, String> {
+    // Keep Inno Setup interactive. It uses the same nonzero outcome for a
+    // cancelled prompt and a fatal error. Only report success after rechecking.
+    match launch(path, "/NORESTART", "open")? {
+        code @ (0 | 1223) => result(code),
+        code => Err(format!("USB/IP 卸载已取消或未完成（{code}），请重新检测。")),
+    }
 }
+
 #[cfg(windows)]
 fn launch(path: &Path, arguments: &str, verb: &str) -> Result<u32, String> {
     use std::os::windows::ffi::OsStrExt;
@@ -280,28 +248,6 @@ fn launch(_: &Path, _: &str, _: &str) -> Result<u32, String> {
 mod tests {
     use super::*;
     #[test]
-    fn unattended_setup_keeps_restart_suppressed_and_quotes_the_log_path() {
-        assert_eq!(setup_parameters(Path::new(r"C:\Users\新 用户\driver-install-hidhide.log")), r#"/exenoui /qn /norestart /L*V "C:\Users\新 用户\driver-install-hidhide.log""#);
-    }
-    #[test]
-    fn bundled_installers_match_the_pinned_manifest() {
-        for kind in ["hidhide", "vigem", "usbip"] {
-            let entry = installer(kind).unwrap();
-            verify(
-                &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("drivers")
-                    .join(&entry.file),
-                &entry,
-            )
-            .unwrap();
-        }
-    }
-    #[test]
-    fn rejects_unknown_installer_without_launching_anything() {
-        assert!(installer("../cmd.exe").is_err());
-        assert!(installer("SDL").is_err());
-    }
-    #[test]
     fn distinguishes_cancel_failure_and_restart() {
         assert!(result(1223).unwrap().cancelled);
         assert!(result(1602).unwrap().cancelled);
@@ -311,18 +257,9 @@ mod tests {
     }
     #[test]
     fn refuses_an_existing_file_with_the_wrong_hash() {
-        let entry = installer("hidhide").unwrap();
-        let bad = Installer {
-            sha256: "0".repeat(64),
-            ..entry
-        };
-        assert!(verify(
-            &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("drivers")
-                .join(&bad.file),
-            &bad
-        )
-        .unwrap_err()
-        .contains("checksum"));
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("drivers/manifest.json");
+        assert!(verify(&path, &"0".repeat(64))
+            .unwrap_err()
+            .contains("checksum"));
     }
 }

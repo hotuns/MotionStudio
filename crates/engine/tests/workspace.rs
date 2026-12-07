@@ -46,18 +46,16 @@ fn interrupted_game_import_discards_only_uncommitted_profiles() {
 
 #[test]
 fn output_backend_defaults_migrate_locally_and_do_not_enter_game_profiles() {
-    use motion_core::{output::OutputBackend, storage::Settings};
-    let mut settings: Settings =
-        serde_json::from_str(r#"{"version":1,"selected_profile":"keyboard"}"#).unwrap();
-    assert_eq!(settings.output_backend, OutputBackend::HidMaestro);
+    use motion_core::storage::Settings;
     let tmp = Sandbox::new();
     let store = Store::open(tmp.0.clone()).unwrap();
-    settings.output_backend = OutputBackend::Legacy;
-    store.save_settings(&settings).unwrap();
-    assert_eq!(
-        store.settings().unwrap().output_backend,
-        OutputBackend::Legacy
-    );
+    let path = tmp.0.join("settings.json");
+    std::fs::write(&path, r#"{"version":1,"selected_profile":"keyboard","output_backend":"legacy","gamepad_backend":"vigem","auto_hide":false}"#).unwrap();
+    let settings = store.settings().unwrap();
+    assert!(!settings.auto_hide);
+    assert_eq!(settings.selected_profile, "keyboard");
+    let saved = std::fs::read_to_string(path).unwrap();
+    assert!(!saved.contains("output_backend") && !saved.contains("gamepad_backend"));
     assert!(serde_json::from_str::<Settings>(r#"{"output_backend":"fake_driver"}"#).is_err());
     let profile = store.load("keyboard").unwrap().profile;
     assert!(!toml::to_string(&profile)

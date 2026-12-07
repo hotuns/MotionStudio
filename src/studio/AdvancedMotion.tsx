@@ -3,7 +3,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {isSensorOutput,sensorOutputLabel} from '../sensor-passthrough';
 import type { MotionConfig, Profile } from '../types';
 import {useLanguage} from '../i18n';
-import {flickOutput,nativeSmoothing,usesJsmAim} from '../motion-presets';
+import {nativeSmoothing,usesJsmAim,smoothingPresets,smoothingPreset,setSmoothingPreset} from '../motion-presets';
 import {bezierFromGainPreview,bezierFromKnots} from '../bezier';
 import { Range, Toggle } from './Controls';
 import {SettingField, SettingLabel, SettingSection, settingStyles} from './SettingLayout';
@@ -11,7 +11,7 @@ import {PadInputPicker} from './PadInputPicker';
 import {padChoices} from './binding-choices';
 import { CurveEditor } from './CurveEditor';
 import {BezierCurveEditor} from './BezierCurveEditor';
-import { AccelerationCurve, FlickReleaseCurve, ResponseCurve, StabilityCurve, useStabilityPreview, withStabilityValue } from './StabilityCurves';
+import { AccelerationCurve, ResponseCurve, StabilityCurve, useStabilityPreview, withStabilityValue } from './StabilityCurves';
 import styles from './MotionControls.module.css';
 
 export type MotionUpdate=(change:(profile:Profile)=>void)=>void;
@@ -33,7 +33,7 @@ export function FilterAxisChoice({profile,update,field,label}:Props&{field:'smoo
     options={[['both','水平与垂直'],['horizontal','仅水平'],['vertical','仅垂直']]}
     onChange={v=>mutate(update,field,v)}/>;
 }
-function ControlInput({label,value,onChange}:{label:string;value:string|null;onChange:(v:string|null)=>void}) {
+export function ControlInput({label,value,onChange}:{label:string;value:string|null;onChange:(v:string|null)=>void}) {
   return <SettingField label={label}><div className="studio-field"><SettingLabel label={label}/><PadInputPicker label={label} value={value??''}
     groups={[{options:[{value:'',label:'不设置'}]}, ...padChoices()]} onChange={v=>onChange(v||null)}/></div></SettingField>;
 }
@@ -50,7 +50,28 @@ const spaceHelp = {
   world_lean: '左右歪手柄控制水平瞄准，且水平和上下方向都以地面重力为参考。',
 };
 const mutate=(update:MotionUpdate,key:string,value:unknown)=>update(p=>{(p.gyro.motion as unknown as Record<string,unknown>)[key]=value;});
-const nested=(update:MotionUpdate,group:'rotation'|'flick'|'trackball',key:string,value:unknown)=>update(p=>{(p.gyro.motion[group] as unknown as Record<string,unknown>)[key]=value;});
+const nested=(update:MotionUpdate,group:'rotation'|'trackball',key:string,value:unknown)=>update(p=>{(p.gyro.motion[group] as unknown as Record<string,unknown>)[key]=value;});
+
+export function MotionControlSettings({profile,update}:Props) {
+  const m=profile.gyro.motion;
+  const jsm=usesJsmAim(profile.gyro);
+  const set=(k:string,v:unknown)=>mutate(update,k,v);
+  return (
+    <SettingSection id="motion-posture" title="体感控制模式" defaultOpen={!jsm} summary={m.mode==='pointer'?'角速度瞄准':m.mode==='steering'?'姿态控制摇杆':'体感旋转摇杆方向'}>
+      <Choice label="控制方式" value={m.mode} settingPath={['gyro.motion.mode','gyro.output','gyro.motion.edge.mode']}
+        options={[["pointer","角速度瞄准"],["steering","姿态控制摇杆"],["stick_rotation","体感旋转摇杆方向"]]} onChange={v=>update(p=>{
+          p.gyro.motion.mode=v as MotionConfig['mode'];
+          if(v!=='pointer') {p.gyro.output='right_stick';p.gyro.motion.edge.mode='off';}
+        })}/>
+      {!jsm&&<><div className={settingStyles.fieldGrid}>
+        <ControlInput label="姿态归零按键" value={m.reset_input} onChange={v=>set('reset_input',v)}/>
+        <ControlInput label="设置正前方按键" value={m.neutral_input} onChange={v=>set('neutral_input',v)}/>
+      </div>
+      <p className={styles.hint}>姿态归零：把当前握姿重新当成正中；设置正前方：只把左右朝向对正，不改高低倾斜。</p>
+      <AdvancedTurning profile={profile} update={update}/></>}
+    </SettingSection>
+  );
+}
 
 export function MotionBehavior({profile,update}:Props) {
   const m=profile.gyro.motion;const set=(k:string,v:unknown)=>mutate(update,k,v);
@@ -63,7 +84,7 @@ export function MotionBehavior({profile,update}:Props) {
     p.gyro.jsm_response={...p.gyro.jsm_response,[key]:Number(value)};
   });
   return <>
-    <SettingSection id="motion-direction" title="方向与握持方式" summary={spaces.find(([value])=>value===space)?.[1]}>
+    <SettingSection id="motion-direction" title="坐标空间与握姿" summary={spaces.find(([value])=>value===space)?.[1]}>
       <Choice label="体感坐标" value={space} options={spaces} onChange={v=>update(p=>{
         if(jsm&&p.gyro.motion.space==='pitch_roll'&&p.gyro.jsm_response?.mouse_x_axes==null) {
           p.gyro.jsm_response={...p.gyro.jsm_response,mouse_x_axes:4};
@@ -79,33 +100,20 @@ export function MotionBehavior({profile,update}:Props) {
       </div>}
       <div className={settingStyles.fieldGrid}>
         <Toggle label="反转水平方向" value={m.invert_x} onChange={v=>set('invert_x',v)}/>
-        <Toggle label="反转垂直方向" value={profile.gyro.invert_y} onChange={v=>update(p=>{p.gyro.invert_y=v;})}/>
+        {(jsm||(m.mode==='steering'&&!m.steering_exclude_y))&&<Toggle label="反转垂直方向" value={profile.gyro.invert_y} onChange={v=>update(p=>{p.gyro.invert_y=v;})}/>}
       </div>
       {(jsm?space==='yaw_plus_roll':space==='pitch_yaw')&&<Range label="横滚参与水平转向" value={m.roll_contribution} min={-100} max={100} step={1} unit="%" onChange={v=>set('roll_contribution',v)}/>}
       {(!jsm||local)&&<SettingField label="习惯握持角度" path="gyro.motion.hold_angles">
         {(jsm?['俯仰']:['俯仰','偏航','横滚']).map((label,i)=><Range key={label} label={label+'补偿'} settingPath={[]} slider={false} value={m.hold_angles[i]} min={-180} max={180} step={1} unit="°" onChange={v=>update(p=>{p.gyro.motion.hold_angles[i]=v;})}/>)}
       </SettingField>}
     </SettingSection>
-    <SettingSection id="motion-posture" title="控制方式与姿态" summary={m.mode==='pointer'?'角速度瞄准':m.mode==='steering'?'姿态控制摇杆':'体感旋转摇杆方向'}>
-      <Choice label="控制方式" value={m.mode} settingPath={['gyro.motion.mode','gyro.output','gyro.motion.edge.mode']}
-        options={[["pointer","角速度瞄准"],["steering","姿态控制摇杆"],["stick_rotation","体感旋转摇杆方向"]]} onChange={v=>update(p=>{
-          p.gyro.motion.mode=v as MotionConfig['mode'];
-          if(v!=='pointer') {p.gyro.output='right_stick';p.gyro.motion.edge.mode='off';}
-        })}/>
-      {!jsm&&<><div className={settingStyles.fieldGrid}>
-        <ControlInput label="姿态归零按键" value={m.reset_input} onChange={v=>set('reset_input',v)}/>
-        <ControlInput label="设置正前方按键" value={m.neutral_input} onChange={v=>set('neutral_input',v)}/>
-      </div>
-      <p className={styles.hint}>姿态归零：把当前握姿重新当成正中；设置正前方：只把左右朝向对正，不改高低倾斜。</p>
-      <AdvancedTurning profile={profile} update={update}/></>}
-    </SettingSection>
-    <SettingSection id="motion-inertia" title="Trackball 惯性体感" summary={m.trackball.horizontal_input||m.trackball.vertical_input?'已设置惯性按键':'未设置'}>
+    {m.mode!=='steering'&&<SettingSection id="motion-inertia" title="惯性滑动" summary={m.trackball.horizontal_input||m.trackball.vertical_input?'已设置惯性按键':'未设置'}>
         <div className={settingStyles.fieldGrid}>
           <ControlInput label="保持水平惯性" value={m.trackball.horizontal_input} onChange={v=>nested(update,'trackball','horizontal_input',v)}/>
           <ControlInput label="保持垂直惯性" value={m.trackball.vertical_input} onChange={v=>nested(update,'trackball','vertical_input',v)}/>
         </div>
         <Range label="惯性衰减" value={m.trackball.decay} min={0} max={20} step={0.1} onChange={v=>nested(update,'trackball','decay',v)} help="按住惯性键时，镜头会顺着刚才的甩手方向继续滑行，松手恢复体感控制。0 表示不减速一直滑。"/>
-    </SettingSection>
+    </SettingSection>}
   </>;
 }
 export function AccelerationSettings({profile,update}:Props) {
@@ -206,6 +214,28 @@ function ButtonStabilitySettings({profile,update}:Props) {
   </div>;
 }
 
+function SmoothingPresets({profile,update}:Props) {
+  const [manual,setManual]=useState(false);
+  const selected=manual?undefined:smoothingPreset(profile.gyro);
+  const native=usesJsmAim(profile.gyro);
+  const paths=native?['smoothing_enabled','smooth_time_ms','smooth_threshold_dps','decay_smoothing','one_euro'].map(k=>'gyro.jsm_response.'+k)
+    :['gyro.motion.smoothing','gyro.smoothing_ms'];
+  return <SettingField label="防抖预设" path={paths}>
+    <div className={settingStyles.row}>
+      <SettingLabel label="防抖预设" help="预设只调整平滑方式和强度。按键扰动抑制、加速曲线、死区、吸附和刹车保持不变。"/>
+      <div className={styles.activationModes} role="group" aria-label="防抖预设">
+        {smoothingPresets.map(([label,ms])=><button key={ms} type="button" className="secondary-btn" aria-pressed={selected===ms}
+          onClick={()=>{setManual(false);update(p=>setSmoothingPreset(p.gyro,ms));}}>{label}</button>)}
+        <button type="button" className="secondary-btn" aria-pressed={selected===undefined} onClick={event=>{
+          setManual(true);
+          event.currentTarget.closest('details')?.querySelector<HTMLElement>('[data-smoothing-controls] :is(button[role="switch"],select):not(:disabled)')?.focus();
+        }}>自定义</button>
+      </div>
+      {selected===undefined&&<span className={styles.hint}>可在下方分别调整各项平滑参数，修改会实时更新预览。</span>}
+    </div>
+  </SettingField>;
+}
+
 export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Props & {onOpenDevice:()=>void;deviceNoise?:number}) {
   const gyro = profile.gyro;
   const m = gyro.motion;
@@ -230,13 +260,14 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
     </div>
     {failed ? <p role="status" className="studio-muted">曲线暂未更新，请检查当前参数。</p>
       : !curves && <p role="status" className="studio-muted">正在计算响应曲线…</p>}
-    {m.mode==='steering' && <p className="studio-muted">姿态控制模式下，角速度曲线仅作参考，倾斜误差曲线显示姿态稳定度。</p>}
+    {m.mode!=='steering'&&<>
 
     <SettingSection id="motion-smoothing" title="防抖与平滑" defaultOpen
       summary={jsm?<>{preEnabled?<>{nativeDecay?'Decay':'阈值平滑'} · {nativeWindow} ms</>:!oneEuro&&!m.button_stability?.enabled?'关闭':null}{oneEuro?' One Euro':''}{m.button_stability?.enabled?' 按键扰动抑制':''}</>
         :oneEuro?<>One Euro · {m.one_euro_cutoff} Hz</>:<>{m.smoothing==='ema'?'EMA':'Decay'} · {gyro.smoothing_ms} ms</>}>
+      <SmoothingPresets key={m.mode} profile={profile} update={update}/>
       <div className={chartColumns + ' ' + styles.smoothingPair}>
-        <div>
+        <div data-smoothing-controls>
           {jsm&&<Toggle label="前置平滑" settingPath="gyro.jsm_response.smoothing_enabled" value={preEnabled}
             onChange={enabled=>setResponse(enabled?{smoothing_enabled:true,
               smooth_time_ms:nativeWindow>0&&(nativeThreshold>0||response?.smooth_time_ms!==undefined||gyro.smoothing_ms>0)?nativeWindow:16,
@@ -267,8 +298,8 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
         <StabilityCurve kind="smoothing" {...graph}/>
       </div>
     </SettingSection>
-    <SettingSection id="motion-idle" title="静止抑制与恢复" summary={jsm?<>{m.cutoff_dps} °/s</>:<>{gyro.noise_threshold} °/s · {m.recovery_ms} ms</>}>
-      <FilterAxisChoice profile={profile} update={update} field="idle_axis" label="抑制与恢复作用轴"/>
+    <SettingSection id="motion-idle" title="死区与恢复" summary={jsm?<>{m.cutoff_dps} °/s</>:<>{gyro.noise_threshold} °/s · {m.recovery_ms} ms</>}>
+      <FilterAxisChoice profile={profile} update={update} field="idle_axis" label="死区作用轴"/>
       {jsm?<div className={chartColumns}><div>
         <Numbers sliders object={m} specs={[["cutoff_dps","死区",0,100,0.1," °/s"]]} onChange={set}/>
         <Range label="完全恢复转速" value={gyro.jsm_response?.cutoff_recovery_dps??0} min={0} max={2000} step={0.1} unit=" °/s"
@@ -296,7 +327,7 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
       </div>
       </div>}
     </SettingSection>
-    <SettingSection id="motion-direction-stability" title={jsm?'方向稳定':'方向稳定与姿态漂移'} summary={<>{m.angle_snap}°</>}>
+    <SettingSection id="motion-direction-stability" title="方向稳定" summary={<>{m.angle_snap}°</>}>
       <div className={styles.stabilityGrid}>
       <div className={chartColumns}>
         <div>
@@ -306,15 +337,6 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
         </div>
           <StabilityCurve kind="snap" {...graph}/>
       </div>
-      {!jsm&&<div className={chartColumns}>
-        <div>
-          <div>
-            <Toggle label="使用重力修正姿态漂移" value={m.drift_correction} onChange={v=>set('drift_correction',v)} help="利用重力修正俯仰/横滚漂移（左右水平漂移无法靠重力修正）。"/>
-            <p className={styles.hint}>预览展示手柄放稳后，约 6° 的倾斜偏差会多快被拉正。</p>
-          </div>
-        </div>
-          <ResponseCurve title="倾斜误差曲线" points={curves?.drift} xLabel="时间（ms）" yLabel="倾斜误差（°）"/>
-      </div>}
       </div>
     </SettingSection>
     <SettingSection id="motion-brake" title="减速刹车" summary={m.brake_strength>0?<>{Math.round(m.brake_strength*100)}%</>:'关闭'}>
@@ -324,6 +346,18 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
       </div>
       <p className={styles.hint}>模拟手腕急停到 30 °/s 时，刹车会帮你压掉多少惯性。</p>
     </SettingSection>
+    </>}
+    {!jsm&&<SettingSection id="motion-drift" title="姿态漂移修正" summary={m.drift_correction?'已启用':'关闭'}>
+      <div className={chartColumns}>
+        <div>
+          <div>
+            <Toggle label="使用重力修正姿态漂移" value={m.drift_correction} onChange={v=>set('drift_correction',v)} help="利用重力修正俯仰/横滚漂移（左右水平漂移无法靠重力修正）。"/>
+            <p className={styles.hint}>预览展示手柄放稳后，约 6° 的倾斜偏差会多快被拉正。</p>
+          </div>
+        </div>
+          <ResponseCurve title="倾斜误差曲线" points={curves?.drift} xLabel="时间（ms）" yLabel="倾斜误差（°）"/>
+      </div>
+    </SettingSection>}
   </div>;
 }
 export function AdvancedTurning({profile,update}:Props) {
@@ -346,102 +380,6 @@ export function AdvancedTurning({profile,update}:Props) {
     </>}
   </>;
 }
-export function FlickStickSettings({profile,update,canMeasure,onFlickCalibration}:Props & {
-  canMeasure:boolean;onFlickCalibration:()=>void;
-}) {
-  const outputId=useId();
-  if(isSensorOutput(profile.gyro.output))return <SettingSection id="flick-main" title="快速转向" summary="传感器直通期间停用">
-    <p className={styles.hint}>切换到鼠标或虚拟右摇杆体感输出后，可使用拨动和配套摇杆瞄准。</p>
-  </SettingSection>;
-  const f=profile.gyro.motion.flick;
-  const change=(key:string,value:unknown)=>nested(update,'flick',key,value);
-  const setControl=(key:'enable_input'|'pause_input',value:string|null)=>update(p=>{
-    const flick=p.gyro.motion.flick;
-    flick[key]=value;
-    if(value)flick[key==='enable_input'?'pause_input':'enable_input']=null;
-  });
-  const mode=f.enabled?(f.rotate_only?'rotate_only':f.only?'flick_only':'flick'):f.stick_aim?'aim':'off';
-  const active=mode!=='off';
-  const destination=flickOutput(profile.gyro);
-  const nativePad=destination==='right_stick';
-  const mixed=destination!==profile.gyro.output;
-  const continuous=mode==='aim';
-  const modes=[['off','关闭'],['flick','拨动／转动'],['flick_only','仅拨动'],['rotate_only','仅转动'],['aim','连续摇杆瞄准']] as const;
-  return <SettingSection id="flick-main" title="快速转向" defaultOpen summary={<>{modes.find(([value])=>value===mode)?.[1]}{active&&<> · {nativePad?'虚拟右摇杆':'鼠标'}</>}</>}>
-      <Choice label="摇杆模式" value={mode} options={modes}
-        settingPath={['gyro.motion.flick.enabled','gyro.motion.flick.only','gyro.motion.flick.rotate_only','gyro.motion.flick.stick_aim']}
-        onChange={v=>update(p=>{Object.assign(p.gyro.motion.flick,{
-          enabled:v==='flick'||v==='flick_only'||v==='rotate_only', only:v==='flick_only', rotate_only:v==='rotate_only', stick_aim:v==='aim',
-        });})}/>
-      {active&&<SettingField label="快速转向输出" path="gyro.motion.flick.destination">
-        <div className={settingStyles.row}>
-          <SettingLabel label="快速转向输出" htmlFor={outputId}/>
-          <select id={outputId} value={f.destination??'follow'} onChange={event=>change('destination',event.currentTarget.value)}>
-            <option value="follow">{profile.gyro.output==='mouse'?'跟随体感（鼠标）':'跟随体感（虚拟右摇杆）'}</option>
-            <option value="mouse">鼠标</option>
-            <option value="right_stick" disabled={profile.virtual_gamepad==='none'}>虚拟右摇杆</option>
-          </select>
-        </div>
-      </SettingField>}
-      {active&&mixed&&<>
-        <p className={styles.hint}>请确认游戏支持同时接收鼠标和手柄输入。两种输出需要分别校准转角。</p>
-        {nativePad
-          ? <Range label="游戏满杆角速度" value={profile.gyro.stick_full_scale_dps} min={30} max={1440} step={1} unit=" °/s" slider={false}
-              onChange={v=>update(p=>{p.gyro.stick_full_scale_dps=v;})}/>
-          : <Range label="基础鼠标计数" value={profile.gyro.counts_per_degree} min={1} max={100} step={0.5} unit=" /°" slider={false}
-              onChange={v=>update(p=>{p.gyro.counts_per_degree=v;})}/>}
-        <div className="studio-actions">
-          <button type="button" className="secondary-btn" disabled={!canMeasure||(!profile.gyro.enabled&&!f.standalone)}
-            onClick={onFlickCalibration}>{nativePad?'校准快速转向（虚拟右摇杆）':'校准快速转向（鼠标）'}</button>
-        </div>
-      </>}
-      {active&&<Choice label="拨动使用的摇杆" value={f.stick} options={sticks} onChange={v=>change('stick',v)}/>}
-      {f.enabled&&<>
-      <Range label="拨动转身阈值" value={f.deadzone} min={0.05} max={1} step={0.01} onChange={v=>change('deadzone',v)}/>
-      {!f.rotate_only&&<section className={styles.flickGroup}>
-        <h3>拨动</h3>
-        <Numbers object={f} specs={[["forward_deadzone","正前方死角",0,180,1,"°"]]} onChange={change}/>
-        <Choice label="拨动角度吸附" value={f.snap_mode??'none'}
-          options={[["none","不吸附"],["four","四向（每 90°）"],["eight","八向（每 45°）"]]} onChange={v=>change('snap_mode',v)}/>
-        {(f.snap_mode??'none')!=='none'&&<Range label="拨动角度吸附强度" value={(f.snap_strength??1)*100} min={0} max={100} step={1} unit="%"
-          onChange={v=>change('snap_strength',v/100)} help="100% 严格对齐最近方向，0% 保持实际手推角度，中间值稍微帮你拉正。只影响瞬间拨动，不影响后续绕圈。"/>}
-        {nativePad?<p className={styles.hint}>{`按当前游戏满杆转速，转过 90° 约需 ${Math.round(90000/profile.gyro.stick_full_scale_dps)} ms。`}</p>:<div className={settingStyles.columns}>
-          <div>
-            <Numbers sliders object={f} specs={[["smooth_ms","180° 基准释放时间",0,2000,1," ms"]]} onChange={change}/>
-            <Range label="按转角调整时间" value={f.time_exponent??0} min={0} max={2} step={0.05} onChange={v=>change('time_exponent',v)}
-              help="0 表示不管转多少度都花同样时间；1 表示转角越小耗时越短；2 会让小角度转身更干脆。只影响瞬间拨动。"/>
-            <p className={styles.hint}>预计转角耗时：45° {Number((f.smooth_ms*Math.pow(0.25,f.time_exponent??0)).toFixed(1))} ms · 90° {Number((f.smooth_ms*Math.pow(0.5,f.time_exponent??0)).toFixed(1))} ms · 180° {f.smooth_ms} ms</p>
-          </div>
-          <div><FlickReleaseCurve duration={f.smooth_ms} onChange={v=>change('smooth_ms',v)}/></div>
-        </div>}
-      </section>}
-      {!f.only&&<section className={styles.flickGroup}>
-        <h3>转动</h3>
-        <Range label="外圈转动平滑阈值" value={f.rotate_smooth_override??-1} min={-1} max={3.14} step={0.01} slider={false}
-          onChange={v=>change('rotate_smooth_override',v)} help="单位为弧度。填负数用默认平滑，填 0 完全关闭外圈转动平滑。"/>
-      </section>}
-      </>}
-      {continuous&&<section className={styles.flickGroup}>
-        <h3>配套摇杆瞄准</h3>
-        <Numbers object={f} specs={[["aim_sensitivity","摇杆瞄准倍率",0.01,100,0.1,"×"],["max_dps","连续瞄准基础转速",1,4000,1," °/s"]]} onChange={change}/>
-        {!nativePad&&<Numbers object={f} specs={[["vertical_ratio","摇杆纵向比例",0.01,10,0.05,"×"]]} onChange={change}/>}
-        <p className={styles.hint}>只调整连续摇杆瞄准的手感，不影响拨动转身角度和游戏满杆转速。</p>
-      </section>}
-      {active&&<section className={styles.flickGroup}>
-        <h3>共用启用与输出规则</h3>
-        <Toggle label="关闭体感时也启用" value={f.standalone??false} onChange={v=>change('standalone',v)}/>
-        <div className={settingStyles.fieldGrid}>
-          <ControlInput label="按住启用（不设置则常开）" value={f.enable_input} onChange={v=>setControl('enable_input',v)}/>
-          <ControlInput label="按住暂停拨动" value={f.pause_input??null} onChange={v=>setControl('pause_input',v)}/>
-        </div>
-        <p className={styles.hint}>「按住启用」和「按住暂停」二选一，设了一个会清空另一个；都不设则一直生效。</p>
-        <Choice label="原始摇杆输出" value={f.suppress} options={[["full","使用时屏蔽"],["deadzone","只屏蔽外圈"],["off","保留原始输出"]]} onChange={v=>change('suppress',v)}/>
-        {!f.standalone&&!profile.gyro.enabled&&<p className={styles.hint}>请先去「体感」开启体感，或打开上面的「关闭体感时也启用」。</p>}
-        <p className={styles.hint}>这些规则由拨动转身和配套摇杆瞄准共用。</p>
-      </section>}
-  </SettingSection>;
-}
-
 type GameCalibrationProps = {
   canMeasure: boolean;
   onOpenCalibration: () => void;
@@ -450,30 +388,26 @@ type GameCalibrationProps = {
 export function GameAngleCalibration({profile, canMeasure, onOpenCalibration}: GameCalibrationProps & {profile:Profile}) {
   return <>
     <p className={styles.hint}>先保存配置并启动映射，再打开校准悬浮窗。在游戏里瞄准一个参照物试转 360°，边调数值边试转，刚好转回原位就保存。</p>
-    {profile.gyro.output==='right_stick'&&<p className={styles.hint}>{usesJsmAim(profile.gyro)||profile.gyro.motion.flick.enabled||profile.gyro.motion.flick.stick_aim
-      ? '先测好游戏满杆转速。游戏摇杆响应不线性时，再到「线性补偿」测量游戏曲线。校准后请保持游戏灵敏度不变。'
-      : '用摇杆拨动前，请把游戏里的摇杆曲线设为线性，并关掉边缘加速等转向加速。校准完别再改游戏灵敏度。'}</p>}
+    {profile.gyro.output==='right_stick'&&<p className={styles.hint}>先校准满杆角速度。游戏摇杆响应不线性时，再到「线性补偿」打开游戏内曲线校准。校准后请保持游戏灵敏度不变。</p>}
     <div className="studio-actions">
-      <button type="button" className="primary-btn" disabled={!canMeasure||(!profile.gyro.enabled&&!(flickOutput(profile.gyro)===profile.gyro.output&&profile.gyro.motion.flick.standalone&&(profile.gyro.motion.flick.enabled||profile.gyro.motion.flick.stick_aim)))}
+      <button type="button" className="primary-btn" disabled={!canMeasure}
         onClick={onOpenCalibration}>打开校准悬浮窗</button>
     </div>
     </>;
 }
 
-export function MotionOutputChoice({profile,update,vigemGamepad,disabled}: Props & {vigemGamepad:boolean;disabled?:boolean}) {
+export function MotionOutputChoice({profile,update,disabled}: Props & {disabled?:boolean}) {
   const id=useId();
   const gyro=profile.gyro;
   const passthrough=isSensorOutput(gyro.output);
   const isDs4=profile.virtual_gamepad==='dualshock_4';
   const isDualSense=profile.virtual_gamepad==='dualsense';
   const sensorOutput=isDualSense?'dualsense_imu':'ds4_imu';
-  const canUsePassthrough=isDualSense||(isDs4&&vigemGamepad);
+  const canUsePassthrough=isDualSense||isDs4;
   const outputLocked=disabled||(gyro.motion.mode!=='pointer'&&!passthrough&&!canUsePassthrough);
   const help=profile.virtual_gamepad==='none'
     ?'在游戏配置页头选择虚拟手柄，即可使用右摇杆输出。'
-    :isDs4&&!vigemGamepad
-    ?'请在「全局输出」将虚拟手柄后端设为 ViGEm，再使用 DS4 传感器直通。'
-    :!isDs4&&!isDualSense?'选择虚拟 DualSense（PS5）或使用 ViGEm 的虚拟 DualShock 4，即可直通六轴传感器。':undefined;
+    :!canUsePassthrough?'选择虚拟 DualSense（PS5）或 DualShock 4（PS4），即可直通六轴传感器。':undefined;
   return <SettingField label="体感输出" disabled={outputLocked}>
     <div className={settingStyles.row}><SettingLabel label="体感输出" htmlFor={id} help={help}/><select id={id} value={gyro.output}
       disabled={outputLocked} onChange={event=>{
@@ -487,32 +421,21 @@ export function MotionOutputChoice({profile,update,vigemGamepad,disabled}: Props
   </SettingField>;
 }
 
-export const MotionOutputSettings = memo(function MotionOutputSettings({profile,update,canMeasure,onOpenCalibration,vigemGamepad,tab}:
-  Props&GameCalibrationProps&{vigemGamepad:boolean;tab:'motion'|'sticks'}) {
+export const MotionCalibrationSettings = memo(function MotionCalibrationSettings({profile,update,canMeasure,onOpenCalibration}:
+  Props&GameCalibrationProps) {
   useLanguage();
   const gyro=profile.gyro;
-  const passthrough=isSensorOutput(gyro.output);
-  const showMouseScale=passthrough
-    ? gyro.motion.turns.some(turn=>turn.output!=='right_stick')
-    : gyro.output==='mouse';
-  const showStickScale=passthrough
-    ? gyro.motion.turns.some(turn=>turn.output!=='mouse')
-    : gyro.output==='right_stick';
-  if(tab==='motion'&&passthrough&&!showStickScale&&!showMouseScale)return null;
-  const title=tab==='motion'?'游戏内转角校准':passthrough?'体感输出':'体感输出与转角校准';
-  return <SettingSection id="motion-calibration" title={title}
-    summary={isSensorOutput(gyro.output)?sensorOutputLabel(gyro.output):gyro.output==='mouse'?'鼠标':'虚拟右摇杆'}>
-    {tab==='sticks'&&<MotionOutputChoice profile={profile} update={update} vigemGamepad={vigemGamepad}/>}
-    {passthrough
-      ?(showStickScale||showMouseScale)&&<p className={styles.hint}>下面的转角换算用于按键触发的定角转身。</p>
-      :<>
-      <p className={styles.hint}>这里设置体感输出。拨动、转动和连续摇杆瞄准的输出可在「摇杆 → 快速转向」中单独选择。</p>
-      {profile.virtual_gamepad==='none'&&<p className={styles.hint}>在游戏配置页头选择虚拟手柄，即可使用右摇杆输出。</p>}
-    </>}
+  const pointer=gyro.enabled&&usesJsmAim(gyro);
+  const showMouseScale=(pointer&&gyro.output==='mouse')||gyro.motion.turns.some(turn=>turn.output!=='right_stick');
+  const showStickScale=(pointer&&gyro.output==='right_stick')||gyro.motion.turns.some(turn=>turn.output!=='mouse');
+  if(!showStickScale&&!showMouseScale)return null;
+  return <SettingSection id="motion-calibration" title="游戏内转角校准"
+    summary={showMouseScale&&showStickScale?'鼠标与虚拟右摇杆':showMouseScale?'鼠标':'虚拟右摇杆'}>
+    {!pointer&&<p className={styles.hint}>下面的转角换算用于按键触发的定角转身。</p>}
     {showStickScale&&<Range label="游戏满杆角速度" value={gyro.stick_full_scale_dps} min={30} max={1440} step={1} unit=" °/s" slider={false}
       onChange={v=>update(p=>{p.gyro.stick_full_scale_dps=v;})} help="告诉软件游戏推满摇杆时每秒能转多少度，用来换算准星转角（调大它不会突破游戏本身的最高转速）。"/>}
     {showMouseScale&&<Range label="基础鼠标计数" value={gyro.counts_per_degree} min={1} max={100} step={0.5} unit=" /°" slider={false}
       onChange={v=>update(p=>{p.gyro.counts_per_degree=v;})} help="镜头每转 1° 需要发出的基础鼠标移动量，最终速度还会再乘以「体感灵敏度」。"/>}
-    {!passthrough&&<GameAngleCalibration profile={profile} canMeasure={canMeasure} onOpenCalibration={onOpenCalibration}/>}
+    {pointer&&<GameAngleCalibration profile={profile} canMeasure={canMeasure} onOpenCalibration={onOpenCalibration}/>}
   </SettingSection>;
 });

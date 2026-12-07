@@ -32,12 +32,6 @@ pub fn hide_target_ready(path: &str, target: Option<&str>) -> bool {
 #[cfg(windows)]
 pub use session::{acquire, heartbeat, preparing, recover, release, run_helper, verify_outputs};
 
-/// Read-only inventory used to protect native ViGEm output created by this session.
-#[cfg(windows)]
-pub(crate) fn virtual_output_ids() -> Vec<String> {
-    topology::virtual_ids(&topology::inventory())
-}
-
 #[cfg(windows)]
 pub(crate) fn wait_for_composite(serial: &str) -> anyhow::Result<Vec<String>> {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
@@ -48,35 +42,6 @@ pub(crate) fn wait_for_composite(serial: &str) -> anyhow::Result<Vec<String>> {
         if !ids.is_empty() { return Ok(ids); }
         anyhow::ensure!(std::time::Instant::now() < until, "Timed out waiting for the virtual DualSense HID/audio composite device");
         std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-
-/// Target readiness can precede the HID/XInput interface becoming enumerable.
-/// Finish identifying the new pad before merging its IDs with keyboard/mouse IDs.
-#[cfg(windows)]
-pub(crate) fn wait_for_virtual_gamepad(baseline: &[String]) -> anyhow::Result<Vec<String>> {
-    use std::time::{Duration, Instant};
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let nodes = topology::inventory();
-        let virtual_ids = topology::virtual_ids(&nodes);
-        let ids: Vec<_> = nodes
-            .iter()
-            .filter(|node| {
-                (node.gaming || node.xinput)
-                    && policy::contains(&virtual_ids, &node.id)
-                    && !policy::contains(baseline, &node.id)
-            })
-            .map(|node| node.id.clone())
-            .collect();
-        if !ids.is_empty() {
-            return Ok(ids);
-        }
-        anyhow::ensure!(
-            Instant::now() < deadline,
-            "ViGEm 虚拟手柄已创建，但等待 HID/XInput 游戏接口枚举超时，已暂停输出"
-        );
-        std::thread::sleep(Duration::from_millis(20));
     }
 }
 

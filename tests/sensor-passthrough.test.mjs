@@ -7,26 +7,27 @@ import {renderToStaticMarkup} from 'react-dom/server';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const bundle=await build({absWorkingDir:root,stdin:{resolveDir:root,contents:
-  "export * from './src/sensor-passthrough'; export {MotionOutputSettings} from './src/studio/AdvancedMotion';"},
+  "export * from './src/sensor-passthrough'; export {MotionOutputChoice} from './src/studio/AdvancedMotion';"},
   bundle:true,write:false,format:'esm',platform:'node',outfile:'sensor-ui-test.mjs',logLevel:'silent',
   plugins:[{name:'shared-react',setup(builder){
     builder.onResolve({filter:/^react(?:-dom)?(?:\/.*)?$/},args=>({path:import.meta.resolve(args.path),external:true}));
   }}]});
 const code=bundle.outputFiles.find(file=>file.path.endsWith('.mjs')).text;
-const {MotionOutputSettings,profileUsesSensorOutput,setGamepadTarget}=await import('data:text/javascript;base64,'+Buffer.from(code+'\n//# sourceURL=sensor-ui-test.mjs').toString('base64'));
+const {MotionOutputChoice,profileUsesSensorOutput,setGamepadTarget}=await import('data:text/javascript;base64,'+Buffer.from(code+'\n//# sourceURL=sensor-ui-test.mjs').toString('base64'));
 
 function profile(target,output) {
   return {virtual_gamepad:target,gyro:{output,motion:{mode:'pointer',turns:[],flick:{}}},layers:[]};
 }
 
-test('the DualSense selector offers USB/IP sensor output independently of the ViGEm preference',()=>{
-  const render=(p,vigemGamepad)=>renderToStaticMarkup(createElement(MotionOutputSettings,{profile:p,vigemGamepad}));
-  const ps5=render(profile('dualsense','dualsense_imu'),false);
+test('both Sony targets expose sensor passthrough with no backend selection',()=>{
+  const render=p=>renderToStaticMarkup(createElement(MotionOutputChoice,{profile:p}));
+  const ps5=render(profile('dualsense','dualsense_imu'));
   assert.match(ps5,/<option value="dualsense_imu" selected="">DualSense 传感器直通<\/option>/);
-  assert.match(ps5,/USB\/IP/);
   assert.doesNotMatch(ps5,/value="ds4_imu"/);
-  assert.match(render(profile('dualshock_4','ds4_imu'),true),/<option value="ds4_imu" selected="">/);
-  assert.match(render(profile('dualshock_4','ds4_imu'),false),/<option value="ds4_imu" disabled=""/);
+  const ps4=render(profile('dualshock_4','ds4_imu'));
+  assert.match(ps4,/<option value="ds4_imu" selected="">/);
+  assert.doesNotMatch(ps4,/ViGEm|value="dualsense_imu"/);
+  assert.match(render(profile('xbox_360','mouse')),/<option value="ds4_imu" disabled=""/);
 });
 
 test('switching Sony targets preserves explicit and inherited layer outputs and filter settings',()=>{

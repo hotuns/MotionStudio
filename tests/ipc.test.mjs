@@ -65,7 +65,7 @@ test('worker handles discovery, pinned reconnect, valid/invalid reload, switch a
   const write=(name,target)=>writeFileSync(file,'schema_version = 1\nname = "'+name+'"\nvirtual_gamepad = '+target+'\n');
   write('Initial','true');
   const app=host();t.after(async()=>{await app.close();rmSync(directory,{recursive:true,force:true})});
-  assert.equal((await app.wait(e=>e.type==='hello')).protocol,35);
+  assert.equal((await app.wait(e=>e.type==='hello')).protocol,43);
   assert.deepEqual((await app.wait(e=>e.type==='devices')).devices,[]);
   const config={profile_id:'integration',profile:{...profile('Initial'),virtual_gamepad:true,input:{lstick_directions:'eight_way',lstick_overlap_degrees:45,rstick_overlap_degrees:60}},profile_file:file,device_path:'test://absent/physical/MI_02',emit:false};
   assert.equal((await app.request('start',{config})).ok,true);
@@ -123,15 +123,12 @@ test('advanced motion commands reject invalid or unavailable calibration and kee
   assert.equal(await app.close(),0);
 });
 
-test('independent output guardian exits on owner EOF and heartbeat timeout (empty lease)',async()=>{
-  for(const heartbeatTimeout of [false,true]){
-    const app=host(['--guardian']);
-    await app.wait(e=>e.type==='line'&&e.line==='ready');
-    app.child.stdin.write('{"held":[]}\n');
-    if(!heartbeatTimeout)app.child.stdin.end();
-    const result=await Promise.race([app.closed,delay(4000).then(()=>{if(app.child.exitCode===null){app.child.kill();throw new Error('Guardian timeout')}})]);
-    assert.equal(result,0);
-  }
+test('idle maintenance releases warm output without starting any devices',async t=>{
+  const app=host();t.after(async()=>app.close());
+  await app.wait(e=>e.type==='hello');
+  assert.equal((await app.request('prepare_maintenance')).ok,true);
+  assert.equal((await app.request('prepare_maintenance')).ok,true);
+  assert.ok(!app.events.some(e=>e.type==='status'&&e.status.emitting));
 });
 
 test('UI navigation is a blank observer without requiring a profile and scan/stop clears it',async t=>{

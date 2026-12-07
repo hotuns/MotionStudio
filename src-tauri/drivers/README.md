@@ -1,23 +1,21 @@
-# Bundled driver installers
+# Bundled drivers
 
-These unmodified official installers are redistributed for optional installation from Motion Studio's Settings & components page. They are included as Tauri resources; the frontend does not download them at runtime.
+The Components page checks the current profile and offers installation only after a user action. A batch shares one administrator prompt. The elevated engine accepts fixed operations over an authenticated pipe, verifies each resource against its compiled manifest, and stages trusted bytes in a directory restricted to administrators and SYSTEM. Setup stops on failure or cancellation. Restart requests are reported to the user.
 
-Motion Studio 0.6.0 also embeds HIDMaestro v2.0.1's driver package (INF DriverVer 2.0.0.2201) through the pinned FlexInput native client, inside motion-engine.exe. Its four original DLL/INF files and MIT license live in vendor/flexinput/crates/hidmaestro/driver and are covered by the vendor SHA-256 manifest. Explicit in-app installation signs the package on the user's machine with a non-exportable local key and a Motion Studio certificate. Device creation never installs/replaces drivers. See docs/hidmaestro-output.md and licenses/HIDMaestro-MIT.txt.
-
-| Component | Bundled release | Upstream |
+| Component | Release | Distribution |
 | --- | --- | --- |
-| HidHide | 1.5.230.0, Windows x64 | https://github.com/nefarius/HidHide/releases/tag/v1.5.230.0 |
-| ViGEmBus | 1.22.0 | https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0 |
-| usbip-win2 | 0.9.8.1, Windows x64 | https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1 |
+| HIDMaestro | [2.0.1](https://github.com/hifihedgehog/HIDMaestro/releases/tag/v2.0.1) | Original DLL and INF pairs embedded by the pinned FlexInput client. Driver version 2.0.0.2201. See licenses/HIDMaestro-MIT.txt. |
+| HidHide | [1.5.230.0 x64](https://github.com/nefarius/HidHide/releases/tag/v1.5.230.0) | Original Advanced Installer executable with MIT notice in HidHide-LICENSE.txt. |
+| usbip-win2 | [0.9.8.1 x64](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1) | Four unmodified signed-package files with BSD-2-Clause notice in USBip-LICENSE.txt. |
 
-The USBip package includes its original installer; see `USBip-LICENSE.txt` (BSD-2-Clause). Component setup invokes Inno Setup with restart suppressed, a separate restart-required exit code and a log in the Studio data directory.
+HIDMaestro creates a non-exportable local signing key and a Motion Studio certificate during explicit installation. The output session never installs drivers. Repair checks for live users and removes the old package before redeployment.
 
-License notices are included in `HidHide-LICENSE.txt` (MIT) and `ViGEmBus-LICENSE.txt` (BSD-3-Clause). `manifest.json` records original asset URLs, source release links, exact sizes and SHA-256 checksums. The HidHide and ViGEmBus executable signatures were verified as valid, signed by Nefarius Software Solutions e.U., when the assets were added.
+HidHide uses `/exenoui /qn /norestart`. Its optional tools are unnecessary for automatic hiding. Setup reads the installer log in the private staging folder on failure. Exact registered Windows MSI product identities are used for repair and removal.
 
-Run `npm run verify:resources` before building. Tauri build/dev hooks verify the resources. The backend verifies file size and SHA-256 again before launching an installer, accepts only known component IDs, and refuses to reinstall an existing driver through the quick-install button.
+The usbip-win2 files come from the original Inno package recorded in manifest.json. The extraction method and file hashes follow [prepare_usbip.ps1](https://github.com/hifihedgehog/HIDMaestro/blob/9866baf60312fcf847ab01d528b09e11ff652281/scripts/prepare_usbip.ps1) and [UsbipPackage.json](https://github.com/hifihedgehog/HIDMaestro/blob/9866baf60312fcf847ab01d528b09e11ff652281/sdk/HIDMaestro.Core/UsbipPackage.json). Use the hash-pinned unpacker to extract the four named files from the archive's `{tmp}` directory. Check both SYS signatures, the CAT signature, and all four SHA-256 hashes. Keep the original INF bytes and line endings.
 
-HidHide and ViGEmBus use the original Advanced Installer EXEs with `/exenoui /qn /norestart`, after the user explicitly selects installation and approves Windows elevation. The wizard is suppressed; Motion Studio itself continues running without elevation and never automatically reboots. `/L*V` writes `driver-install-hidhide.log` or `driver-install-vigem.log` in Studio's data directory. Cancelled authorization, failure and restart-required exit codes remain distinct. The setup guide installs only missing required components sequentially, rechecks each item, and stops on cancellation/failure. Installer launch is never part of startup or automated tests. The parameters are documented in [Advanced Installer's bootstrapper reference](https://docs.advancedinstaller.com/exe-setup-file.html); both pinned releases' `.aip` projects confirm this installer format.
+Studio reuses existing USB/IP controllers. For new installations it stages the signed UDE package, creates a uniquely marked root host and registers the filter only on that controller's virtual hub. It never runs the full USB/IP client installer or installs the global root-hub extension. Direct removal requires the local ownership record, checks for other controllers and imports, and never forces removal of a shared package. External installations remain under their original manager.
 
-HidHide CLI/configuration tools are optional for automatic hiding. Driver readiness uses the existing FlexInput native control API and the active session's status; it does not launch the CLI. The original official installer is kept intact, including its optional management tools.
+ViGEmBus is no longer distributed. The old BSD notice remains for attribution. Detected legacy installations can be removed explicitly from Components.
 
-To update a bundled release, replace its installer from the original upstream, verify its signature, update its entry and license notice, and run the verification/tests. Never change checksums merely to accept an unexplained modified file.
+Run `npm run verify:resources` when changing packages. Record source, license, size, hashes and the reason for each change.

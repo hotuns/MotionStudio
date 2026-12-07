@@ -6,8 +6,8 @@ use std::{
     path::PathBuf,
 };
 
-// v37 adds raw sample diagnostics and a short-lived signal preview subscription.
-pub const PROTOCOL_VERSION: u32 = 38;
+// v42 adds independent gyro and thumb game-response routing to strict profiles.
+pub const PROTOCOL_VERSION: u32 = 43;
 pub const MAX_MESSAGE: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -22,10 +22,6 @@ pub struct RunConfig {
     pub auto_hide: bool,
     #[serde(default)]
     pub hide_target: Option<String>,
-    #[serde(default)]
-    pub output_backend: crate::output::OutputBackend,
-    #[serde(default)]
-    pub gamepad_backend: crate::output::GamepadBackend,
     #[serde(default)]
     pub mouse_display_sync: bool,
     #[serde(default)]
@@ -72,6 +68,7 @@ pub enum Command {
     },
     Stop,
     RecoverVisibility,
+    PrepareMaintenance,
     SetBindingCapture {
         active: bool,
     },
@@ -79,13 +76,18 @@ pub enum Command {
         session_id: CalibrationSessionId,
         expected_revision: u64,
         active: bool,
+        #[serde(default)]
+        curve: bool,
     },
     StartCurveProbe {
         session_id: CalibrationSessionId,
         expected_revision: u64,
+        push: u64,
         percent: u8,
+        travel: i16,
+        laps: u8,
+        align: bool,
     },
-    MarkCurveProbe { session_id: CalibrationSessionId },
     CancelCurveProbe { session_id: CalibrationSessionId },
     SetPadShortcuts {
         bindings: Vec<crate::shortcut::PadShortcut>,
@@ -143,6 +145,23 @@ pub struct SignalPreview {
     pub rumble: Vec<[u32; 3]>,
 }
 
+/// Work between the starts of two consecutive scheduled flushes.
+/// An interval can include multiple input polls and FIFO continuations.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct OutputInterval {
+    pub interval_us: u64,
+    pub target_us: u64,
+    pub previous_flush_us: u64,
+    pub polls: u64,
+    pub sdl_poll_us: u64,
+    pub input_work_us: u64,
+    pub input_events: u64,
+    pub gyro_samples: u64,
+    pub queue_max_us: u64,
+    pub input_pending: bool,
+    pub output_prepare_us: u64,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Stats {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -166,6 +185,12 @@ pub struct Stats {
     pub output_intervals: u64,
     #[serde(default)]
     pub output_long_intervals: u64,
+    #[serde(default)]
+    pub output_long_with_slow_poll: u64,
+    #[serde(default)]
+    pub output_long_with_slow_input: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worst_output_interval: Option<OutputInterval>,
     #[serde(default)]
     pub output_interval_max_us: u64,
     #[serde(default)]
@@ -338,20 +363,29 @@ pub struct PadRegionCapture {
 }
 pub type CalibrationSessionId = uuid::Uuid;
 
+pub const CURVE_TARGETS: [u8; 6] = [10, 25, 50, 75, 90, 100];
+
+pub fn curve_turn_seconds(full_dps: f32, percent: u8, laps: u8) -> f64 {
+    360. * f64::from(laps) * 100. / (f64::from(full_dps) * f64::from(percent))
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct CurveProbeStatus {
     pub session_id: CalibrationSessionId,
-    pub percent: u8,
+    pub seeds: [i16; CURVE_TARGETS.len()],
+    pub push: u64,
+    pub centered: bool,
     pub phase: CurveProbePhase,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "phase", rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CurveProbePhase {
-    WaitingForMark,
-    Timing,
-    Finished { seconds: f64 },
+    Ready,
+    Turning,
+    Finished,
     Interrupted,
+    Returning,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -363,6 +397,11 @@ pub enum CalibrationButton {
     More,
     Mode,
     Back,
+    Prev,
+    Next,
+    Laps,
+    Reset,
+    Stick { push: u64 },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

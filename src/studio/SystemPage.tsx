@@ -1,11 +1,13 @@
 import {useId, useState, type ReactNode} from 'react';
-import type { ComponentKind, ComponentRemoval, ComponentStatus, OutputBackend, GamepadBackend, IoRates, Snapshot } from '../types';
+import type { ComponentKind, ComponentRemoval, ComponentStatus, IoRates, Snapshot } from '../types';
 import {t} from '../i18n';
 import { Dialog, gamepadNames } from './Controls';
 import {VirtualOutputStatus} from './VirtualOutputStatus';
 import styles from './SettingsPage.module.css';
 import {SettingField, SettingLabel, settingStyles} from './SettingLayout';
-import {componentNames,componentStateNames,installedAppNames,removalImpact,type ComponentResult,type InstallableComponent,type RequiredComponent} from '../component-setup';
+import {DriverProgress} from './ComponentSetup';
+import {componentNames,driverTitles,hidePurpose,removalLabels,componentStateNames,installedAppNames,removalImpact,
+  type ComponentProgress,type ComponentPlan,type ComponentResult,type InstallGroup} from '../component-setup';
 
 export type ComponentAction = 'allow' | 'hide' | 'show' | 'restore';
 type Props = {
@@ -16,24 +18,23 @@ type Props = {
   dataDir: string;
   busy: boolean;
   onRefresh: () => void;
-  onInstall: (kind: InstallableComponent) => void;
+  onInstall: (group: InstallGroup) => void;
   onRepairHidHide: () => void;
   repairingHidHide: boolean;
-  onUninstall: (removal: ComponentRemoval, reinstall?:boolean) => void;
+  onUninstall: (removal: ComponentRemoval) => void;
+  progress: ComponentProgress|null;
+  onInstallAll: () => void;
+  onRepair: (kind:'hidmaestro'|'usbip') => void;
   uninstalling: ComponentKind | null;
   componentResult: ComponentResult | null;
   checkError: string | null;
   pendingRestart: readonly ComponentKind[];
-  requiredComponents: RequiredComponent[];
+  plan: ComponentPlan;
   onStop: () => void;
   onSetup: () => void;
   installationBlocked: boolean;
   canPauseObservation: boolean;
-  backend: OutputBackend;
   outputActive: boolean;
-  onBackend: (backend: OutputBackend) => void;
-  gamepadBackend: GamepadBackend;
-  onGamepadBackend: (backend:GamepadBackend)=>void;
   mouseDisplaySync: boolean;
   onMouseDisplaySync: (enabled: boolean) => void;
   ioRates: IoRates;
@@ -82,15 +83,71 @@ function FrequencyField({label, value, disabled, onChange}: {
 
 export function SystemPage(props: Props) {
   const { components, snapshot, busy } = props;
-  const keyMouseBackendId = useId();
-  const gamepadBackendId = useId();
   const visibility = snapshot?.status.visibility;
   const displaySync = snapshot?.status.mouse_display_sync;
   const [showOutput,setShowOutput]=useState(false);
   const [removal,setRemoval]=useState<ComponentRemoval|null>(null);
+  const [repair,setRepair]=useState<'hidmaestro'|'usbip'|null>(null);
+  const {output,items:requiredComponents,needsInstall}=props.plan;
+  const missingOutput=output.drivers.some(driver=>driver.status==='missing');
+  const hasOutput=output.drivers.some(driver=>driver.status==='running');
+  const legacy=components?.vigem && (components.uninstallMethods?.vigem ||
+    ['running','stopped','partial','restart_required','incompatible'].includes(components.vigem.status));
+  const driverPackages=components?.vigemPackages?.join('、');
   const maintenanceBlocked=busy || (props.outputActive&&!props.canPauseObservation) || props.installationBlocked;
   const automaticBusy = !!visibility?.requested || !!visibility?.active;
   const {ioRates, onIoRates} = props;
+  function driverRow(kind:ComponentKind) {
+    const state=components?.[kind];
+    const method=components?.uninstallMethods?.[kind];
+    const pendingRestart=props.pendingRestart.includes(kind)||state?.status==='restart_required';
+    const required=requiredComponents.some(item=>item.kind===kind);
+    const locked=maintenanceBlocked||pendingRestart;
+    const usbManaged=kind==='usbip'&&method==='direct';
+    const installed=state&&!['missing','unknown','unsupported'].includes(state.status);
+    const version=components?.bundledVersions?.[kind];
+    const description=kind==='hidmaestro'?'提供键盘、鼠标、虚拟 Xbox 360 和 DualShock 4 输出，支持 DS4 六轴直通。'
+      :kind==='hidhide'?hidePurpose
+      :kind==='usbip'?'支持虚拟 DualSense 的体感、触摸板、自适应扳机、触觉反馈和扬声器。'
+      :'Motion Studio 已不再使用 ViGEmBus。其他软件可能仍在使用，可以保留。';
+    return <article key={kind} className={styles.driver} data-legacy={kind==='vigem'} data-component={kind}>
+      <div className={styles.driverInfo}>
+        <div className={styles.driverTitle}>
+          {kind==='hidhide'||kind==='vigem'?<>
+            <h3>{driverTitles[kind]}</h3>
+            <span className={styles.driverName} translate="no">{componentNames[kind]}</span>
+          </>:<h4 translate="no">{componentNames[kind]}</h4>}
+          <span className={styles.badge} data-ready={!pendingRestart&&state?.status==='running'}>{pendingRestart?'等待重启':state?componentStateNames[state.status]??state.status:'等待检测'}</span>
+          {version&&<span className={styles.driverName}>{t('内置驱动版本 {0}').replace('{0}',version)}</span>}
+          {required&&<span className={styles.required}>当前配置需要</span>}
+        </div>
+        <p>{description}</p>
+        {kind==='usbip'&&!pendingRestart&&<small>{usbManaged?'由 Motion Studio 管理 · 仅虚拟主控制器和音频驱动':installed?'复用系统已有的 USB/IP 组件，由原安装程序管理。':'仅安装虚拟主控制器和音频驱动，无需完整的 USB/IP 客户端。'}</small>}
+        {kind==='vigem'&&method==='driver'&&driverPackages&&
+          <small>{t('独立驱动包 · {0}').replace('{0}',driverPackages)}</small>}
+        {state?.error&&<p className={styles.error} role="alert">{state.error}</p>}
+      </div>
+      <div className={styles.actions}>
+        {kind==='hidhide'&&state?.status==='missing'&&<button type="button" className="primary-btn" disabled={locked} onClick={()=>props.onInstall('hidhide')}>安装</button>}
+        {kind==='hidhide'&&state&&!['missing','unsupported'].includes(state.status)&&<button type="button" className="secondary-btn"
+          disabled={locked||!!visibility?.requested} onClick={props.onRepairHidHide}>
+          {props.repairingHidHide?'正在修复 HidHide…':'修复'}
+        </button>}
+        {(kind==='hidmaestro'||kind==='usbip')&&method==='direct'&&
+          <button type="button" className={state?.status==='running'?'secondary-btn':'primary-btn'} disabled={locked}
+            aria-label={t('修复 {0}').replace('{0}',componentNames[kind])} onClick={()=>setRepair(kind)}>修复</button>}
+        {kind==='usbip'&&!usbManaged&&state?.status==='unavailable'&&<button type="button" className="secondary-btn" disabled={busy} onClick={()=>props.onOpen('usbip')}>打开官方安装说明</button>}
+        {method&&<button type="button" className="secondary-btn" disabled={locked}
+          aria-label={t('卸载 {0}').replace('{0}',componentNames[kind])}
+          onClick={()=>{
+            if(method==='uninstaller')props.onUninstall({kind,method});
+            else setRemoval({kind,method});
+          }}>
+          {props.uninstalling===kind?'正在处理…':t(removalLabels[method])}
+        </button>}
+      </div>
+    </article>;
+  }
   const outputFollowsPolling = ioRates.output_hz === 0;
   return <div className={styles.page}>
     {props.page==='settings'&&props.softwareUpdate}
@@ -102,42 +159,45 @@ export function SystemPage(props: Props) {
     </div>}
     {props.page==='components'&&<section className={styles.section}>
       <div className={styles.heading}>
-        <div><h2>组件管理</h2><p>安装或卸载虚拟输出和手柄隐藏所用的系统驱动。</p></div>
-        <div className={styles.actions}><button type="button" className="primary-btn" disabled={busy} onClick={props.onSetup}>组件安装指引</button>
-          <button type="button" className="secondary-btn" disabled={busy} onClick={props.onRefresh}>重新检测</button></div>
+        <div><h2>组件管理</h2><p>升级后可沿用已就绪的驱动。安装时只会补齐缺少的驱动。</p></div>
+        <div className={styles.actions}>
+          {needsInstall&&<button type="button" className="primary-btn" disabled={maintenanceBlocked} onClick={props.onInstallAll}>一键安装所需组件</button>}
+          <button type="button" className="secondary-btn" disabled={busy} onClick={props.onSetup}>组件安装指引</button>
+          <button type="button" className="secondary-btn" disabled={busy||props.installationBlocked} onClick={props.onRefresh}>重新检测</button>
+        </div>
       </div>
-      <div className={styles.drivers}>{(['hidmaestro', 'hidhide', 'vigem', 'usbip'] as const).map(kind => {
-        const state = components?.[kind];
-        const method=components?.uninstallMethods?.[kind];
-        const pendingRestart=props.pendingRestart.includes(kind);
-        const hidhide = kind === 'hidhide';
-        return <div className={styles.driver} key={kind}>
-          <div className={styles.driverInfo}>
-            <div className={styles.driverTitle}><h3>{componentNames[kind]}</h3>
-              <span className={styles.badge} data-ready={!pendingRestart && state?.status === 'running'}>{pendingRestart?'等待重启':state ? componentStateNames[state.status] ?? state.status : '等待检测'}</span></div>
-            <p>{kind === 'usbip'?'用来模拟支持六轴体感、自适应扳机、触觉震动和扬声器的虚拟 DualSense 手柄。':kind === 'hidmaestro' ? '提供虚拟键盘、鼠标、Xbox 360 和 DualShock 4 输出。安装时会在本机生成签名证书，需同意管理员授权。' : hidhide ? '装好后全自动管理：开始映射时自动隐藏实体手柄防双识别，停止映射自动恢复，无需手动折腾。' : '装好后可使用 ViGEm 虚拟 Xbox / DS4 手柄。'}</p>
-            {state?.error && <p className={styles.error} role="alert">{state.error}</p>}
-          </div>
-          <div className={styles.actions}>
-            {hidhide&&state?.status!=='unsupported'&&<button type="button" className="primary-btn"
-              disabled={maintenanceBlocked||pendingRestart||!!visibility?.requested} onClick={props.onRepairHidHide}>
-              {props.repairingHidHide?'正在修复 HidHide…':'一键修复 HidHide'}
-            </button>}
-            {!hidhide&&state?.status === 'missing' && <button type="button" className="primary-btn" disabled={maintenanceBlocked||pendingRestart} onClick={() => props.onInstall(kind)}>安装内置组件</button>}
-            {!hidhide&&<button type="button" className="secondary-btn" onClick={() => kind==='usbip'?props.onOpen('usbip'):setShowOutput(true)}>
-              {kind==='usbip'?'打开官方安装说明':'检查虚拟手柄'}
-            </button>}
-            {method&&<button type="button" className="secondary-btn" disabled={maintenanceBlocked||props.outputActive||pendingRestart}
-              aria-label={t('卸载 {0}').replace('{0}',componentNames[kind])} onClick={()=>setRemoval({kind,method})}>
-              {props.uninstalling===kind?'正在处理…':method==='windows'?'在 Windows 中卸载':kind==='hidmaestro'?'卸载 / 重装':'卸载'}
-            </button>}
-          </div>
-        </div>;
-      })}</div>
-      {props.outputActive && <div className={styles.notice}>
-        <span>{props.canPauseObservation?'安装或修复时会暂停输入观察，结束后自动恢复。卸载前请先停止观察。':'停止映射或观察后，可安装、修复或卸载组件。'}</span>
-        <button type="button" className="secondary-btn" disabled={busy} onClick={props.onStop}>停止映射或观察</button>
+      <DriverProgress progress={props.progress}/>
+      {props.outputActive&&<div className={styles.notice}>
+        <span>{props.canPauseObservation?'维护组件时会暂停输入观察，结束后自动恢复。':'请先停止映射，再维护驱动。'}</span>
+        {!props.canPauseObservation&&<button type="button" className="secondary-btn" disabled={busy} onClick={props.onStop}>停止映射或观察</button>}
       </div>}
+      <div className={styles.drivers}>
+        <article className={styles.outputGroup} data-component="output">
+          <div className={styles.outputHeader}>
+            <div className={styles.driverInfo}>
+              <div className={styles.driverTitle}>
+                <h3>{driverTitles.output}</h3>
+                <span className={styles.badge} data-ready={output.ready}>{components?output.label:'等待检测'}</span>
+                {!output.ready&&<span className={styles.required}>当前配置需要</span>}
+              </div>
+              <p>{output.purpose}</p>
+              {components?.hidmaestro?.status==='missing'&&<small>安装时会在本机生成签名证书，需要 Windows 管理员授权。</small>}
+            </div>
+            <div className={styles.actions}>
+              {missingOutput&&<button type="button" className={output.ready?'secondary-btn':'primary-btn'} disabled={maintenanceBlocked}
+                aria-label={t('安装 {0}').replace('{0}',t(driverTitles.output))}
+                onClick={()=>props.onInstall('output')}>{output.status==='incomplete'?'补齐安装':'安装'}</button>}
+              {hasOutput&&<button type="button" className="secondary-btn" onClick={()=>setShowOutput(true)}>检查虚拟手柄</button>}
+            </div>
+          </div>
+          <details className={styles.outputDetails} open={output.showDetails||undefined}>
+            <summary>驱动详情</summary>
+            {output.drivers.map(driver=>driverRow(driver.kind))}
+          </details>
+        </article>
+        {driverRow('hidhide')}
+        {legacy&&driverRow('vigem')}
+      </div>
       {props.checkError&&<p className={styles.error} role="alert">{props.checkError}</p>}
       {props.componentResult&&<p className={props.componentResult.error?styles.error:styles.notice} role={props.componentResult.error?'alert':'status'}>{props.componentResult.message}</p>}
     </section>}
@@ -170,22 +230,7 @@ export function SystemPage(props: Props) {
       </div>
       <div className={styles.detailsBody}>
         <p>此设置保存在本机，所有游戏配置共用。</p>
-        <SettingField label="键鼠输出后端"><div className={styles.field}><SettingLabel label="键鼠输出后端" htmlFor={keyMouseBackendId}/>
-          <select id={keyMouseBackendId} aria-label="输出后端" value={props.backend} disabled={busy || props.outputActive}
-            onChange={event => props.onBackend(event.target.value as OutputBackend)}>
-            <option value="hid_maestro">HIDMaestro · HID 键鼠输出</option>
-            <option value="legacy">SendInput / ViGEm · 兼容模式</option>
-          </select>
-        </div></SettingField>
-        <p>组合键、滚轮、鼠标侧键和体感鼠标共用此后端。</p>
-        <SettingField label="虚拟手柄后端"><div className={styles.field}><SettingLabel label="虚拟手柄后端" htmlFor={gamepadBackendId}/>
-          <select id={gamepadBackendId} aria-label="虚拟手柄后端" value={props.backend==='legacy'?'vigem':props.gamepadBackend} disabled={busy||props.outputActive||props.backend==='legacy'} onChange={event=>props.onGamepadBackend(event.target.value as GamepadBackend)}>
-            <option value="vigem">ViGEm · 虚拟 Xbox／DS4（推荐）</option>
-            <option value="hid_maestro">HIDMaestro · HID 虚拟手柄</option>
-          </select>
-        </div></SettingField>
-        <p>ViGEm 提供标准 Xbox／DS4 虚拟手柄，需安装 ViGEmBus。可以同时使用 HIDMaestro 键鼠输出。</p>
-        <p>DualSense 音频输出自动使用 USB/IP，需要已安装的 usbip-win2 主控制器。</p>
+        <p>键鼠、Xbox 360 和 DualShock 4 使用 HIDMaestro。DualSense 使用 USB/IP，输出方式随游戏配置自动切换。</p>
         <div className={settingStyles.fieldGrid}>
           <FrequencyField label="输入轮询频率" value={ioRates.polling_hz} disabled={busy}
             onChange={polling_hz => onIoRates({...ioRates, polling_hz})}/>
@@ -214,9 +259,8 @@ export function SystemPage(props: Props) {
               : '等待显示同步'}
         </p>}
         <p>第一次启动映射时会弹窗请求管理员权限来创建虚拟设备；后续暂停或切配置不用重复授权。</p>
-        {props.outputActive && <p className={styles.notice}>先停止映射或观察，才能切换输出后端。</p>}
-        <p>当前键鼠输出：{snapshot?.status.emitting ? snapshot.status.output_backend === 'hid_maestro' ? 'HIDMaestro' : snapshot.status.output_backend==='legacy'?'SendInput':'状态未知' : '未发送输入'}（后端不可用时会自动暂停并提示）。</p>
-        <p>当前虚拟手柄：{snapshot?.status.output_gamepad?<span translate="no">{gamepadNames[snapshot.status.output_gamepad.target]} · {snapshot.status.output_gamepad.backend==='usb_ip'?'USB/IP':snapshot.status.output_gamepad.backend==='vigem'?'ViGEm':'HIDMaestro'}</span>:'当前没有运行中的虚拟手柄输出'}</p>
+        <p>当前键鼠输出：{snapshot?.status.emitting ? 'HIDMaestro' : '未发送输入'}（后端不可用时会自动暂停并提示）。</p>
+        <p>当前虚拟手柄：{snapshot?.status.output_gamepad?<span translate="no">{gamepadNames[snapshot.status.output_gamepad.target]} · {snapshot.status.output_gamepad.backend==='usb_ip'?'USB/IP':'HIDMaestro'}</span>:'当前没有运行中的虚拟手柄输出'}</p>
         <p>是否接受虚拟设备取决于游戏本身，HID 输出不保证能过所有反作弊。</p>
       </div>
     </section>}
@@ -266,21 +310,27 @@ export function SystemPage(props: Props) {
       </div>
     </section>}
     {showOutput&&<VirtualOutputStatus status={snapshot?.status} onClose={()=>setShowOutput(false)} onOpenLegacy={()=>props.onOpen('gamepads')}/>}
+    {repair&&<Dialog title={t('修复 {0}').replace('{0}',componentNames[repair])} onClose={()=>setRepair(null)} actions={<>
+      <button type="button" className="secondary-btn" autoFocus onClick={()=>setRepair(null)}>取消</button>
+      <button type="button" className="primary-btn" disabled={maintenanceBlocked||components?.uninstallMethods?.[repair]!=='direct'}
+        onClick={()=>{props.onRepair(repair);setRepair(null);}}>确认修复</button>
+    </>}>
+      <p>{repair==='hidmaestro'?'将卸载旧驱动并重新安装内置版本。请先退出使用 HIDMaestro 的其他软件。':'将检查并修复 Motion Studio 安装的虚拟主控制器和音频驱动，不会修改实体 USB 集线器。'}</p>
+      <p>游戏配置和按键映射会保留。</p>
+    </Dialog>}
     {removal&&<Dialog title={t('卸载 {0}？').replace('{0}',componentNames[removal.kind])} onClose={()=>setRemoval(null)} actions={<>
       <button type="button" className="secondary-btn" autoFocus onClick={()=>setRemoval(null)}>取消</button>
-      {removal.kind==='hidmaestro'&&<button type="button" className="primary-btn"
-        disabled={maintenanceBlocked||props.outputActive||props.pendingRestart.includes(removal.kind)||components?.uninstallMethods?.[removal.kind]!==removal.method}
-        onClick={()=>{props.onUninstall(removal,true);setRemoval(null);}}>卸载并重装</button>}
       <button type="button" className={removal.method==='windows'?'primary-btn':'danger-btn'}
-        disabled={maintenanceBlocked||props.outputActive||props.pendingRestart.includes(removal.kind)||components?.uninstallMethods?.[removal.kind]!==removal.method}
+        disabled={maintenanceBlocked||props.pendingRestart.includes(removal.kind)||components?.uninstallMethods?.[removal.kind]!==removal.method}
         onClick={()=>{props.onUninstall(removal);setRemoval(null);}}>
         {removal.method==='windows'?'打开 Windows 已安装的应用':'确认卸载'}
       </button>
     </>}>
-      {removal.kind==='hidmaestro'&&<p>选择卸载并重装后，确认移除旧驱动才会安装内置版本。可能需要两次管理员授权。如果需要重启，请重启后再安装。</p>}
       <p>{removalImpact[removal.kind]}</p>
-      {props.requiredComponents.some(item=>item.kind===removal.kind)&&<p><strong>当前配置需要此组件。</strong> 卸载后，请调整对应设置或重新安装，再启动映射。</p>}
-      <p>这是系统共享驱动，其他使用它的软件也会受到影响。</p>
+      {requiredComponents.some(item=>item.kind===removal.kind)&&<p><strong>当前配置需要此组件。</strong> 卸载后，请调整对应设置或重新安装，再启动映射。</p>}
+      {removal.method==='driver'&&driverPackages&&
+        <p>{t('将移除 ViGEmBus 虚拟总线及驱动包 {0}。请先关闭使用该驱动的其他软件。').replace('{0}',driverPackages)}</p>}
+      {removal.kind!=='vigem'&&<p>这是系统共享驱动，其他使用它的软件也会受到影响。</p>}
       {removal.method==='windows'&&<p>{t('在 Windows 的应用列表中选择 {0}，然后点击卸载。').replace('{0}',installedAppNames[removal.kind])}</p>}
       {removal.method==='windows'&&removal.kind!=='usbip'&&<p>如果列表里找不到这个驱动，可使用原安装程序修复后再卸载。</p>}
     </Dialog>}

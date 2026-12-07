@@ -1,8 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { save } from '@tauri-apps/plugin-dialog';
 import { StudioShell, type StudioPage } from './studio/StudioShell';
+import { StudioAlert } from './studio/StudioAlert';
+import { CurrentController } from './studio/CurrentController';
 import { useDevelopmentSupport } from './studio/useDevelopmentSupport';
 import { FirstRun } from './studio/FirstRun';
 import { GameProfilesPage } from './studio/GameProfilesPage';
@@ -16,7 +18,7 @@ import type { CommunityProfile, SharedSource } from './profile-sharing';
 import { SystemPage, type ComponentAction } from './studio/SystemPage';
 import {ComponentSetup,ComponentSetupNotice} from './studio/ComponentSetup';
 import {useComponentStatus} from './studio/component-status';
-import {componentNames,componentPlan,installedAppNames,type ComponentResult,type InstallableComponent} from './component-setup';
+import {componentNames,componentPlan,installedAppNames,outputDrivers,type ComponentResult,type ComponentProgress,type InstallableComponent,type InstallGroup} from './component-setup';
 import {ControllerOverlaySettings} from './studio/ControllerOverlaySettings';
 import { SoftwareUpdate } from './studio/SoftwareUpdate';
 import { useStudioUpdate } from './studio/software-update';
@@ -128,7 +130,7 @@ export default function App() {
   const firstRun=!!workspace?.settings.onboarding_pending;
   const wizardOpen=firstRun||guideOpen;
   const [componentRestarts,setComponentRestarts]=useState<ComponentKind[]>([]);
-  const [installingComponent,setInstallingComponent]=useState<InstallableComponent|null>(null);
+  const [componentProgress,setComponentProgress]=useState<ComponentProgress|null>(null);
   const [repairingHidHide,setRepairingHidHide]=useState(false);
   const [uninstallingComponent,setUninstallingComponent]=useState<ComponentKind|null>(null);
   const [componentResult,setComponentResult]=useState<ComponentResult|null>(null);
@@ -170,7 +172,7 @@ export default function App() {
 
   const native = '__TAURI_INTERNALS__' in window;
   const {components,checking:checkingComponents,error:componentError,refresh:refreshComponents}=useComponentStatus(native,page==='components'||wizardOpen||componentSetupOpen);
-  const setupPlan=useMemo(()=>componentPlan(workspace?componentSettings(workspace.settings,devicePath):{output_backend:'hid_maestro',auto_hide:true},draft?.profile.virtual_gamepad,components,componentRestarts),
+  const setupPlan=useMemo(()=>componentPlan(workspace?componentSettings(workspace.settings,devicePath):{auto_hide:true},draft?.profile.virtual_gamepad,components,componentRestarts),
     [workspace?.settings,devicePath,draft?.profile.virtual_gamepad,components,componentRestarts]);
   const componentRebootRequired=setupPlan.items.some(item=>item.status==='restart_required');
   useEffect(()=>{
@@ -201,8 +203,7 @@ export default function App() {
   const gamepadRecording = capture && 'onGamepadInput' in capture && !capture.controlId ? capture : undefined;
   const actionRecording = capture && !('onGamepadInput' in capture) ? capture : null;
   const captureActive = !!capture || !!status?.binding_capture;
-  const curvePhase = status?.curve_probe?.phase.phase;
-  const measuring = !!status?.motion?.measuring || curvePhase === 'waiting_for_mark' || curvePhase === 'timing';
+  const measuring = !!status?.motion?.measuring || !!status?.curve_probe;
   const measuringRef=useRef(false);
   measuringRef.current=measuring;
   const active = !!status && !status.ui_navigation && ['running', 'observing', 'waiting', 'preparing_output', 'calibrating', 'capturing', 'capture_release'].includes(status.state);
@@ -228,6 +229,8 @@ export default function App() {
     ['running','observing'].includes(status.state) && !captureActive && !measuring;
   const calibrationBlocked = !native || busy || calibrating || captureActive ||
     measuring || !!batch || !!bindingWindowId;
+  const canSelectDevice = !!snapshot?.engine_ready && !calibrationBlocked && (!active || (canPauseObservation && !!draft));
+  const canScanDevices = !!snapshot?.engine_ready && !calibrationBlocked && (!active || canPauseObservation);
   const appliedId = active ? status?.profile_id : workspace?.settings.selected_profile;
   const pending = dirty || !!(draft && (draft.id !== appliedId || (active && draft.id === failedApplyId)));
   const needsBindings = useMemo(() => !!baseProfile && hasUnboundActions(baseProfile), [baseProfile]);
@@ -320,11 +323,16 @@ export default function App() {
     return ()=>{disposed=true;unlisten?.();};
   },[native,recordSave]);
 
+  const noticeInDialog = !!(creating || tomlImport || editor || deleting || batch);
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), notice.error ? 8000 : 3500);
+    const clear = () => setNotice(current => current === notice ? null : current);
+    // Validation belongs to its editor. Don't promote it to a workspace
+    // failure when the user closes that dialog.
+    if (notice.error) return noticeInDialog ? clear : undefined;
+    const timer = window.setTimeout(clear, 3500);
     return () => window.clearTimeout(timer);
-  }, [notice]);
+  }, [notice, noticeInDialog]);
 
   useEffect(() => {
     if (!native) return;
@@ -558,12 +566,24 @@ export default function App() {
     void run(async()=>{await invoke('set_ui_navigation',{active:false,devicePath});setSnapshot(await invoke<Snapshot>('snapshot'));});
   }
   function selectDevice(path:string) {
-    if(path && path!==devicePath && status?.state==='idle'){
+    if(!canSelectDevice || path===devicePath)return;
+    if(canPauseObservation){
+      if(path)void run(()=>startMapping(false,false,{path}));
+      return;
+    }
+    if(status?.ui_navigation && path){
+      void run(async()=>{
+        await invoke('set_ui_navigation',{active:true,devicePath:path});
+        setDevicePath(path);
+        await syncEngineSnapshot();
+      });
+      return;
+    }
+    if(path && status?.state==='idle'){
       manualProfileSelection.current=false;
       startupHandled.current=false;
     }
     setDevicePath(path);
-    if(status?.ui_navigation&&path&&path!==devicePath)void run(async()=>{await invoke('set_ui_navigation',{active:true,devicePath:path});setSnapshot(await invoke<Snapshot>('snapshot'));});
   }
   function openJsmImport(initialGame = editingGameId) {
     if(busy||calibrating||measuring)return;
@@ -638,22 +658,26 @@ export default function App() {
     notify('隐藏目标已保存，下次启动映射时生效。');
   }
 
-  async function startMapping(emit: boolean, remember = true, selection?:{entry:Entry;path:string}) {
+  async function startMapping(emit: boolean, remember = true, selection?:{entry?:Entry;path:string}) {
     let entry=selection?.entry??draft;
     if (!entry) return false;
+    if (emit) setNotice(null);
     const path=selection?.path??devicePath;
-    const input=selection?setupDevices.find(item=>item.path===path):device;
+    const candidates = selection?.entry ? setupDevices : snapshot?.devices;
+    const input = selection ? candidates?.find(item =>
+      item.path===path && item.gamepad && !item.open_error && item.origin!=='virtual') : device;
     if(selection&&!input)throw new Error('手柄已断开，请重新连接或返回选择手柄。');
     const settingsBefore=workspace?.settings;
-    if(!selection && draft && !manualProfileSelection.current && !dirty && device?.origin==='physical' && settingsBefore &&
-        settingsBefore.selected_profile===draft.id && settingsBefore.device_path!==devicePath){
+    const useDeviceProfile = selection ? !selection.entry : !manualProfileSelection.current;
+    if(useDeviceProfile && draft && !dirty && input?.origin==='physical' && settingsBefore &&
+        settingsBefore.selected_profile===draft.id && settingsBefore.device_path!==path){
       // Upgraded workspaces keep their original, potentially customized "gamepad" profile.
       const xbox=entries.find(item=>item.id==='xbox-passthrough') ??
         entries.find(item=>item.id==='gamepad' && item.profile.name==='Xbox 直通');
       const ds=entries.find(item=>item.id==='dualsense');
-      const remembered=settingsBefore.device_profiles?.[devicePath.toLowerCase()];
+      const remembered=settingsBefore.device_profiles?.[path.toLowerCase()];
       const match=entries.find(item=>item.id===remembered) ??
-        (controllerModel(device)==='dualSense'&&(!firstRun||device.gyro)?ds:xbox);
+        (controllerModel(input)==='dualSense'&&(!firstRun||input.gyro)?ds:xbox);
       if(match && (settingsBefore.device_path || draft.id===xbox?.id || draft.id===ds?.id))entry=match;
     }
     const switching=entry.id!==draft?.id;
@@ -687,11 +711,15 @@ export default function App() {
     }
     if (emit && dirty) await saveDraft();
     const settings = await invoke<Settings>('start_mapping', { id: entry.id, devicePath:path, emit, remember:remember||switching });
-    if(selection){manualProfileSelection.current=true;setDevicePath(path);}
+    if(selection){manualProfileSelection.current=!!selection.entry;setDevicePath(path);}
     if(switching)setDraft(current=>current===draft?structuredClone(entry):current);
     workspaceEpoch.current++;
     if (settings) setWorkspace(current=>current && {...current,settings});
-    await syncEngineSnapshot();
+    const current = await syncEngineSnapshot();
+    if (current.status.state === 'faulted') {
+      if (wizardOpen) setSetupError(current.status.message || '映射异常');
+      return false;
+    }
     return true;
   }
 
@@ -1038,7 +1066,7 @@ export default function App() {
       setSetupStep(setupStep+1);
     });
   }
-  async function pauseObservation() {
+  async function pauseObservation(onResumeError:(error:unknown)=>void = error=>setComponentResult({message:String(error),error:true})) {
     if(!canPauseObservation||!status?.device||!status.profile_id)return;
     const path=status.device.path,id=status.profile_id;
     await invoke('engine_action',{action:'pause_observation'});
@@ -1049,44 +1077,68 @@ export default function App() {
         await invoke('start_mapping',{id,devicePath:path,emit:false,remember:false,resumeObservation:true});
         await syncEngineSnapshot();
       } catch(error) {
-        setComponentResult({message:String(error),error:true});
+        onResumeError(error);
       }
     };
   }
-  function installComponent(kind:InstallableComponent) {
-    installComponents([kind]);
+  function scanDevices() {
+    return run(async()=>{
+      if(!canScanDevices)return;
+      const resume = await pauseObservation(error=>{throw error;});
+      try {
+        await invoke('engine_action',{action:'scan'});
+      } finally {
+        if(resume)await resume();
+        else {
+          const current = await syncEngineSnapshot();
+          // A scan closes a standalone UI navigation session in the engine.
+          if(status?.ui_navigation && current.engine_ready && current.status.state==='idle' &&
+            current.devices.some(d=>d.path===devicePath && d.gamepad && !d.open_error && d.origin!=='virtual')){
+            await invoke('set_ui_navigation',{active:true,devicePath});
+            await syncEngineSnapshot();
+          }
+        }
+      }
+    },undefined,true);
+  }
+  function installComponent(group:InstallGroup) {
+    installComponents(group==='output'?outputDrivers:['hidhide']);
   }
   function requireComponentRestart(kind:ComponentKind) {
     setComponentRestarts(current=>current.includes(kind)?current:[...current,kind]);
   }
-  function installComponents(kinds:InstallableComponent[]) {
+  function installComponents(kinds:readonly InstallableComponent[],repair=false) {
     if((active&&!canPauseObservation)||checkingComponents||!kinds.length)return;
     void run(async()=>{
       setComponentResult(null);
-      let needsRestart=kinds.some(kind=>componentRestarts.includes(kind));
       let resume:Awaited<ReturnType<typeof pauseObservation>>;
+      let accepting=true;
       try {
-        for(const kind of kinds) {
-          if(componentRestarts.includes(kind))continue;
-          // Recheck each item: a previous installer or another app may have
-          // completed it already. Never install based on a stale missing state.
-          const before=await refreshComponents();
-          if(before[kind]?.status!=='missing')continue;
-          resume??=await pauseObservation();
-          setInstallingComponent(kind);
-          const result=await invoke<DriverResult>('install_component',{kind});
-          if(result.rebootRequired){needsRestart=true;requireComponentRestart(kind);}
-          const after=await refreshComponents();
-          if(result.cancelled){setComponentResult({message:'已取消安装',error:false});notify('已取消安装');return;}
-          if(after[kind]?.status==='missing'&&!result.rebootRequired)throw new Error('安装已结束，但尚未检测到组件。请重新检测，或查看数据目录中的安装日志。');
-        }
-        const message=needsRestart?'安装完成，请重启 Windows 后使用':'组件安装步骤已完成，检测结果已更新。';
+        const before=await refreshComponents();
+        const requested=kinds.filter(kind=>!componentRestarts.includes(kind)&&
+          (repair||before[kind]?.status==='missing'));
+        if(!requested.length)return;
+        resume=await pauseObservation();
+        const progress=new Channel<ComponentProgress>();
+        progress.onmessage=event=>{
+          if(!accepting)return;
+          setComponentProgress(event);
+          if(event.exitCode===3010||event.exitCode===1641)requireComponentRestart(event.kind);
+        };
+        setComponentProgress({kind:requested[0],index:1,total:requested.length,exitCode:null});
+        const result=await invoke<DriverResult>('install_components',{kinds:requested,repair,progress});
+        const after=await refreshComponents();
+        if(result.cancelled){setComponentResult({message:'已取消安装',error:false});notify('已取消安装');return;}
+        const failed=requested.find(kind=>!['running','restart_required'].includes(after[kind]?.status??''));
+        if(failed)throw new Error(after[failed]?.error||t('操作已结束，但 {0} 尚未就绪。请重新检测或重启 Windows。').replace('{0}',componentNames[failed]));
+        const message=result.rebootRequired?'安装完成，请重启 Windows 后使用':'组件已就绪，检测结果已更新。';
         setComponentResult({message,error:false});notify(message);
       } catch(error) {
         await refreshComponents().catch(()=>{});
         setComponentResult({message:String(error),error:true});throw error;
       } finally {
-        setInstallingComponent(null);
+        accepting=false;
+        setComponentProgress(null);
         await resume?.();
       }
     });
@@ -1113,12 +1165,14 @@ export default function App() {
     });
   }
 
-  function uninstallComponent({kind,method}:ComponentRemoval,reinstall=false) {
-    if(active||checkingComponents||componentRestarts.includes(kind))return;
+  function uninstallComponent({kind,method}:ComponentRemoval) {
+    if((active&&!canPauseObservation)||checkingComponents||componentRestarts.includes(kind))return;
     void run(async()=>{
       setUninstallingComponent(kind);
       setComponentResult(null);
+      let resume:Awaited<ReturnType<typeof pauseObservation>>;
       try {
+        resume=await pauseObservation();
         const result=await invoke<DriverResult>('uninstall_component',{kind,method});
         // Opening Windows Settings does not tell us if a removal was completed.
         let message: string;
@@ -1141,17 +1195,6 @@ export default function App() {
               throw new Error(`卸载程序已结束，但仍检测到 ${componentNames[kind]}。请重启 Windows 后重新检测。`);
             } else {
               message=`已卸载 ${componentNames[kind]}`;
-              if(reinstall&&kind==='hidmaestro'){
-                setUninstallingComponent(null);
-                setInstallingComponent(kind);
-                const installed=await invoke<DriverResult>('install_component',{kind});
-                if(installed.rebootRequired)requireComponentRestart(kind);
-                const after=await refreshComponents();
-                if(installed.cancelled)message='旧驱动已卸载，已取消重新安装。';
-                else if(installed.rebootRequired)message='安装完成，请重启 Windows 后使用';
-                else if(after.hidmaestro?.status!=='running')throw new Error(after.hidmaestro?.error||'重装后驱动未就绪，请重新检测。');
-                else message='HIDMaestro 已重新安装并就绪。';
-              }
             }
           }
         }
@@ -1162,7 +1205,7 @@ export default function App() {
         setComponentResult({message:String(error),error:true});
       } finally {
         setUninstallingComponent(null);
-        setInstallingComponent(null);
+        await resume?.();
       }
     });
   }
@@ -1191,7 +1234,11 @@ export default function App() {
     : captureActive || calibrating || measuring || batch || bindingWindowId ? '请先结束录入或校准，再安装更新。'
     : busy || status?.state === 'preparing_output' ? '请等待当前操作完成。' : null;
   const dialogError = notice?.error ? notice.text : undefined;
-  const shellStatus = calibrating ? status.message :
+  const faulted = status?.state === 'faulted';
+  const runtimeError = faulted ? status.message || '映射异常' : status?.reload_error || snapshot?.policy_error;
+  const runtimeTitle = faulted ? '映射异常' : status?.reload_error ? '配置应用失败' : '自动切换失败';
+  const actionError = !noticeInDialog && dialogError;
+  const shellStatus = faulted || calibrating ? status.message :
     needsBindings ? '请先给待绑定的动作设置手柄输入。' :
     dirty ? '保存到文件，或应用为当前配置。' :
     pending ? '点击应用修改可切换当前配置。' : status?.message || '插上手柄就可以开始测试了。';
@@ -1281,14 +1328,15 @@ export default function App() {
     }}).catch(error=>console.warn('Tray menu',error));
   },[native,!!workspace,trayLanguage,trayAction,trayEnabled,trayReady,trayCurrent,trayProfiles]);
 
-  const openCalibration = useCallback((curveMode?: boolean, flickMode?: boolean) => {
+  const openCalibration = useCallback((mode?: 'angle'|'flick'|'curve') => {
     if (profileId) void run(() => invoke('open_calibration_window', {
-      profileId, curveMode, flickMode, theme:document.documentElement.dataset.theme==='light'?'light':'dark',
+      profileId, curveMode:mode && mode==='curve',
+      flickMode:mode && mode==='flick', theme:document.documentElement.dataset.theme==='light'?'light':'dark',
     }));
   }, [profileId, run]);
-  const openAngleCalibration = useCallback(() => measuringRef.current ? openCalibration() : openCalibration(false,false), [openCalibration]);
-  const openFlickCalibration = useCallback(() => openCalibration(false,true), [openCalibration]);
-  const openCurveMeasurement = useCallback(() => openCalibration(true), [openCalibration]);
+  const openAngleCalibration = useCallback(() => openCalibration(measuringRef.current ? undefined : 'angle'), [openCalibration]);
+  const openFlickCalibration = useCallback(() => openCalibration('flick'), [openCalibration]);
+  const openCurveCalibration = useCallback(() => openCalibration('curve'), [openCalibration]);
   const canMeasure = status?.state === 'running' && status.emitting && !!status.device
     && !pending && !captureActive && !editingLayer && !status.active_layers?.length
     && !batch && !bindingWindowId && runningProfile === profileId;
@@ -1298,6 +1346,15 @@ export default function App() {
 
   return <PadInputCaptureContext.Provider value={padCapture}>
     <StudioShell page={page} support={support} gameTab={gameTab} onNavigate={navigate} onGameTab={tab=>navigate('games',tab)}
+      faulted={faulted}
+      errorNotice={<>
+        {runtimeError && <StudioAlert key={runtimeTitle + runtimeError} title={runtimeTitle} message={runtimeError} onNavigate={navigate}/>}
+        {actionError && actionError!==runtimeError && <StudioAlert key={actionError} title="操作失败" message={actionError}
+          onNavigate={navigate} onDismiss={()=>setNotice(null)}/>}
+      </>}
+      currentController={<CurrentController snapshot={snapshot} devicePath={devicePath} blocked={calibrationBlocked}
+        canSelect={canSelectDevice} canScan={canScanDevices} onSelect={selectDevice} onScan={scanDevices}
+        onDevices={()=>navigate('controllerStatus')}/>}
       setupNotice={native&&workspace&&<ComponentSetupNotice plan={setupPlan} checking={checkingComponents} error={componentError}
         rebootRequired={componentRebootRequired} blocked={busy||captureActive||calibrating||measuring}
         onOpen={()=>setComponentSetupOpen(true)}/>}
@@ -1336,10 +1393,8 @@ export default function App() {
       onSave={() => { if (dirty && !locked && !captureActive) void run(saveDraft); }}
       onApply={() => { if (!locked && !captureActive && canApply) void run(applyProfile); }}
       onDiscard={() => { if (saved) { setDraft(structuredClone(saved)); cancelCapture(); } }}>
-      {notice && !(notice.error && (creating || editor || deleting || batch)) &&
-        <div className={'studio-toast' + (notice.error ? ' studio-toast-error' : '')} role={notice.error ? 'alert' : 'status'}>{notice.text}</div>}
+      {notice && !notice.error && <div className="studio-toast" role="status">{notice.text}</div>}
       {workspace?.warnings.map((warning, index) => <div className="studio-note studio-error" key={index}>{warning}</div>)}
-      {(status?.reload_error || snapshot?.policy_error) && <div className="studio-note studio-error" role="alert">{status?.reload_error || snapshot?.policy_error}</div>}
 
       {!native && <p className="studio-note">请在 Motion Studio 桌面应用中连接引擎和设备。</p>}
       {native && !workspace && <p className="studio-note">正在打开工作区… <button type="button" className="secondary-btn" onClick={() => void run(() => refresh())}>重试</button></p>}
@@ -1348,10 +1403,9 @@ export default function App() {
         ? <GameProfilesPage profileId={draft.id} key={draft.id} editingLayerKey={editingLayer} layerMode={!!editingLayer} tab={gameTab} profile={profile} baseProfile={draft.profile} device={device} status={status}
             editingLayer={draft.profile.layers?.find(layer=>layer.id===editingLayer)} settingRequest={settingRequest}
             onRestoreSetting={restoreSetting}
-            vigemGamepad={workspace.settings.output_backend==='legacy'||(workspace.settings.gamepad_backend??'vigem')==='vigem'}
             canMeasure={canMeasure} measuring={measuring} onOpenCalibration={openAngleCalibration}
             onFlickCalibration={openFlickCalibration}
-            onMeasureCurve={canMeasureCurve ? openCurveMeasurement : undefined}
+            onCalibrateCurve={canMeasureCurve ? openCurveCalibration : undefined}
             blocked={locked} capture={actionRecording} onCapture={startCapture} onCancelCapture={cancelCapture} onAssignEscape={assignEscapeCapture}
             onUpdate={update} onEdit={openEditor} onBatch={openBatch} onTab={tab=>navigate('games',tab)}
             onEditBase={()=>{cancelCapture();setEditingLayer('');}}
@@ -1371,13 +1425,14 @@ export default function App() {
           </section>)}
       {page === 'controllerStatus' && <Suspense fallback={<p className="studio-muted">正在载入设备状态…</p>}>
         <DevicePage snapshot={snapshot} devicePath={devicePath} device={device} active={active} revealCalibration={revealDeviceCalibration}
-        busy={busy} canObserve={canObserve} onSelect={selectDevice} onObserve={() => void run(() => startMapping(false))}
+        busy={busy} canObserve={canObserve} canSelect={canSelectDevice} canScan={canScanDevices}
+        onSelect={selectDevice} onObserve={() => void run(() => startMapping(false))}
         calibration={device?.gyro && workspace && <DeviceCalibration key={device.path} device={device} status={status}
           sensor={workspace.settings.motion_calibrations[devicePath]} canCalibrate={canCalibrate}
           calibrating={calibrating&&status?.device?.path===devicePath} blocked={calibrationBlocked}
           onCalibrate={calibrate} onMotionAction={motionAction}
           onSaveSensor={calibration=>void run(async()=>{await invoke('save_sensor_calibration',{devicePath,calibration});await refresh();},'设备校准已保存')}/>}
-        onStop={stop} onScan={() => void run(() => invoke('engine_action', { action: 'scan' }))} onSettings={() => navigate('components')} />
+        onStop={stop} onScan={() => void scanDevices().catch(error=>notify(String(error),true))} onSettings={() => navigate('components')} />
       </Suspense>}
       {page === 'profiles' && workspace && <ProfileLibrary entries={entries} selected={draft} activeId={active ? runningProfile : null}
         games={games} browse={browseId} onBrowse={setLibraryGame} onEdit={editGame} onDuplicate={duplicateProfile}
@@ -1415,23 +1470,21 @@ export default function App() {
         softwareUpdate={<SoftwareUpdate key={studioUpdate.source} update={studioUpdate} blocked={updateBlocked}
           preference={workspace.settings.update_source} busy={busy} onSourceChange={update_source=>void run(()=>changeSettings({update_source}))}
           onInstall={() => { if (!updateBlocked) void run(studioUpdate.install); }} onOpenReleases={() => openLocation('releases')}/>}
-        backend={workspace.settings.output_backend ?? 'hid_maestro'} outputActive={active}
+        outputActive={active}
         mouseDisplaySync={workspace.settings.mouse_display_sync ?? false}
         onMouseDisplaySync={enabled => void run(() => changeSettings({mouse_display_sync: enabled}), '输出显示同步已保存，下次开始映射时生效')}
         ioRates={workspace.settings.io_rates ?? {polling_hz: 500, output_hz: 500}}
         onIoRates={io_rates => void run(() => changeSettings({io_rates}), '输入与输出频率已保存')}
-        gamepadBackend={workspace.settings.gamepad_backend??'vigem'}
-        onGamepadBackend={backend=>void run(()=>changeSettings({gamepad_backend:backend}),'虚拟手柄后端已保存，下次开始映射时生效')}
         hideInput={device?.name} manualHide={workspace.settings.hide_targets?.[devicePath.toLowerCase()]}
         onHideTarget={()=>void run(()=>pickHideTarget(devicePath))}
         autoHide={workspace.settings.auto_hide !== false}
         onAutoHide={enabled => void run(() => changeSettings({auto_hide: enabled}), '自动隐藏设置已保存，下次开始映射时生效')}
-        onBackend={backend => void run(() => changeSettings({output_backend: backend}), '输出后端已保存，下次开始映射时生效')}
         busy={busy} onRefresh={() => void run(refreshComponents)} onOpen={openLocation} onComponent={componentAction}
-        onInstall={installComponent} onSetup={()=>setComponentSetupOpen(true)} installationBlocked={checkingComponents} canPauseObservation={canPauseObservation}
+        onInstall={installComponent} onInstallAll={()=>installComponents(setupPlan.installable)}
+        onRepair={kind=>installComponents([kind],true)} progress={componentProgress} onSetup={()=>setComponentSetupOpen(true)} installationBlocked={checkingComponents} canPauseObservation={canPauseObservation}
         onRepairHidHide={repairHidHide} repairingHidHide={repairingHidHide}
         onUninstall={uninstallComponent} uninstalling={uninstallingComponent} componentResult={componentResult}
-        checkError={componentError} pendingRestart={componentRestarts} requiredComponents={setupPlan.items} onStop={stop}
+        checkError={componentError} pendingRestart={componentRestarts} plan={setupPlan} onStop={stop}
         onGameConfig={()=>navigate('games')}
         onRecover={() => void run(() => invoke('engine_action', { action: 'recover' }), '引擎已重启，请手动启用输出')}
         onRestore={() => void run(async () => { await invoke('restore_backup', { id: 'settings' }); await refresh(); }, '已恢复设置备份')}
@@ -1448,7 +1501,7 @@ export default function App() {
     {(wizardOpen?setupStep===2:componentSetupOpen)&&<ComponentSetup plan={wizardPlan} checking={checkingComponents} error={componentError||setupError||null}
       wizard={wizardOpen?{back:()=>{setSetupError('');setSetupStep(1);},next:advanceSetup}:undefined}
       rebootRequired={wizardReboot} profileName={setupEntry?.profile.name} busy={busy} outputActive={active&&!canPauseObservation}
-      installing={installingComponent} result={componentResult} onInstall={installComponent} onRefresh={()=>void run(refreshComponents)}
+      progress={componentProgress} result={componentResult} onInstall={installComponent} onRefresh={()=>void run(refreshComponents)}
       onRepairHidHide={repairHidHide} repairingHidHide={repairingHidHide}
       onInstallAll={()=>installComponents(wizardPlan.installable)}
       onClose={()=>wizardOpen?wizardAction(finishSetup):closeComponentSetup()} onStop={stop} onUsbip={()=>openLocation('usbip')}

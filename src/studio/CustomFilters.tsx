@@ -1,3 +1,4 @@
+import {isSensorOutput} from '../sensor-passthrough';
 import {useEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import type {CustomFilter,FilterPreview,FilterStage,FilterStatus,Profile} from '../types';
@@ -15,6 +16,7 @@ export function CustomFilters({profile,update,statuses=[],running=false,onReset,
   running?:boolean; onReset:()=>void; embedded?:boolean; rawGyroOnly?:boolean;
 }) {
   const filters=profile.gyro.motion.custom_filters??[];
+  const passthrough=isSensorOutput(profile.gyro.output);
   const shownStages=rawGyroOnly?stages.filter(([stage])=>stage==='raw_gyro'):stages;
   const hasShownFilters=rawGyroOnly?filters.some(filter=>filter.stage==='raw_gyro'):filters.length>0;
   const [editing,setEditing]=useState<Draft|null>(null),[removing,setRemoving]=useState<string|null>(null);
@@ -60,11 +62,11 @@ export function CustomFilters({profile,update,statuses=[],running=false,onReset,
       <button type="button" className="secondary-btn" disabled={filters.length>=4} onClick={()=>open({api_version:1,id:crypto.randomUUID(),name:t('自定义滤波'),enabled:true,stage:rawGyroOnly?'raw_gyro':'before_builtin',source:filterTemplates[0].source,params:{}})}>添加滤波器</button>
       <button type="button" className="ghost-btn" disabled={!running||!hasShownFilters} onClick={onReset}>重置脚本状态</button>
     </div>
-    <p>{rawGyroOnly?'开启直通脚本后，会按列表顺序依次处理原始角速度。每份配置最多加 4 个。':'按阶段先后和列表顺序依次执行，每份配置最多加 4 个。'}</p>
-    {!rawGyroOnly&&profile.gyro.motion.mode==='steering'&&<p>姿态控制模式下，只有「原始角速度」阶段的脚本会生效。</p>}
+    <p>{passthrough?'开启直通脚本后，会按列表顺序依次处理原始角速度。每份配置最多加 4 个。':'按阶段先后和列表顺序依次执行，每份配置最多加 4 个。'}</p>
+    {!passthrough&&profile.gyro.motion.mode==='steering'&&<p>姿态控制模式下，只有「原始角速度」阶段的脚本会生效。</p>}
     {shownStages.map(([stage,label])=>{
       const items=filters.filter(filter=>filter.stage===stage);
-      const inactive=rawGyroOnly?!profile.gyro.ds4_imu_filter?.use_custom_filters:profile.gyro.motion.mode==='steering'&&stage!=='raw_gyro';
+      const inactive=passthrough?!profile.gyro.ds4_imu_filter?.use_custom_filters:profile.gyro.motion.mode==='steering'&&stage!=='raw_gyro';
       return <section key={stage} className={styles.stage}><h4>{label}</h4>{!items.length?<p>此阶段没有自定义滤波器。</p>:items.map((filter,index)=>{
         const live=running?statuses.find(status=>status.id===filter.id):undefined;
         return <article key={filter.id} className={styles.card}>

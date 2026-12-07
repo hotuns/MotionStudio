@@ -20,7 +20,7 @@ const pages = {
   profiles: { label: '配置列表', description: '管理不同游戏的配置，支持导入导出和恢复。', icon: 'profiles' },
   switching: { label: '自动切换', description: '切进游戏自动换配置，也支持快捷键手动切换。', icon: 'refresh' },
   overlay: { label: '悬浮显示', description: '桌面悬浮窗与 OBS 浏览器源', icon: 'overview' },
-  output: { label: '全局输出', description: '输出后端、轮询频率与显示同步', icon: 'keybinds' },
+  output: { label: '全局输出', description: '轮询频率、输出频率与显示同步', icon: 'keybinds' },
   components: { label: '组件管理', description: '驱动安装、卸载与手柄隐藏', icon: 'settings' },
   settings: { label: '更新诊断', description: '软件更新、诊断日志与恢复', icon: 'code' },
 } as const;
@@ -42,6 +42,7 @@ type Props = {
   onSetting: (target: SettingTarget) => void;
   settingsBlocked: boolean;
   children: ReactNode;
+  currentController: ReactNode;
   layerControls?: ReactNode;
   controllerNavigation: ReactNode;
   profileId: string;
@@ -86,6 +87,8 @@ type Props = {
   onLanguage:(language:Language)=>void;
   updateVersion?: string;
   setupNotice?: ReactNode;
+  errorNotice?: ReactNode;
+  faulted?: boolean;
 };
 
 export function StudioShell(props: Props) {
@@ -167,10 +170,10 @@ export function StudioShell(props: Props) {
   const runCommand = (command: Command) => { if (command.disabled) return; palette.current?.close(); command.run(); };
   const heading = pages[props.page];
   const light = theme === 'light';
-  const outputLabel = props.preparing ? '正在准备输出' : props.waiting ? '等待手柄连接' : props.outputOn ? '映射运行中'
+  const outputLabel = props.faulted ? '映射异常' : props.preparing ? '正在准备输出' : props.waiting ? '等待手柄连接' : props.outputOn ? '映射运行中'
     : props.calibrating || props.capturing ? '输出已暂停' : '映射已停止';
   const stopAction = props.outputOn || props.waiting;
-  const actionLabel = props.preparing ? '取消启动' : props.waiting ? '取消等待' : stopAction ? '停止映射' : '启动映射';
+  const actionLabel = props.preparing ? '取消启动' : props.waiting ? '取消等待' : stopAction ? '停止映射' : props.faulted ? '重试映射' : '启动映射';
   const calibration = props.stationaryCalibration;
   const calibrationHint = props.calibrating ? props.status
     : calibration.ready ? '把手柄平放在桌上别动，2 秒后开始校准，约 5 秒完成。'
@@ -179,6 +182,7 @@ export function StudioShell(props: Props) {
   return (
     <div className={styles.shell}>
       <aside className={styles.sidebar} data-pad-zone="sidebar">
+        {props.currentController}
         <nav className={styles.nav}>{navGroups.map(group=><div className={styles.navGroup} key={group.pages[0]} role="group" aria-label={t(group.heading??'工作区')}>
           {group.heading&&<span className={styles.navHeading} aria-hidden="true">{group.heading}</span>}
           {group.pages.map(page=>
@@ -249,7 +253,8 @@ export function StudioShell(props: Props) {
               </button>
             </div>
           </div>
-          {props.updateVersion && <aside className={styles.updateNotice} aria-label="软件更新提醒">
+          {props.errorNotice}
+          {props.updateVersion && !props.faulted && <aside className={styles.updateNotice} aria-label="软件更新提醒">
             <span className={styles.updateNoticeIcon}><StudioIcon name="refresh" size={20}/></span>
             <div className={styles.updateNoticeText} role="status" aria-live="polite">
               <strong>{t('发现新版本 v{0}').replace('{0}', props.updateVersion)}</strong>
@@ -280,7 +285,7 @@ export function StudioShell(props: Props) {
           <div className={styles.footerRow}>
 
             <div className={styles.statusBar} role="status">
-              <span className={styles.outputStatus} data-running={props.outputOn}>
+              <span className={styles.outputStatus} data-running={props.outputOn} data-faulted={props.faulted}>
                 <span className={styles.statusDot} aria-hidden="true" />{outputLabel}
               </span>
               {calibration.progress !== undefined && <progress className={styles.calibrationProgress}

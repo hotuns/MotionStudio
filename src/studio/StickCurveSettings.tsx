@@ -47,7 +47,7 @@ function ThumbCurve({side,profile,update}: Props & {side:'left'|'right'}) {
 
 export function StickCurveSettings({profile,update}:Props) {
   const curves = profile.stick_curves;
-  return <SettingSection id="stick-curves" title="摇杆响应曲线" lazy
+  return <SettingSection id="stick-curves" title="摇杆响应曲线" defaultOpen lazy
     summary={<>{t('左摇杆')} · {name(curves?.left?.mode)}　{t('右摇杆')} · {name(curves?.right?.mode)}</>}>
     <p className={styles.hint}>横轴是扣除死区后的推杆量，纵轴是你希望得到的输出。拖动预设上的点即可调整手感。</p>
     {profile.virtual_gamepad==='none' && <p className={styles.hint}>当前未启用虚拟手柄。这里的曲线只影响摇杆到虚拟摇杆的映射，摇杆鼠标请在下方单独设置。</p>}

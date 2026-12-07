@@ -1,10 +1,64 @@
 use super::*;
-use flexinput_hidmaestro::{claims, identity, orchestrator as nodes, OutputSection, Profile};
+use flexinput_hidmaestro::{
+    claims, identity, orchestrator as nodes, OutputSection, Profile, ShmError,
+};
 use std::collections::HashSet;
 use transport::OwnerPipe;
 
 fn xusb_ready(diag: &nodes::NodeDiag) -> bool {
     diag.started && diag.problem == 0 && diag.xusb_interfaces + diag.xusb_interfaces_child > 0
+}
+
+// CreateFileMapping opens *and clears* an existing section in the pinned SDK.
+// A released index claim does not mean the old driver has closed its handles.
+// Check only after acquiring the claim. Access denied and partial objects are busy.
+fn transport_is_free(index: u32) -> bool {
+    const NOT_FOUND: u32 = windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    matches!(InputSection::open(index), Err(ShmError::Mapping(NOT_FOUND)))
+        && matches!(DeliveryAck::open(index), Err(ShmError::Mapping(NOT_FOUND)))
+        && matches!(
+            OutputSection::open(index),
+            Err(ShmError::Mapping(NOT_FOUND))
+        )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Handshake {
+    NoHid,
+    HidProtocol,
+    NoXusb,
+    XusbProtocol,
+    Release,
+    Ready,
+}
+
+impl Handshake {
+    fn check(hid: u32, xusb: u32, needs_xusb: bool, release: bool) -> Self {
+        if hid == 0 {
+            Self::NoHid
+        } else if !(4..=5).contains(&hid) {
+            Self::HidProtocol
+        } else if needs_xusb && xusb == 0 {
+            Self::NoXusb
+        } else if needs_xusb && xusb != 4 {
+            Self::XusbProtocol
+        } else if !release {
+            Self::Release
+        } else {
+            Self::Ready
+        }
+    }
+
+    fn message(self) -> &'static str {
+        match self {
+            Self::NoHid => "HID 驱动握手超时，未收到协议版本",
+            Self::HidProtocol => "HID 驱动协议不匹配，需要协议 4 或 5",
+            Self::NoXusb => "XInput 驱动握手超时，未收到协议版本",
+            Self::XusbProtocol => "XInput 驱动协议不匹配，需要协议 4",
+            Self::Release => "驱动已响应，但输出释放保护未就绪",
+            Self::Ready => unreachable!(),
+        }
+    }
 }
 
 struct Device {
@@ -22,7 +76,12 @@ struct Device {
     _claim: claims::Claim,
 }
 impl Device {
-    fn create(mut profile: Profile, device_id: &str, target: GamepadTarget) -> Result<Self> {
+    fn create(
+        mut profile: Profile,
+        device_id: &str,
+        target: GamepadTarget,
+        mut first: u32,
+    ) -> Result<Self> {
         if target == GamepadTarget::None {
             let name = if device_id == "motion-studio.keyboard" {
                 "Motion Studio Virtual Keyboard"
@@ -33,13 +92,95 @@ impl Device {
             profile.product_string = Some(name.into());
             profile.device_description = Some(name.into());
         }
+        let endpoint = match target {
+            GamepadTarget::DualShock4 => "DualShock 4",
+            GamepadTarget::Xbox360 => "Xbox 360",
+            GamepadTarget::None if device_id == "motion-studio.keyboard" => "虚拟键盘",
+            GamepadTarget::None => "虚拟鼠标",
+            GamepadTarget::DualSense => bail!("手柄输出类型无效"),
+        };
+        let mut retried = false;
+        loop {
+            let (mut device, ack) = Self::attach(&profile, device_id, target, first)?;
+            let deadline = Instant::now() + Duration::from_secs(6);
+            let (phase, h, release) = loop {
+                let h = device
+                    .input
+                    .driver_half()
+                    .context("HIDMaestro 版本通道不可用")?;
+                if h.driver_config_error != 0 || h.companion_config_error != 0 {
+                    bail!(
+                        "HIDMaestro {} 配置失败：HID {} / XInput {}",
+                        endpoint,
+                        h.driver_config_error,
+                        h.companion_config_error
+                    );
+                }
+                let release = ack.release_on_exit_supported();
+                let phase = Handshake::check(
+                    h.driver_protocol,
+                    h.companion_protocol,
+                    profile.requires_xusb_companion,
+                    release,
+                );
+                if phase == Handshake::Ready {
+                    device.verify_xusb()?;
+                    return Ok(device);
+                }
+                if Instant::now() >= deadline {
+                    break (phase, h, release);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            let instance = if matches!(phase, Handshake::NoXusb | Handshake::XusbProtocol) {
+                device.companion_instance.as_deref()
+            } else {
+                device.instance.as_deref()
+            };
+            let diag = nodes::node_diag(instance.context("HIDMaestro 设备节点不可用")?);
+            // Retry a silent, started ROOT pad once, before the client can send
+            // any output. Never retry a known incompatibility or bypass release.
+            if !retried
+                && phase == Handshake::NoHid
+                && target != GamepadTarget::None
+                && !profile.own_container
+                && diag.started
+                && diag.problem == 0
+                && matches!(h.companion_protocol, 0 | 4)
+            {
+                drop(ack);
+                first = (device.index + 1) % claims::INDEX_LIMIT;
+                if device.retire() {
+                    retried = true;
+                    continue;
+                }
+            }
+            let [major, minor, patch] = h.driver_version;
+            bail!(
+                "HIDMaestro {}：{}（HID={}，XInput={}，release={}，driver={}.{}.{}，started={}，problem={}，index={}，retry={}）",
+                endpoint, phase.message(), h.driver_protocol, h.companion_protocol, release,
+                major, minor, patch, diag.started, diag.problem, device.index, retried
+            );
+        }
+    }
+
+    fn attach(
+        profile: &Profile,
+        device_id: &str,
+        target: GamepadTarget,
+        first: u32,
+    ) -> Result<(Self, DeliveryAck)> {
         let used: HashSet<_> = nodes::list_hidmaestro_devices()
             .iter()
             .map(|d| d.index)
             .collect();
-        let (index, claim) = (0..claims::INDEX_LIMIT)
+        let (index, claim) = (first..claims::INDEX_LIMIT)
+            .chain(0..first)
             .filter(|i| !used.contains(i) && !claims::legacy_owner_holds(*i))
-            .find_map(|i| claims::claim_index(i).ok().map(|c| (i, c)))
+            .find_map(|i| {
+                let claim = claims::claim_index(i).ok()?;
+                transport_is_free(i).then_some((i, claim))
+            })
             .context("没有可用的 HIDMaestro 控制器索引")?;
         let token = identity::new_token();
         let owners = transport::owner_pipes(index)?;
@@ -47,7 +188,7 @@ impl Device {
         let (neutral, gip) = if target == GamepadTarget::None {
             (vec![0; profile.input_report_size], None)
         } else {
-            reports::pad_report(&profile, PadState::default())
+            reports::pad_report(profile, PadState::default())
         };
         let mut device = Self {
             index,
@@ -78,13 +219,13 @@ impl Device {
         ack.arm_release(&[release]);
         if profile.own_container {
             let (created, handle, _) =
-                nodes::create_own_container_node(&profile, index, device_id, &device.token)?;
+                nodes::create_own_container_node(profile, index, device_id, &device.token)?;
             device.instance = Some(created.instance_id);
             device.node_handle = Some(handle);
         } else {
             let inf = install::installed_inf_path().context("Missing HIDMaestro INF")?;
             let created = nodes::create_device_node(
-                &profile,
+                profile,
                 &inf.display().to_string(),
                 index,
                 device_id,
@@ -96,7 +237,7 @@ impl Device {
         if profile.requires_xusb_companion {
             let inf = install::installed_xusb_inf_path().context("Missing XInput companion INF")?;
             let (created, handle) = nodes::create_xusb_companion_node(
-                &profile,
+                profile,
                 &inf.display().to_string(),
                 index,
                 &device.token,
@@ -104,30 +245,7 @@ impl Device {
             device.companion = Some(handle);
             device.companion_instance = Some(created);
         }
-        let deadline = Instant::now() + Duration::from_secs(6);
-        loop {
-            if let Some(h) = device.input.driver_half() {
-                if h.driver_config_error != 0 || h.companion_config_error != 0 {
-                    bail!(
-                        "HIDMaestro 配置失败：HID {} / XInput {}",
-                        h.driver_config_error,
-                        h.companion_config_error
-                    );
-                }
-                if (4..=5).contains(&h.driver_protocol)
-                    && (!profile.requires_xusb_companion || h.companion_protocol == 4)
-                    && ack.release_on_exit_supported()
-                {
-                    break;
-                }
-            }
-            if Instant::now() >= deadline {
-                bail!("HIDMaestro 驱动未完成版本握手或输出释放保护未就绪");
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        device.verify_xusb()?;
-        Ok(device)
+        Ok((device, ack))
     }
     fn verify_xusb(&self) -> Result<()> {
         if let Some(instance) = &self.companion_instance {
@@ -138,9 +256,10 @@ impl Device {
         }
         Ok(())
     }
-}
-impl Drop for Device {
-    fn drop(&mut self) {
+    fn retire(&mut self) -> bool {
+        let Some(instance) = self.instance.take() else {
+            return true;
+        };
         // Reopen to pick up the worker's latest sequence before becoming writer.
         if let Ok(mut input) = InputSection::open(self.index) {
             input.write_frame(&self.neutral, self.gip.as_ref());
@@ -149,11 +268,13 @@ impl Drop for Device {
             }
         }
         self.companion.take();
-        if self.node_handle.take().is_none() {
-            if let Some(instance) = &self.instance {
-                let _ = nodes::remove_device_node(instance);
-            }
-        }
+        self.node_handle.take().is_some()
+            || matches!(nodes::remove_device_node(&instance), Ok(true))
+    }
+}
+impl Drop for Device {
+    fn drop(&mut self) {
+        self.retire();
         identity::delete_entry(&self.token);
         claims::remove_controller(&self.token);
     }
@@ -162,6 +283,7 @@ struct OutputDevices {
     keyboard: Device,
     mouse: Device,
     pad: Option<Device>,
+    next_pad_index: u32,
 }
 impl OutputDevices {
     fn info(&self) -> Devices {
@@ -184,7 +306,14 @@ impl OutputDevices {
     fn configure(&mut self, target: GamepadTarget) -> Result<()> {
         self.pad.take();
         if let Some(profile) = reports::profile(target) {
-            self.pad = Some(Device::create(profile, "motion-studio.gamepad", target)?);
+            let pad = Device::create(
+                profile,
+                "motion-studio.gamepad",
+                target,
+                self.next_pad_index,
+            )?;
+            self.next_pad_index = (pad.index + 1) % claims::INDEX_LIMIT;
+            self.pad = Some(pad);
         }
         Ok(())
     }
@@ -199,42 +328,8 @@ pub(super) fn run(parent_pid: u32, token: &str, mode: HelperMode) -> Result<()> 
         bail!("Invalid output handshake");
     }
     let result = (|| -> Result<()> {
-        if mode == HelperMode::Uninstall {
-            let _lease = transport::OutputLease::acquire()?;
-            if claims::other_live_owner().is_some()
-                || nodes::list_hidmaestro_devices().iter().any(|node| {
-                    claims::legacy_owner_holds(node.index)
-                        || nodes::node_diag(&node.instance_id).started
-                })
-            {
-                bail!("HIDMaestro 仍有虚拟设备正在使用。请先关闭使用这些设备的软件，再卸载。");
-            }
-            if flexinput_hidmaestro::deploy::uninstall_driver().is_err() {
-                remove_registered_packages()?;
-                if flexinput_hidmaestro::deploy::uninstall_driver().is_err() {
-                    bail!("Windows 仍有 HIDMaestro 驱动包残留，请重启后重新检测。");
-                }
-            }
-            pipe.send(&Reply::Ok)?;
-            return Ok(());
-        }
-        if mode == HelperMode::Install {
-            // This is the only driver-install entry. It never replaces an
-            // installed version or sweeps devices owned by another application.
-            match install::driver_state() {
-                DriverState::Missing => {
-                    flexinput_hidmaestro::deploy::ensure_driver_installed()?;
-                }
-                DriverState::Complete => {
-                    check_versions()?;
-                }
-                DriverState::Partial { .. } => {
-                    probe()?;
-                }
-            }
-            probe()?;
-            pipe.send(&Reply::Ok)?;
-            return Ok(());
+        if mode == HelperMode::Maintain {
+            return super::maintenance::serve(&mut pipe, &parent);
         }
         probe()?;
         let _output_lease = transport::OutputLease::acquire()?;
@@ -258,16 +353,19 @@ pub(super) fn run(parent_pid: u32, token: &str, mode: HelperMode) -> Result<()> 
             Profile::from_json(flexinput_hidmaestro::profile::presets::KEYBOARD_JSON)?,
             "motion-studio.keyboard",
             GamepadTarget::None,
+            0,
         )?;
         let mouse = Device::create(
             Profile::from_json(flexinput_hidmaestro::profile::presets::MOUSE_JSON)?,
             "motion-studio.mouse",
             GamepadTarget::None,
+            0,
         )?;
         let mut devices = OutputDevices {
             keyboard,
             mouse,
             pad: None,
+            next_pad_index: 0,
         };
         pipe.send(&Reply::Ready {
             devices: devices.info(),
@@ -308,6 +406,24 @@ pub(super) fn run(parent_pid: u32, token: &str, mode: HelperMode) -> Result<()> 
         });
     }
     result
+}
+
+pub(super) fn remove_idle_driver() -> Result<()> {
+    if claims::other_live_owner().is_some()
+        || nodes::list_hidmaestro_devices().iter().any(|node| {
+            claims::legacy_owner_holds(node.index)
+                || nodes::node_diag(&node.instance_id).started
+        })
+    {
+        bail!("HIDMaestro 仍有虚拟设备正在使用。请先关闭使用这些设备的软件，再卸载。");
+    }
+    if flexinput_hidmaestro::deploy::uninstall_driver().is_err() {
+        remove_registered_packages()?;
+        if flexinput_hidmaestro::deploy::uninstall_driver().is_err() {
+            bail!("Windows 仍有 HIDMaestro 驱动包残留，请重启后重新检测。");
+        }
+    }
+    Ok(())
 }
 
 // Only for broken OEM registrations that FlexInput cannot identify by INF content.
@@ -395,6 +511,21 @@ fn remove_registered_packages() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn handshake_identifies_missing_stage_and_never_skips_release() {
+        use Handshake::*;
+        assert_eq!(Handshake::check(0, 0, false, false), NoHid);
+        assert_eq!(Handshake::check(6, 4, true, true), HidProtocol);
+        assert_eq!(Handshake::check(5, 0, true, true), NoXusb);
+        assert_eq!(Handshake::check(5, 3, true, true), XusbProtocol);
+        for hid in [4, 5] {
+            assert_eq!(Handshake::check(hid, 0, false, false), Release);
+            assert_eq!(Handshake::check(hid, 0, false, true), Ready);
+            assert_eq!(Handshake::check(hid, 4, true, false), Release);
+            assert_eq!(Handshake::check(hid, 4, true, true), Ready);
+        }
+    }
+
     #[test]
     fn unrelated_xinput_interfaces_never_prove_our_companion_ready() {
         let mut diag = nodes::NodeDiag {

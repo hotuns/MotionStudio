@@ -3,10 +3,11 @@
 //! owns the driver release leases, and tears them down on worker death/stall.
 mod helper;
 mod keymouse;
+pub mod maintenance;
 mod pad_diagnostics;
 mod reports;
 pub(crate) mod transport;
-use crate::{engine::PadState, output::Sink, profile::GamepadTarget};
+use crate::{engine::{ImuState, PadState}, output::Sink, profile::GamepadTarget};
 use anyhow::{bail, Context, Result};
 use flexinput_hidmaestro::{
     install::{self, DriverState},
@@ -30,21 +31,19 @@ const START_TIMEOUT: Duration = Duration::from_secs(90);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum HelperMode {
     Output,
-    Install,
-    Uninstall,
+    Maintain,
 }
 
 impl HelperMode {
     fn argument(self) -> &'static str {
         match self {
             Self::Output => "--hidmaestro-output",
-            Self::Install => "--hidmaestro-install",
-            Self::Uninstall => "--hidmaestro-uninstall",
+            Self::Maintain => "--maintain-components",
         }
     }
 
     pub fn from_argument(arg: &str) -> Option<Self> {
-        [Self::Output, Self::Install, Self::Uninstall]
+        [Self::Output, Self::Maintain]
             .into_iter()
             .find(|mode| mode.argument() == arg)
     }
@@ -70,6 +69,7 @@ enum Control {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Reply {
     Ready { devices: Devices },
+    Progress { step: maintenance::Progress },
     Ok,
     Error { message: String },
 }
@@ -80,13 +80,13 @@ pub fn driver_status() -> (String, Option<String>) {
         DriverState::Partial { .. } => (
             "partial".into(),
             Some(
-                "HIDMaestro 驱动包不完整，可在组件管理中卸载后重新安装，或使用原安装程序修复。"
+                "HIDMaestro 驱动包不完整，请在「虚拟输出驱动 → 驱动详情」中修复 HIDMaestro。"
                     .into(),
             ),
         ),
         DriverState::Complete if install::installed_inf_path().is_none() || install::installed_xusb_inf_path().is_none() => (
             "partial".into(),
-            Some("检测到驱动目录，但无法识别 Windows 中的 OEM INF。可尝试卸载或卸载并重装。".into()),
+            Some("Windows 中的 OEM INF 无法识别，请在「虚拟输出驱动 → 驱动详情」中修复 HIDMaestro。".into()),
         ),
         DriverState::Complete => match check_versions() {
             Ok(()) => ("running".into(), None),
@@ -106,7 +106,7 @@ fn check_versions() -> Result<()> {
         let bytes = std::fs::read(path)?;
         let actual = install::inf_driver_version(&bytes).context("无法读取 HIDMaestro 驱动版本")?;
         if actual != expected {
-            bail!("HIDMaestro 驱动版本不匹配（需要 {expected}，检测到 {actual}）；请使用对应版本，避免影响其他应用");
+            bail!("HIDMaestro 驱动版本不匹配（需要 {expected}，检测到 {actual}）。请在「虚拟输出驱动 → 驱动详情」中修复 HIDMaestro。");
         }
     }
     Ok(())
@@ -116,7 +116,7 @@ pub fn probe() -> Result<()> {
     if state != "running" {
         bail!(
             "{}",
-            error.unwrap_or_else(|| "请先到「设置与组件」安装 HIDMaestro 输出驱动".into())
+            error.unwrap_or_else(|| "请先到「组件管理」安装虚拟输出驱动。".into())
         );
     }
     Ok(())
@@ -135,18 +135,17 @@ fn manager() -> &'static Mutex<Option<Session>> {
     static S: OnceLock<Mutex<Option<Session>>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(None))
 }
-fn start_helper(exe: &Path, mode: HelperMode) -> Result<(Pipe, Process, String, Reply)> {
+fn connect_helper(exe: &Path, mode: HelperMode) -> Result<(Pipe, Process, String)> {
     let token = uuid::Uuid::new_v4().simple().to_string();
     let mut pipe = Pipe::server(&token)?;
     let child = transport::elevate(exe, mode, &token)?;
     pipe.accept(&child, Instant::now() + START_TIMEOUT)?;
     pipe.send(&Control::Begin {})?;
-    // Once Windows starts changing the driver, cancelling the wait would release
-    // the maintenance lock while the driver change was still in progress.
-    let reply = match mode {
-        HelperMode::Output => pipe.receive(&child, START_TIMEOUT)?,
-        HelperMode::Install | HelperMode::Uninstall => pipe.receive_until(&child, None)?,
-    };
+    Ok((pipe, child, token))
+}
+fn start_helper(exe: &Path) -> Result<(Pipe, Process, String, Reply)> {
+    let (mut pipe, child, token) = connect_helper(exe, HelperMode::Output)?;
+    let reply = pipe.receive(&child, START_TIMEOUT)?;
     if let Reply::Error { message } = reply {
         bail!("{message}");
     }
@@ -155,7 +154,7 @@ fn start_helper(exe: &Path, mode: HelperMode) -> Result<(Pipe, Process, String, 
 
 impl Session {
     fn start(exe: &Path) -> Result<Self> {
-        let (pipe, child, token, reply) = start_helper(exe, HelperMode::Output)?;
+        let (pipe, child, token, reply) = start_helper(exe)?;
         let Reply::Ready { devices } = reply else {
             bail!("Invalid HIDMaestro helper startup reply");
         };
@@ -253,20 +252,6 @@ pub fn shutdown() -> Result<()> {
         }
     }
     Ok(())
-}
-fn maintain_driver(exe: &Path, mode: HelperMode) -> Result<()> {
-    let (_, _, _, reply) = start_helper(exe, mode)?;
-    anyhow::ensure!(
-        matches!(reply, Reply::Ok),
-        "Invalid driver maintenance reply"
-    );
-    Ok(())
-}
-pub fn install_driver(exe: &Path) -> Result<()> {
-    maintain_driver(exe, HelperMode::Install)
-}
-pub fn uninstall_driver(exe: &Path) -> Result<()> {
-    maintain_driver(exe, HelperMode::Uninstall)
 }
 pub fn run_helper(parent_pid: u32, token: &str, mode: HelperMode) -> Result<()> {
     helper::run(parent_pid, token, mode)
@@ -451,6 +436,21 @@ impl Sink for HidMaestroSink {
     fn poll(&mut self) -> Result<()> {
         self.check()?;
         self.keymouse.poll()
+    }
+    fn stage_imu(&mut self, state: ImuState) -> Result<()> {
+        if self.target != GamepadTarget::DualShock4 {
+            anyhow::ensure!(state == ImuState::Off, "Sensor output requires a Sony target");
+            return Ok(());
+        }
+        let device = self.pad.as_mut().context("DS4 output unavailable")?;
+        match state {
+            ImuState::Sample(sample) => device.set_ds4_sample(
+                sample.timestamp_ns, sample.gyro_dps, sample.accel_g,
+            ),
+            ImuState::Off => device.clear_ds4_sample(false),
+            ImuState::Neutral => device.clear_ds4_sample(true),
+        }
+        Ok(())
     }
     fn idle_gamepad(&mut self) -> Result<()> {
         self.flush_pad();

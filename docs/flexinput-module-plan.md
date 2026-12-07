@@ -35,7 +35,7 @@ flowchart LR
     Adapter --> Engine[FlexInput core / engine]
     Devices[FlexInput devices / SDL] --> Engine
     Engine --> Virtual[FlexInput 输出契约 / Studio 适配]
-    Virtual --> HID[HIDMaestro / 兼容输出]
+    Virtual --> HID[HIDMaestro / USB-IP]
 ```
 
 Studio 原有 SDL 事件读取和 ABI 解析已替换。输出继续复用已迁入的 HIDMaestro 客户端；原版 `virtual` 的全部后端及可选功能并未整体启用。
@@ -63,7 +63,7 @@ Studio 原有 SDL 事件读取和 ABI 解析已替换。输出继续复用已迁
 
 1. 已接入独立编译的输入模块和原始事件 API；合成事件覆盖相同读数不合并、双时间戳、快速按下/释放、摇杆及同一进程内两次会话重建。
 2. 已统一 SDL 来源，并用 FlexInput provider 替换 Studio 原输入读取。专用原生 HID provider 的逐样本接口及启用属于后续范围，不能把当前解析器的编译状态当作其运行接入完成。
-3. 已使用原始输出契约和引脚布局，通过 Studio 可报错适配器保留原有传输、排序和停止保护。HIDMaestro 传输已复用；兼容模式 SendInput/ViGEm 适配器仍保留。
+3. 已使用原始输出契约和引脚布局，通过 Studio 可报错适配器保留原有传输、排序和停止保护。键鼠和 Xbox／DS4 使用 HIDMaestro，DualSense 使用 USB/IP。
 4. 0.11.0 已接入基础震动／灯光回传与原生触摸板手势；专用手柄、音频触觉和其他扩展模块仍未启用。
 5. 0.8.0 已补齐按压方式、连发、摇杆内外圈、防回弹及原生隐藏控制。0.11.0 为反馈补齐同一设备句柄、命令基线与断连释放，为触点补齐 FIFO、手势与接触触发输入。软件路径经合成输入与模拟输出验证，实际反馈和触感仍需真机验收。
 

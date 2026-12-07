@@ -2,6 +2,7 @@ mod handoff;
 pub(crate) mod jsm;
 mod gamepad_motion;
 pub use handoff::PressHandoff;
+pub use jsm::{preview_flick, FlickPreview};
 
 use crate::profile::{
     input_pin, Action, GamepadTarget, GyroActivationMode, GyroOutput, Profile, StickRegion,
@@ -466,7 +467,50 @@ fn same_competitors(action: &Action, old: &[Action], new: &[Action]) -> bool {
         })
 }
 
-fn controls(profile: &Profile, actions: &[Action]) -> (GraphRunner, Vec<PressCompetition>) {
+// Only this graph is combinational. Physical calibration, trigger stages, press
+// competition and action timers run outside it, including on unchanged ticks.
+struct ControlGraph {
+    runner: GraphRunner,
+    inputs: Vec<(String, Option<Signal>)>,
+    last_block: Option<Stick>,
+    valid: bool,
+}
+
+impl ControlGraph {
+    fn new(nodes: Vec<NodeSnap>) -> Self {
+        // The single source is node 0. Include direct analog pad wires as well
+        // as the inputs to button conditions. Ignore unwired stick noise.
+        let mut used = vec![false; nodes[0].output_pin_ids.len()];
+        for node in &nodes {
+            let wires = node.sink_target.iter().flat_map(|sink| sink.multi_sources.iter().flatten());
+            for &(source, pin) in node.input_sources.iter().flatten().chain(wires) {
+                if source == 0 {
+                    used[pin] = true;
+                }
+            }
+        }
+        let inputs = nodes[0].output_pin_ids.iter().zip(used)
+            .filter_map(|(pin, used)| used.then(|| (pin.clone(), None)))
+            .collect();
+        Self { runner: GraphRunner::new(nodes), inputs, last_block: None, valid: false }
+    }
+
+    fn evaluate(&mut self, signals: &mut SigMap, blocked: Option<Stick>) {
+        let mut changed = !self.valid || self.last_block != blocked;
+        for (pin, previous) in &mut self.inputs {
+            let value = signals.get_pin(SOURCE, pin).copied();
+            changed |= value != *previous;
+            *previous = value;
+        }
+        if changed {
+            self.runner.eval_with_stick_block(signals, blocked, 0.);
+            self.last_block = blocked;
+            self.valid = true;
+        }
+    }
+}
+
+fn controls(profile: &Profile, actions: &[Action]) -> (ControlGraph, Vec<PressCompetition>) {
     let pins: Vec<String> = BUTTON_PINS
         .iter()
         .chain(AXES)
@@ -586,7 +630,7 @@ fn controls(profile: &Profile, actions: &[Action]) -> (GraphRunner, Vec<PressCom
         });
         nodes.push(n);
     }
-    (GraphRunner::new(nodes), competitions)
+    (ControlGraph::new(nodes), competitions)
 }
 
 fn gyro_graph(profile: &Profile) -> GraphRunner {
@@ -646,7 +690,7 @@ pub struct Engine {
     source_has_mic_button: bool,
     touchpad: crate::touchpad::NativeTouchpad,
     gyro_signals: SigMap,
-    controls: GraphRunner,
+    controls: ControlGraph,
     gyro: GraphRunner,
     jsm: Box<jsm::JsmAim>,
     active: bool,
@@ -869,7 +913,7 @@ impl Engine {
         Ok(this)
     }
     pub fn graph_node_count(&self) -> usize {
-        self.controls.graph.nodes.len() + self.gyro.graph.nodes.len()
+        self.controls.runner.graph.nodes.len() + self.gyro.graph.nodes.len()
     }
     /// Layer changes keep the sample clock, input bus, untouched activators,
     /// pending turns and motion filters. The caller keeps the same dispatcher.
@@ -1251,7 +1295,8 @@ impl Engine {
             *value = value.zeroed();
         }
         self.clock.reset();
-        self.controls.state.clear();
+        self.controls.runner.state.clear();
+        self.controls.valid = false;
         self.chord_wait.reset();
         for state in &mut self.analog_hold_back {
             *state = Default::default();
@@ -1579,8 +1624,7 @@ impl Engine {
             return;
         }
         let blocked = self.flick_source_block();
-        self.controls
-            .eval_with_stick_block(&mut self.signals, blocked, 0.0);
+        self.controls.evaluate(&mut self.signals, blocked);
         let signals = &self.signals;
         self.chord_wait
             .sample(self.action_time_ns, allow_toggle, |input| {
@@ -1605,7 +1649,7 @@ impl Engine {
         self.controls_held.clear();
         if let Some(pad) = &mut self.physical_pad {
             *pad = PadState::default();
-            for (pin, &value) in self.controls.result.sink_outputs.pins_of(PAD) {
+            for (pin, &value) in self.controls.runner.result.sink_outputs.pins_of(PAD) {
                 pad.set(pin, value);
             }
         }
@@ -1650,6 +1694,7 @@ impl Engine {
         {
             let get = |pin: &str| {
                 self.controls
+                    .runner
                     .result
                     .sink_outputs
                     .get_pin(ACTIONS, pin)
@@ -2416,6 +2461,9 @@ impl Engine {
     }
     pub fn is_measuring(&self) -> bool {
         self.measuring.is_some()
+    }
+    pub fn compensated_right_travel(&self, fraction: f32) -> Option<f32> {
+        self.jsm.probe_right_travel(fraction)
     }
     pub fn reset_pose(&mut self) {
         self.clear_gyro_motion();

@@ -6,3 +6,4 @@
 *.glb binary
 *.icns binary
 vendor/flexinput/** -text
+src-tauri/drivers/usbip/** binary

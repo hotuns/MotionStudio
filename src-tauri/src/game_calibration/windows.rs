@@ -5,6 +5,7 @@ use super::{
 use crate::{background, text, AppState};
 use motion_core::{
     motion_config::Stick, profile::GyroOutput, protocol::CalibrationButton, storage::Language,
+    stick_response::ResponsePoint,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -20,9 +21,10 @@ use uuid::Uuid;
 use windows_sys::{
     w,
     Win32::{
-        Foundation::{GetLastError, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
-            BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, FillRect,
+            BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, EndPaint, FillRect,
+            InvalidateRect, Polyline, SelectObject, PS_SOLID,
             SetBkColor, SetTextColor, CLEARTYPE_QUALITY, DEFAULT_CHARSET, HBRUSH, HDC, HFONT,
             PAINTSTRUCT,
         },
@@ -154,29 +156,35 @@ impl Button {
                 Cancel if view.measuring.as_deref() == Some("trial") => "停止试转",
                 Cancel if view.measuring.is_some() => "取消测量",
                 Cancel => "重新测量",
-                CurveStart if view.curve.as_ref().is_some_and(|curve| {
-                    curve.samples.iter().any(|(travel, _)| *travel == curve.percent)
-                }) => "重测这一档",
-                CurveStart => "开始推杆",
-                CurveMark if view.curve.as_ref().is_some_and(|curve| matches!(curve.phase, CurvePhase::Timing)) => "完成计时",
-                CurveMark => "标记起点",
-                CurveCancel => "停止本次推杆",
-                CurveZero => "镜头未动 · 记为 0%",
+                CurveStart { .. } => "推住右摇杆试转",
+                CurveCancel => "立即停止",
+                CurveShort => "没转够",
+                CurveOver => "转过头",
+                CurveConfirm => "刚刚好",
+                CurveReset => "重置本档",
+                CurveReview => "预览曲线",
+                CurveReturn => "返回调整",
+                CurveAlign if view.curve.as_ref().is_some_and(|c| c.aligning) => "退出对齐",
+                CurveAlign => "慢速对齐",
                 CurvePrev => "上一档",
                 CurveNext => "下一档",
-                CurveLaps => "切换圈数",
-                Apply if view.curve.is_some() => "保存游戏曲线",
+                CurveLaps if view.curve.as_ref().is_some_and(|c| c.laps == 2) => "改为一圈",
+                CurveLaps => "两圈复核",
+                Apply if view.curve.is_some() => "保存分段曲线",
                 Apply => "保存并应用校准",
                 Close => "关闭悬浮窗",
             };
             let label = translated(view.language, label);
             // The action table is shared with dispatch, including manual mode and saved results.
-            if let Some(index) = view
-                .pad_actions
-                .iter()
-                .position(|mapped| *mapped == Some(action))
-            {
-                let key = ["面键 ↓", "面键 ↑", "十字键 ←", "十字键 →", "面键 ←", "面键 →"][index];
+            let index = view.pad_actions.iter().position(|mapped| *mapped == Some(action))
+                .or_else(|| match action {
+                    CurveShort => Some(2), CurveOver => Some(3), CurveConfirm => Some(0),
+                    CurveReview => Some(1), CurveAlign => Some(4), CurvePrev => Some(6),
+                    CurveNext => Some(7), CurveLaps => Some(8), CurveReset => Some(9),
+                    _ => None,
+                });
+            if let Some(index) = index {
+                let key = view.pad_labels[index];
                 self.control
                     .set_text(&format!("{} · {}", translated(view.language, key), label));
             } else {
@@ -224,7 +232,6 @@ struct Context {
     heading: Control,
     degrees: Control,
     detail: Control,
-    shortcuts: Control,
     scale_label: Control,
     scale_edit: Control,
     scale_visible: Cell<bool>,
@@ -232,7 +239,10 @@ struct Context {
     game_window: Cell<HWND>,
     curve_game: Cell<HWND>,
     curve_focus_lost: Cell<bool>,
-    buttons: [Button; 6],
+    extra_buttons: Cell<bool>,
+    preview: RefCell<Vec<ResponsePoint>>,
+    preview_rect: Cell<RECT>,
+    buttons: [Button; 10],
     bg: u32,
     fg: u32,
     brush: HBRUSH,
@@ -260,7 +270,7 @@ impl Context {
         let Some(view) = view.filter(|view| view.id == self.session) else {
             return;
         };
-        if view.curve.as_ref().is_some_and(|curve| matches!(curve.phase, CurvePhase::Align | CurvePhase::Timing))
+        if view.curve.as_ref().is_some_and(|curve| matches!(curve.phase, CurvePhase::Turning(_)))
             && !self.curve_game.get().is_null()
         {
             if GetForegroundWindow() != self.curve_game.get() {
@@ -281,10 +291,8 @@ impl Context {
             .set_text(&format!("{} · {}", view.profile_name, tr(output)));
         self.heading.set_text(tr(panel.heading));
         let readout_was_empty = self.degrees.value.borrow().is_empty();
-        let had_shortcuts = !self.shortcuts.value.borrow().is_empty();
         self.degrees.set_text(&panel.readout);
         self.detail.set_text(&panel.detail);
-        self.shortcuts.set_text(&panel.shortcuts);
         let busy = self.busy.load(Ordering::Acquire);
         let show_scale =
             view.curve.is_none() && !view.manual && view.measuring.is_none() && view.saved.is_none();
@@ -308,7 +316,7 @@ impl Context {
             self.scale_edit.hwnd,
             i32::from(!busy && view.blocked.is_none()),
         );
-        for (button, action) in self.buttons.iter().zip(panel.actions) {
+        for (button, action) in self.buttons.iter().zip(panel.actions.into_iter().chain(panel.extra)) {
             let enabled = action.is_some()
                 && !busy
                 && (view.curve.is_none()
@@ -318,8 +326,15 @@ impl Context {
                 && (action != Some(CalibrationAction::Manual) || view.manual_available);
             button.update(action, enabled, &view);
         }
-        let has_shortcuts = !panel.shortcuts.is_empty();
-        if scale_changed || readout_was_empty != panel.readout.is_empty() || had_shortcuts != has_shortcuts
+        let extra = panel.extra.iter().any(Option::is_some);
+        let preview = view.curve.as_ref()
+            .filter(|_| view.saved.is_none() && view.blocked.is_none())
+            .map_or(&[][..], |curve| curve.preview.as_slice());
+        let changed = *self.preview.borrow() != preview;
+        if changed {
+            self.preview.replace(preview.to_vec());
+        }
+        if self.extra_buttons.replace(extra) != extra || changed || scale_changed || readout_was_empty != panel.readout.is_empty()
         {
             self.layout(hwnd);
         }
@@ -350,12 +365,11 @@ impl Context {
             let fonts = Fonts {
                 body: create_font(14, 400),
                 heading: create_font(16, 600),
-                degrees: create_font(32, 600),
+                degrees: create_font(28, 600),
             };
             for control in [
                 &self.profile,
                 &self.detail,
-                &self.shortcuts,
                 &self.scale_label,
                 &self.scale_edit,
                 &self.buttons[0].control,
@@ -364,6 +378,10 @@ impl Context {
                 &self.buttons[3].control,
                 &self.buttons[4].control,
                 &self.buttons[5].control,
+                &self.buttons[6].control,
+                &self.buttons[7].control,
+                &self.buttons[8].control,
+                &self.buttons[9].control,
             ] {
                 SendMessageW(control.hwnd, WM_SETFONT, fonts.body as usize, 1);
             }
@@ -375,9 +393,8 @@ impl Context {
         GetClientRect(hwnd, &mut rect);
         let padding = px(16);
         let width = (rect.right - padding * 2).max(1);
-        let button_y = (rect.bottom - px(134)).max(0);
-        let has_shortcuts = !self.shortcuts.value.borrow().is_empty();
-        let top = if has_shortcuts { px(88) } else { px(44) };
+        let button_y = (rect.bottom - px(if self.extra_buttons.get() { 218 } else { 134 })).max(0);
+        let top = px(44);
         MoveWindow(self.scale_label.hwnd, padding, top, width, px(24), 1);
         MoveWindow(
             self.scale_edit.hwnd,
@@ -395,15 +412,19 @@ impl Context {
             px(48)
         };
         let detail_y = degrees_y + degrees_height;
+        let detail_height = (button_y - detail_y - px(8)).max(0);
+        let plot = if self.preview.borrow().is_empty() {
+            0
+        } else {
+            (width * 45 / 100).min(detail_height).min(px(300))
+        };
+        self.preview_rect.set(RECT {
+            left: padding + width - plot + px(6),
+            right: padding + width - px(6),
+            top: detail_y + px(6),
+            bottom: detail_y + plot - px(6),
+        });
         MoveWindow(self.profile.hwnd, padding, px(14), width, px(23), 1);
-        MoveWindow(
-            self.shortcuts.hwnd,
-            padding,
-            px(40),
-            width,
-            if has_shortcuts { px(45) } else { 0 },
-            1,
-        );
         MoveWindow(self.heading.hwnd, padding, heading_y, width, px(24), 1);
         MoveWindow(
             self.degrees.hwnd,
@@ -417,8 +438,8 @@ impl Context {
             self.detail.hwnd,
             padding,
             detail_y,
-            width,
-            (button_y - detail_y - px(8)).max(0),
+            if plot > 0 { width - plot - px(10) } else { width },
+            detail_height,
             1,
         );
         let gap = px(8);
@@ -432,6 +453,48 @@ impl Context {
                 px(34),
                 1,
             );
+        }
+        InvalidateRect(hwnd, null(), 0);
+    }
+
+    unsafe fn paint_preview(&self, dc: HDC) {
+        let points = self.preview.borrow();
+        let rect = self.preview_rect.get();
+        if points.is_empty() || rect.right <= rect.left {
+            return;
+        }
+        let side = (rect.right - rect.left) as f32;
+        let pos = |x: f32, y: f32| POINT {
+            x: rect.left + (x * side).round() as i32,
+            y: rect.bottom - (y * side).round() as i32,
+        };
+        let dark = self.bg == 0x00101210;
+        let accent = if dark { 0x0052daac } else { 0x002a721c };
+        let px = |n| (n * self.dpi.get() as i32 + 48) / 96;
+        let line = |color, width, path: &[POINT]| {
+            let pen = CreatePen(PS_SOLID, width, color);
+            if !pen.is_null() {
+                let old = SelectObject(dc, pen);
+                Polyline(dc, path.as_ptr(), path.len() as i32);
+                SelectObject(dc, old);
+                DeleteObject(pen);
+            }
+        };
+        let grid = if dark { 0x00394039 } else { 0x00dadeda };
+        for t in [0., 0.25, 0.5, 0.75, 1.] {
+            line(grid, 1, &[pos(t, 0.), pos(t, 1.)]);
+            line(grid, 1, &[pos(0., t), pos(1., t)]);
+        }
+        line(0x00858b85, 1, &[pos(0., 0.), pos(1., 1.)]);
+        let path: Vec<_> = points.iter().map(|p| pos(p.0, p.1)).collect();
+        line(accent, px(2), &path);
+        let brush = CreateSolidBrush(accent);
+        if !brush.is_null() {
+            let r = px(3);
+            for p in &path {
+                FillRect(dc, &RECT { left:p.x-r, top:p.y-r, right:p.x+r, bottom:p.y+r }, brush);
+            }
+            DeleteObject(brush);
         }
     }
 
@@ -447,7 +510,7 @@ impl Context {
                 action,
                 CalibrationAction::Trial
                     | CalibrationAction::Start { .. }
-                    | CalibrationAction::CurveStart
+                    | CalibrationAction::CurveStart { .. }
             );
             if starts_output {
                 let foreground = GetForegroundWindow();
@@ -481,7 +544,7 @@ impl Context {
                     self.updates.request();
                     return;
                 }
-                if matches!(action, CalibrationAction::CurveStart) {
+                if matches!(action, CalibrationAction::CurveStart { .. }) {
                     self.curve_game.set(if foreground == parent {
                         self.game_window.get()
                     } else {
@@ -528,69 +591,103 @@ struct Panel {
     heading: &'static str,
     readout: String,
     detail: String,
-    shortcuts: String,
     actions: [Option<CalibrationAction>; 6],
+    extra: [Option<CalibrationAction>; 4],
     valid_result: bool,
 }
 
 impl Panel {
-    fn curve(&mut self, curve: &CurveView, language: Language) {
+    fn curve(&mut self, curve: &CurveView, language: Language, scale: f32) {
         use CalibrationAction::*;
         let tr = |value| translated(language, value);
-        let sampling = matches!(curve.phase, CurvePhase::Align | CurvePhase::Timing);
+        let turning = matches!(curve.phase, CurvePhase::Turning(_));
+        let review = curve.phase == CurvePhase::Review;
+        let full = curve.target == 100;
         let (heading, instruction) = match curve.phase {
-            CurvePhase::Idle => (
-                "准备测量游戏转速",
-                "选一个清楚的参照物，松开实体右摇杆。转得很快时，可用「切换圈数」增加本档圈数。",
+            CurvePhase::Review => (
+                "确认保存游戏曲线",
+                "将用下方已确认的点替换当前游戏响应，生成分段曲线。未确认的档位不写入。",
             ),
-            CurvePhase::Align => (
-                "等待标记起点",
-                "等镜头转稳，准星经过参照物时标记起点，从 0 开始数圈。",
+            CurvePhase::Turning(_) if curve.aligning => (
+                "正在慢速对齐", "对准参照物后松开右摇杆，自动返回试转。",
             ),
-            CurvePhase::Timing => (
-                "正在计时",
-                "每次回到同一参照物算一圈，第 {0} 次回来时按「完成计时」。中间经过时只数圈。",
+            CurvePhase::Turning(_) => (
+                "正在试转", "保持右摇杆向同一侧倾斜，到时自动停止。提前松开会中止本次试转。",
             ),
-            CurvePhase::Complete => (
-                "曲线测量完成",
-                "确认各档转速后保存。用十字键切换可重测，也可加测 10% 和 90%。",
+            _ if !curve.centered => (
+                "请松开右摇杆", "输出已停止。摇杆回中后才能继续。",
+            ),
+            _ if curve.aligning => (
+                "慢速对齐", "左右推住右摇杆，准星对准参照物后松开。",
+            ),
+            CurvePhase::Feedback if full => (
+                "满杆基准试转结束", "如果没有回到原位，请先在游戏内转角校准中调整满杆角速度。",
+            ),
+            CurvePhase::Feedback => (
+                "准星回到原位了吗？", "选「没转够」或「转过头」后重新推杆试转。选「刚刚好」记录本档。",
             ),
             CurvePhase::Interrupted => (
-                "本档测量已中断",
-                "重新对准参照物后可以重测。已完成的档位会保留。",
+                "本次试转已中止", "对准参照物后重新推杆。已确认的档位会保留。",
+            ),
+            _ if full => (
+                "检查满杆基准", "向左或向右推住右摇杆。满杆试转用于检查角速度，不计入曲线。",
+            ),
+            _ if curve.can_save => (
+                "三个基础档已确认", "可预览并保存曲线，也可切换到 25% 和 75% 继续校准。",
+            ),
+            _ => (
+                "向左或向右推住右摇杆", "对准参照物后推杆，力度不限。自动停止后松手，判断是否回到原位。",
             ),
         };
         self.heading = heading;
-        let laps = curve.laps.to_string();
-        self.readout = tr("推杆 {0}% · 测 {1} 圈")
-            .replace("{0}", &curve.percent.to_string())
-            .replace("{1}", &laps);
-        self.detail = tr(instruction).replace("{0}", &laps);
-        if let Some(problem) = curve.problem {
+        self.readout = if review {
+            tr("虚拟推杆 → 目标转速").into()
+        } else if curve.aligning {
+            tr("水平微调").into()
+        } else {
+            tr("目标 {0}% · 推杆 {1}%")
+                .replace("{0}", &curve.target.to_string())
+                .replace("{1}", &format!("{:.2}", curve.travel))
+        };
+        if !review && !curve.aligning {
+            self.detail = tr("满杆 {0}°/s · {1} 圈 · {2} 秒")
+                .replace("{0}", &format!("{scale:.1}"))
+                .replace("{1}", &curve.laps.to_string())
+                .replace("{2}", &format!("{:.3}", curve.seconds));
             self.detail.push_str("\r\n");
-            self.detail.push_str(tr(problem));
         }
-        if !curve.samples.is_empty() {
+        self.detail.push_str(tr(instruction));
+        if !turning && !curve.aligning {
             self.detail.push_str("\r\n\r\n");
-            self.detail.push_str(tr("已测推杆量 → 游戏转速"));
-            for row in curve.samples.chunks(2) {
-                self.detail.push_str("\r\n");
-                let values: Vec<_> = row.iter()
-                    .map(|(travel, speed)| format!("{travel}% → {speed:.1}%"))
-                    .collect();
-                self.detail.push_str(&values.join("     "));
+            if review {
+                for (target, travel) in &curve.confirmed {
+                    self.detail.push_str(&format!("{travel:.2}%  →  {target}%\r\n"));
+                }
+            } else {
+                let marks = [10, 50, 90, 25, 75].map(|target| {
+                    let done = curve.confirmed.iter().any(|&(pct, _)| pct == target);
+                    format!("{} {target}%", if done { "✓" } else { "·" })
+                });
+                self.detail.push_str(tr("基础档"));
+                self.detail.push_str(&format!("   {}\r\n", marks[..3].join("     ")));
+                self.detail.push_str(tr("可选档"));
+                self.detail.push_str(&format!("   {}", marks[3..].join("     ")));
             }
         }
-        self.valid_result = curve.can_save && !sampling;
-        self.actions = if sampling {
-            [
-                Some(CurveMark), Some(CurveCancel),
-                (matches!(curve.phase, CurvePhase::Align) && curve.percent < 100).then_some(CurveZero),
-                None, None, None,
-            ]
+        if turning {
+            self.actions[0] = Some(CurveCancel);
+        } else if review {
+            self.valid_result = true;
+            self.actions[0] = Some(Apply);
+            self.actions[1] = Some(CurveReturn);
+        } else if curve.aligning {
+            self.actions[0] = Some(CurveAlign);
+            self.actions[1] = Some(Close);
         } else {
-            [Some(CurveStart), Some(Apply), Some(CurvePrev), Some(CurveNext), Some(CurveLaps), Some(Close)]
-        };
+            self.actions = [Some(CurveShort), Some(CurveOver), Some(CurveConfirm),
+                Some(CurveReview), Some(CurvePrev), Some(CurveNext)];
+            self.extra = [Some(CurveAlign), Some(CurveLaps), Some(CurveReset), Some(Close)];
+        }
     }
 
     fn from_view(view: &CalibrationView) -> Self {
@@ -611,7 +708,7 @@ impl Panel {
             panel.detail = tr(blocked).into();
             panel.actions[0] = Some(Close);
         } else if let Some(curve) = &view.curve {
-            panel.curve(curve, view.language);
+            panel.curve(curve, view.language, view.draft_scale);
         } else if view.measuring.as_deref() == Some("trial") {
             panel.heading = "正在试转 360°";
             panel.detail = tr("请观察是否完整转一圈。试转结束后自动停止，再对齐参照物并调整数值。F12 可停止映射。开始和结束方向相同，也可能已转过多圈。").into();
@@ -699,10 +796,6 @@ impl Panel {
             }
             panel.detail.push_str(tr(error));
         }
-        if view.pad_actions.iter().any(Option::is_some) {
-            panel.shortcuts =
-                tr("按按钮标出的手柄键操作。面键按位置标注，下键对应 Xbox A、PS ×、Switch B。").into();
-        }
         panel
     }
 }
@@ -762,7 +855,6 @@ unsafe fn install_controls(
         heading: label(0)?,
         degrees: label(0)?,
         detail: label(0)?,
-        shortcuts: label(0)?,
         scale_label: label(0)?,
         scale_edit: Control::new(
             hwnd,
@@ -775,6 +867,9 @@ unsafe fn install_controls(
         game_window: Cell::new(GetForegroundWindow()),
         curve_game: Cell::new(null_mut()),
         curve_focus_lost: Cell::new(false),
+        extra_buttons: Cell::new(false),
+        preview: RefCell::new(Vec::new()),
+        preview_rect: Cell::new(RECT::default()),
         buttons: [
             Button::new(hwnd, 0)?,
             Button::new(hwnd, 1)?,
@@ -782,6 +877,10 @@ unsafe fn install_controls(
             Button::new(hwnd, 3)?,
             Button::new(hwnd, 4)?,
             Button::new(hwnd, 5)?,
+            Button::new(hwnd, 6)?,
+            Button::new(hwnd, 7)?,
+            Button::new(hwnd, 8)?,
+            Button::new(hwnd, 9)?,
         ],
         bg,
         fg,
@@ -848,6 +947,7 @@ unsafe extern "system" fn window_proc(
             let mut paint = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut paint);
             FillRect(dc, &paint.rcPaint, context.brush);
+            context.paint_preview(dc);
             EndPaint(hwnd, &paint);
             return 0;
         }

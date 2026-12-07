@@ -27,15 +27,7 @@ use crate::{layouts, SinkPin, SourcePin};
 /// The DualSense's USB output report.
 const OUTPUT_REPORT_ID: u8 = 0x02;
 
-#[derive(Default)]
-struct SensorStream {
-    ticks: u32,
-    last_ns: Option<u64>,
-    acceleration: glam::Vec3,
-    active: bool,
-    clear_pending: bool,
-    dropped: u64,
-}
+use crate::pins::SensorStream;
 
 pub struct CompositeDevice {
     id: String,
@@ -100,40 +92,14 @@ impl CompositeDevice {
     /// persona's 0x05 calibration advertises 16 counts/(deg/s) and 8192/g.
     pub fn set_imu_sample(&mut self, timestamp_ns: u64, gyro_dps: [f32; 3], accel_g: [f32; 3]) {
         let stream = self.sensors.get_or_insert_with(SensorStream::default);
-        // DualSense's 32-bit sensor clock runs at 3 MHz. Quantize the absolute
-        // endpoints so fractional ticks are recovered over consecutive samples.
-        let ticks = |ns: u64| u128::from(ns) * 3 / 1000;
-        let step = stream.last_ns
-            .filter(|&last| timestamp_ns.checked_sub(last).is_some_and(|dt| dt <= 50_000_000))
-            .map_or(1, |last| (ticks(timestamp_ns) - ticks(last)).max(1) as u32);
-        stream.ticks = stream.ticks.wrapping_add(step);
-        stream.last_ns = Some(timestamp_ns);
-        stream.acceleration = glam::Vec3::from_array(accel_g);
-        stream.active = true;
-        self.write_imu_pins(gyro_dps, accel_g);
+        stream.sample(&mut self.pins, timestamp_ns, 1000, gyro_dps, accel_g);
     }
 
     /// Prime a stream or clear live motion before a pause/target handoff.
     pub fn clear_imu(&mut self, active: bool) {
         if !active && self.sensors.is_none() { return; }
         let stream = self.sensors.get_or_insert_with(SensorStream::default);
-        stream.ticks = stream.ticks.wrapping_add(1);
-        stream.last_ns = None;
-        stream.active = active;
-        stream.clear_pending = true;
-        let gravity = stream.acceleration.try_normalize().unwrap_or(glam::Vec3::Z);
-        self.write_imu_pins([0.0; 3], gravity.to_array());
-    }
-
-    fn write_imu_pins(&mut self, gyro_dps: [f32; 3], accel_g: [f32; 3]) {
-        // PinState performs the Sony axis/sign conversion, and encode_report_into
-        // scales normalized pins to signed 16-bit values.
-        for (name, value) in ["gyro_x", "gyro_y", "gyro_z"].into_iter().zip(gyro_dps) {
-            self.pins.set(name, value * (16.0 / 32767.0), false);
-        }
-        for (name, value) in ["accel_x", "accel_y", "accel_z"].into_iter().zip(accel_g) {
-            self.pins.set(name, value * (8192.0 / 32767.0), false);
-        }
+        stream.clear(&mut self.pins, active);
     }
 
     pub fn set_touch_contacts(&mut self, contacts: [Option<[f32; 2]>; 2]) {

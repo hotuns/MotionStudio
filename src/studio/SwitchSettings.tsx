@@ -59,7 +59,7 @@ export function ScopedSwitchSettings({gameId, onEdit, ...props}: SwitchProps & {
     </section>}
     <section className={styles.panel}>
       <div className={styles.heading}>
-        <div><h4>游戏内配置提示</h4><p>切换成功后，在游戏所在屏幕的右下角显示配置名称。</p></div>
+        <div><h4>游戏内配置提示</h4><p>切换后在右下角显示配置名称。映射在后台发生异常时，也会提醒一次。</p></div>
         <label className={styles.toggle}><input type="checkbox" aria-label="显示游戏内配置提示"
           checked={settings.overlay_enabled!==false} disabled={busy} onChange={event=>props.onChange({overlay_enabled:event.target.checked})}/>启用配置提示</label>
       </div>

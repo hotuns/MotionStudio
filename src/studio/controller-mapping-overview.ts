@@ -41,7 +41,7 @@ export function buildMappingOverview(base:Profile,layerId='') {
   const passthrough=isSensorOutput(profile.gyro.output);
   if(!passthrough)profile.gyro.motion.bindings.forEach((value,index)=>entries.push({kind:'motion',value,index,id:'motion:'+index,layerId:source('gyro.motion.bindings'),controls:['motion']}));
   if(profile.stick_mouse.enabled)entries.push({kind:'setting',setting:'stick_mouse',input:profile.stick_mouse.stick+'_stick',index:0,id:'setting:stick_mouse',layerId:source('stick_mouse'),controls:[profile.stick_mouse.stick+'_stick']});
-  if(!passthrough&&profile.gyro.motion.flick.enabled)entries.push({kind:'setting',setting:'flick',input:profile.gyro.motion.flick.stick+'_stick',index:0,id:'setting:flick',layerId:source('gyro.motion.flick'),controls:[profile.gyro.motion.flick.stick+'_stick']});
+  if(!passthrough&&(profile.gyro.motion.flick.enabled||profile.gyro.motion.flick.stick_aim))entries.push({kind:'setting',setting:'flick',input:profile.gyro.motion.flick.stick+'_stick',index:0,id:'setting:flick',layerId:source('gyro.motion.flick'),controls:[profile.gyro.motion.flick.stick+'_stick']});
   if(profile.gyro.enabled)entries.push({kind:'setting',setting:'gyro',input:profile.gyro.activation,index:0,id:'setting:gyro',layerId:source('gyro'),controls:['motion']});
   return {profile,layer,entries};
 }

@@ -3,7 +3,8 @@ import Controller from './Controller';
 import { Dialog, gamepadNames } from './Controls';
 import { StudioIcon, type StudioIconName } from './StudioIcon';
 import styles from './QuickStartGuide.module.css';
-import {componentNames,type ComponentPlan} from '../component-setup';
+import {driverTitles,type ComponentPlan} from '../component-setup';
+import {t} from '../i18n';
 
 export type GuideStep = 'components' | 'input' | 'profile' | 'mapping';
 
@@ -65,9 +66,9 @@ export function QuickStartGuide({
     {step === 'components' && <section className={styles.content} aria-label="准备组件">
       <div className={styles.readiness} role="status"><StudioIcon name="settings" size={21}/><div>
         <strong>{componentPlan.ready?'所需组件已就绪':'还差必要组件，装好就能开始映射'}</strong>
-        <span translate="no">{componentPlan.items.map(item=>componentNames[item.kind]).join(' · ')}</span>
+        <span>{componentPlan.groups.map(group=>t(driverTitles[group.kind])).join(' · ')}</span>
       </div></div>
-      <p>根据你选的输出方式，这里会列出需要安装的驱动或组件，可以直接一键安装。</p>
+      <p>虚拟输出驱动一次安装所有输出方式，切换配置时即可直接使用。</p>
       <button type="button" className="primary-btn" onClick={onOpenComponents}>组件安装指引<StudioIcon name="arrow" size={14}/></button>
     </section>}
 

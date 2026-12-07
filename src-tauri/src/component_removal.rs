@@ -1,8 +1,9 @@
 use crate::{
     components::{self, DriverInfo},
-    installers, runtime,
+    installers,
 };
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use tauri::AppHandle;
 use uuid::Uuid;
 
@@ -19,12 +20,17 @@ pub enum Component {
 #[serde(rename_all = "lowercase")]
 pub enum RemovalMethod {
     Direct,
+    Uninstaller,
+    Driver,
     Windows,
 }
 
 pub(super) enum Removal {
     Msi(Uuid),
     HidMaestro,
+    Usbip,
+    UsbipUninstaller(PathBuf),
+    VigemDriver(Vec<String>),
     Windows,
 }
 
@@ -32,13 +38,30 @@ impl Removal {
     pub fn method(&self) -> RemovalMethod {
         match self {
             Self::Windows => RemovalMethod::Windows,
-            Self::Msi(_) | Self::HidMaestro => RemovalMethod::Direct,
+            Self::UsbipUninstaller(_) => RemovalMethod::Uninstaller,
+            Self::VigemDriver(_) => RemovalMethod::Driver,
+            Self::Msi(_) | Self::HidMaestro | Self::Usbip => RemovalMethod::Direct,
         }
     }
 }
 
 impl Component {
     pub(super) fn inspect(self) -> (DriverInfo, Option<Removal>) {
+        let key = match self {
+            Self::HidHide => "hidhide",
+            Self::HidMaestro => "hidmaestro",
+            Self::Usbip => "usbip",
+            Self::Vigem => "vigem",
+        };
+        if motion_core::hidmaestro::maintenance::pending_restart(key) {
+            return (
+                DriverInfo {
+                    status: "restart_required".into(),
+                    error: None,
+                },
+                None,
+            );
+        }
         match self {
             Self::HidMaestro => {
                 let (status, error) = motion_core::hidmaestro::driver_status();
@@ -47,43 +70,61 @@ impl Component {
                 (DriverInfo { status, error }, removal)
             }
             Self::Usbip => {
-                let services = ["usbip2_ude", "usbip2_filter"].map(components::driver);
-                if let Some(info) = services
-                    .iter()
-                    .find(|info| matches!(info.status.as_str(), "restart_required" | "unsupported"))
-                {
-                    return (info.clone(), None);
+                let service = components::driver("usbip2_ude");
+                if matches!(service.status.as_str(), "restart_required" | "unsupported") {
+                    return (service, None);
+                }
+                let filter = components::driver("usbip2_filter");
+                if filter.status == "restart_required" {
+                    return (filter, None);
                 }
                 let available = motion_core::dualsense::host_controller_available();
-                let registration = usbip_registered();
-                let status = if available {
-                    "running"
-                } else if matches!(registration, Ok(true))
-                    || services
-                        .iter()
-                        .any(|info| matches!(info.status.as_str(), "running" | "stopped"))
-                {
-                    "unavailable"
-                } else {
-                    if let Err(error) = registration {
+                let state = match motion_core::hidmaestro::maintenance::usbip_inventory() {
+                    Ok(state) => state,
+                    Err(error) => {
                         return (
                             DriverInfo {
-                                status: "unknown".into(),
-                                error: Some(error),
+                                status: if available { "running" } else { "unknown" }.into(),
+                                error: Some(format!(
+                                    "无法确认 USB/IP 组件来源，已禁用维护操作。{error:#}"
+                                )),
                             },
                             None,
-                        );
+                        )
                     }
-                    if let Some(info) = services.iter().find(|info| info.status == "unknown") {
-                        return (info.clone(), None);
-                    }
-                    "missing"
                 };
-                let removal = (status != "missing").then_some(Removal::Windows);
+                let (status, error) = if state.removing {
+                    (
+                        "partial",
+                        Some("usbip-win2 卸载尚未完成。点击「卸载」继续清理，或点击「修复」恢复使用。".into()),
+                    )
+                } else if state.managed && (!state.complete || !available) {
+                    (
+                        "partial",
+                        Some("虚拟主控制器或音频驱动未就绪，请在「虚拟输出驱动 → 驱动详情」中修复 usbip-win2。".into()),
+                    )
+                } else if available {
+                    ("running", None)
+                } else if state.external || service.status == "running" {
+                    ("unavailable", Some("已有 USB/IP 组件未就绪，请通过原安装程序修复，或重启 Windows 后重新检测。".into()))
+                } else if service.status == "unknown" {
+                    return (service, None);
+                } else {
+                    ("missing", None)
+                };
+                let removal = if state.managed {
+                    Some(Removal::Usbip)
+                } else if let Some(exe) = state.uninstaller {
+                    Some(Removal::UsbipUninstaller(exe))
+                } else if state.registered {
+                    Some(Removal::Windows)
+                } else {
+                    None
+                };
                 (
                     DriverInfo {
                         status: status.into(),
-                        error: None,
+                        error,
                     },
                     removal,
                 )
@@ -101,16 +142,22 @@ impl Component {
                     Ok(products) if !products.is_empty() => {
                         if info.status == "missing" {
                             info.status = "partial".into();
-                            info.error = Some(
-                                "Windows 仍登记了安装包，但驱动服务缺失。可先卸载，再重新安装。"
-                                    .into(),
-                            );
+                            info.error = Some(if self == Self::HidHide && products.len() == 1 {
+                                "Windows 仍登记了 HidHide，但驱动服务缺失。可点击修复。"
+                            } else {
+                                "Windows 仍登记了安装包，但驱动服务缺失。可在确认不再需要后卸载。"
+                            }.into());
                         }
                         // If multiple versions coexist, let the user choose one in Windows.
                         match products.as_slice() {
                             [id] => Some(Removal::Msi(*id)),
                             _ => Some(Removal::Windows),
                         }
+                    }
+                    Ok(_) if self == Self::Vigem => return standalone_vigem(info),
+                    Err(error) if self == Self::Vigem => {
+                        info.error = Some(error);
+                        None
                     }
                     Err(error) if info.status == "missing" => {
                         info.status = "unknown".into();
@@ -126,44 +173,27 @@ impl Component {
     }
 }
 
-// The official Inno Setup AppId survives a missing host controller or service.
-#[cfg(windows)]
-fn usbip_registered() -> Result<bool, String> {
-    use windows_sys::Win32::{
-        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS},
-        System::Registry::{
-            RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY,
-            RRF_SUBKEY_WOW6464KEY,
-        },
-    };
-    let key = windows_sys::core::w!(
-        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{199505b0-b93d-4521-a8c7-897818e0205a}_is1"
-    );
-    let mut result = Ok(false);
-    for view in [RRF_SUBKEY_WOW6464KEY, RRF_SUBKEY_WOW6432KEY] {
-        let mut size = 0;
-        let code = unsafe {
-            RegGetValueW(
-                HKEY_LOCAL_MACHINE,
-                key,
-                windows_sys::core::w!("DisplayName"),
-                RRF_RT_REG_SZ | view,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut size,
-            )
-        };
-        match code {
-            ERROR_SUCCESS => return Ok(true),
-            ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => {}
-            _ => result = Err(std::io::Error::from_raw_os_error(code as i32).to_string()),
+// A driver installed by another mapping program may have no Windows
+// Installer product and no entry in Installed apps.
+fn standalone_vigem(mut info: DriverInfo) -> (DriverInfo, Option<Removal>) {
+    match motion_core::hidmaestro::maintenance::vigem_packages() {
+        Ok(packages) if !packages.is_empty() => {
+            if matches!(info.status.as_str(), "missing" | "unknown") {
+                info.status = "partial".into();
+            }
+            (info, Some(Removal::VigemDriver(packages)))
+        }
+        Ok(_) => {
+            if matches!(info.status.as_str(), "running" | "stopped") {
+                info.error = Some("检测到 ViGEmBus 服务，但无法定位驱动包。请重启 Windows 后重新检测。".into());
+            }
+            (info, None)
+        }
+        Err(error) => {
+            info.error = Some(format!("无法确认 ViGEmBus 驱动包。{error:#}"));
+            (info, None)
         }
     }
-    result
-}
-#[cfg(not(windows))]
-fn usbip_registered() -> Result<bool, String> {
-    Ok(false)
 }
 
 // Both Nefarius setup projects declare their original and current MSI upgrade families.
@@ -287,11 +317,20 @@ pub(super) fn uninstall(
         }
     }
     match plan {
-        Removal::Msi(id) => installers::uninstall_product(id),
-        Removal::HidMaestro => {
-            let engine = runtime::engine_path(app)?;
-            let _verified = installers::verify_engine(&engine)?;
-            installers::hidmaestro_result(motion_core::hidmaestro::uninstall_driver(&engine))
+        Removal::Msi(id) => installers::msi_product(id,false),
+        Removal::UsbipUninstaller(path) => {
+            motion_core::hidmaestro::maintenance::require_usbip_idle().map_err(crate::text)?;
+            installers::usbip_uninstaller(&path)
+        }
+        Removal::HidMaestro | Removal::Usbip | Removal::VigemDriver(_) => {
+            use motion_core::hidmaestro::maintenance::Job;
+            let job = match kind {
+                Component::Usbip => Job::RemoveUsbip,
+                Component::Vigem => Job::RemoveVigemDriver,
+                Component::HidMaestro => Job::RemoveHidmaestro,
+                Component::HidHide => unreachable!(),
+            };
+            installers::maintain(app, &[job], |_| {})
         }
         Removal::Windows => {
             open::that("ms-settings:appsfeatures").map_err(|e| e.to_string())?;

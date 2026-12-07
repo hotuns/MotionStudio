@@ -152,10 +152,31 @@ pub struct Settings {
     pub flick_time_exponent: f32,
     pub flick_snap: SnapMode,
     pub flick_snap_strength: f32,
+    pub flick_snap_range_deg: f32,
     pub flick_deadzone_angle: f32,
     pub rotate_smooth_override: f32,
     /// `MOUSE_RING_RADIUS`, which `MOUSE_AREA` scales its movement by.
     pub mouse_ring_radius: f32,
+}
+
+impl Settings {
+    /// Shared by the first outer-ring edge and the read-only settings preview.
+    pub fn initial_flick_angle(&self, raw: f32) -> f32 {
+        use std::f32::consts::PI;
+        let half_sector = if self.flick_snap == SnapMode::Eight { 22.5 } else { 45.0 };
+        let angle = if self.flick_snap_range_deg < half_sector
+            && (snap_flick_angle(raw, self.flick_snap, 1.0) - raw).abs()
+                > self.flick_snap_range_deg.to_radians() + 2.0 * f32::EPSILON {
+            raw
+        } else {
+            snap_flick_angle(raw, self.flick_snap, self.flick_snap_strength)
+        };
+        if angle.abs() * (180.0 / PI) < self.flick_deadzone_angle { 0.0 } else { angle }
+    }
+
+    pub fn stick_flick_time(delta: f32, speed: f32) -> f32 {
+        if speed > 0.0 { delta.abs() / (speed * std::f32::consts::PI / 180.0) } else { 0.0 }
+    }
 }
 
 impl Default for Settings {
@@ -188,6 +209,7 @@ impl Default for Settings {
             flick_time_exponent: 0.0,
             flick_snap: SnapMode::None,
             flick_snap_strength: 1.0,
+            flick_snap_range_deg: 45.0,
             flick_deadzone_angle: 0.0,
             rotate_smooth_override: -1.0,
             mouse_ring_radius: 128.0,
@@ -932,10 +954,7 @@ impl Aim {
             if !self.sticks[side].flick.flicking {
                 self.sticks[side].flick.flicking = true;
                 if mode != StickMode::RotateOnly {
-                    let mut angle = snap_flick_angle(angle, s.flick_snap, s.flick_snap_strength);
-                    if angle.abs() * (180.0 / PI) < s.flick_deadzone_angle {
-                        angle = 0.0;
-                    }
+                    let angle = s.initial_flick_angle(angle);
                     let f = &mut self.sticks[side].flick;
                     f.since = self.t;
                     f.delta = angle;
@@ -976,11 +995,7 @@ impl Aim {
             // duration is the angle divided by that speed, in radians because
             // `delta` is.
             let speed = p.calibration;
-            let flick_time = if speed > 0.0 {
-                f.delta.abs() / (speed * PI / 180.0)
-            } else {
-                0.0
-            };
+            let flick_time = Settings::stick_flick_time(f.delta, speed);
             let paying_out = ((self.t - f.since) as f32) <= flick_time && flick_time > 0.0;
             f.paying_out = paying_out;
             if paying_out {

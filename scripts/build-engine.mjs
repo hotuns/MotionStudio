@@ -13,7 +13,7 @@ const sdlManifest=JSON.parse(readFileSync(resolve(root,'vendor/sdl3/manifest.jso
 const release=process.argv.includes('--release');
 const graph=spawnSync('cargo',['tree','--locked','-p','motion-engine','--edges','normal','--prefix','none'],{cwd:root,encoding:'utf8',windowsHide:true});
 if(graph.status!==0)throw new Error(graph.stderr||'Unable to inspect engine dependencies');
-if(/^(egui|eframe|tauri|sdl2|sdl3-src|joyshockmapper)\s/im.test(graph.stdout))throw new Error('Headless engine must not contain GUI, a second SDL runtime or JSM dependencies');
+if(/^(egui|eframe|tauri|sdl2|sdl3-src|vigem-client|joyshockmapper)\s/im.test(graph.stdout))throw new Error('Headless engine must not contain GUI, a second SDL runtime, ViGEm or JSM dependencies');
 const features=spawnSync('cargo',['tree','--locked','-p','motion-engine','--edges','features'],{cwd:root,encoding:'utf8',windowsHide:true});
 if(features.status!==0)throw new Error(features.stderr||'Unable to inspect SDL features');
 if(/sdl3(?:-sys)? feature "(?:build-from-source[^"\n]*|static-link|link-static)"/i.test(features.stdout))throw new Error('FlexInput must use the verified shared SDL DLL, without a second/static SDL build');
@@ -62,7 +62,7 @@ const manifest=JSON.stringify({
   jsmImport:{format:'Studio profile',triggerParser:'FlexInput JSM Config'},
   angularAiming:{modules:['jsm/aim','jsm/analog','jsm/motion','jsm/pad'],gravity:'GamepadMotionHelpers',gravityCommit:JSON.parse(readFileSync(resolve(root,'vendor/gamepadmotionhelpers/manifest.json'),'utf8')).commit,timestampedGyro:true},
   triggerStages:{entry:'jsm/analog.rs',calibratedTravel:true},
-  gamepadOutputs:{crate:'flexinput-virtual',devices:['VirtualXInput','VirtualDS4','HidMaestroDevice','CompositeDevice'],defaultBackend:'vigem',checkedReadiness:true},
+  gamepadOutputs:{crate:'flexinput-virtual',devices:['HidMaestroDevice','CompositeDevice'],defaultBackend:'hid_maestro',checkedReadiness:true},
   audioHaptics:{virtualTarget:'DualSense USB/IP',physicalTargets:['APEX 6 Pro','APEX 6 Pro Phantom Blade Zero'],experimental:true,pcm:'48000 Hz s16 4ch -> 1000 Hz stereo',packetMs:8,queueMs:40,preview:{rumble:true,stereo:true,frequencyHz:[40,300],durationMs:[500,3000]},transport:'verified shared SDL HID API',adaptiveTriggers:false,speakerForwarding:false},
   dualsenseFeedback:{adaptiveTriggers:'raw 11-byte effects to selected SDL gamepad',speaker:'front USB PCM to matching WASAPI endpoint or Bluetooth stereo Opus',usbGripWaveform:'rear USB PCM channels to matching physical four-channel WASAPI endpoint',bluetoothGripWaveform:'3 kHz signed stereo, single 0x36 or paired 0x39 with Opus',gripRumble:'rear USB PCM channel amplitudes to selected DualSense via SDL rumble'},
   peripheralRouting:{feedback:'native poll_outputs -> selected SDL DeviceBackend::send',touchpad:'native eval_graph_tick / route_touchpad'},

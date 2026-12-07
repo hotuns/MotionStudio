@@ -32,3 +32,11 @@ dialog.dialog { width:min(700px,calc(100vw - 40px)); }
   .items li { flex-wrap:wrap; }
   .items button { margin-left:38px; }
 }
+
+.progress { display: flex; align-items: center; gap: 14px; margin: 12px 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.progress progress { min-width: 40px; flex: 1; height: 7px; accent-color: var(--accent); }
+.progress small { color: var(--text-muted); font-size: 12px; }
+.driverDetails { margin-top: 7px; color: var(--text-mid); font-size: 12px; }
+.driverDetails summary { width: fit-content; cursor: pointer; }
+.driverDetails p { margin: 3px 0 0; }
+.driverDetails .settings { margin-left: 8px; }

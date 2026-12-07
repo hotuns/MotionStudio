@@ -1,5 +1,5 @@
 use crate::{
-    component_removal::{Component, RemovalMethod},
+    component_removal::{Component, Removal, RemovalMethod},
     runtime,
 };
 use motion_core::visibility::{policy::DriverState, VisibilityStatus};
@@ -78,7 +78,10 @@ pub struct ComponentsStatus {
     pub vigem: DriverInfo,
     pub hidmaestro: DriverInfo,
     pub usbip: DriverInfo,
+    pub bundled_versions: BTreeMap<&'static str, String>,
     pub uninstall_methods: BTreeMap<Component, RemovalMethod>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vigem_packages: Vec<String>,
     pub cli_available: bool,
     pub control_available: bool,
     pub hidhide_session: bool,
@@ -626,10 +629,14 @@ fn status_inner(
     let cli = cli_path();
     let owned = load_owned(app)?;
     let mut uninstall_methods = BTreeMap::new();
+    let mut vigem_packages = Vec::new();
     let mut inspect = |kind: Component| {
         let (info, removal) = kind.inspect();
         if let Some(removal) = removal {
             uninstall_methods.insert(kind, removal.method());
+            if let Removal::VigemDriver(packages) = removal {
+                vigem_packages = packages;
+            }
         }
         info
     };
@@ -640,7 +647,9 @@ fn status_inner(
         vigem: inspect(Component::Vigem),
         hidmaestro: inspect(Component::HidMaestro),
         usbip: inspect(Component::Usbip),
+        bundled_versions: motion_core::hidmaestro::maintenance::bundled_output_versions(),
         uninstall_methods,
+        vigem_packages,
         cli_available: cli.is_some(),
         control_available: health.policy.is_some(),
         hidhide_session: health.session,
@@ -745,8 +754,9 @@ fn repair_hide_policy(
 
 #[cfg(windows)]
 pub fn repair_hidhide(app: &AppHandle, state: &crate::AppState) -> Result<HidHideRepairResult, String> {
-    if Component::HidHide.inspect().0.status == "missing" {
-        let install = super::installers::install(app, "hidhide")?;
+    let (current, _) = Component::HidHide.inspect();
+    if current.status == "missing" {
+        let install = super::installers::install(app, &[Component::HidHide], false, |_| {})?;
         if install.cancelled || install.reboot_required {
             return Ok(HidHideRepairResult {
                 message: if install.cancelled {
@@ -759,6 +769,20 @@ pub fn repair_hidhide(app: &AppHandle, state: &crate::AppState) -> Result<HidHid
         }
     }
     let _gate = GATE.lock().map_err(|_| "Component control lock failed")?;
+    let (driver, method) = Component::HidHide.inspect();
+    if driver.status == "partial" {
+        let Some(super::component_removal::Removal::Msi(id)) = method else {
+            return Err("无法唯一确认 HidHide 安装包，请在 Windows 中修复或卸载旧版本。".into());
+        };
+        let result = super::installers::msi_product(id, true)?;
+        if result.cancelled || result.reboot_required {
+            return Ok(HidHideRepairResult {
+                message: if result.cancelled { "已取消 HidHide 修复。" }
+                    else { "HidHide 已修复，请重启 Windows 后重新检测。" }.into(),
+                reboot_required: result.reboot_required,
+            });
+        }
+    }
     let health = hidhide_health(Component::HidHide.inspect().0, None, inspect_hidhide);
     let journal = state.store.root.join(motion_core::visibility::SESSION_JOURNAL);
     let journal_pending = journal.try_exists().map_err(crate::text)?;

@@ -1,4 +1,4 @@
-use crate::{calibration::Calibration, guardian::Guard, io_clock::IoClock};
+use crate::{calibration::Calibration, io_clock::IoClock};
 mod curve_probe;
 mod signals;
 use curve_probe::CurveProbe;
@@ -6,13 +6,13 @@ use anyhow::{bail, Context, Result};
 use motion_core::{
     engine::{Engine, Frame, InputEvent, StickPosition},
     output::{
-        emergency_stop, probe_virtual_driver, Dispatcher, GamepadBackend, ObserveSink,
-        OutputBackend, Sink, SplitSink, WindowsSink,
+        emergency_stop, Dispatcher, ObserveSink,
+        OutputBackend, Sink, SplitSink,
     },
     profile::{pressed_inputs, GamepadTarget, Profile},
     protocol::{
-        CalibrationButton, CalibrationSessionId, Command, Event, PadRegionCapture, PadShortcutEvent,
-        Request, RunConfig, Status, PROTOCOL_VERSION,
+        CalibrationButton, CalibrationSessionId, Command, Event, OutputInterval, PadRegionCapture,
+        PadShortcutEvent, Request, RunConfig, Status, PROTOCOL_VERSION,
     },
     sdl::{is_gameinput_path, Device, InputOrigin, Sdl},
     shortcut::{
@@ -43,31 +43,14 @@ struct CalibrationControls {
     armed_ns: u64,
 }
 
-fn validate_imu_backend(config: &RunConfig, profile: &Profile) -> Result<()> {
-    anyhow::ensure!(
-        !config.emit
-            || !profile.has_sensor_passthrough()
-            || profile.virtual_gamepad == GamepadTarget::DualSense
-            || config.output_backend.supports_ds4_imu(config.gamepad_backend),
-        "虚拟 PS4 传感器直通需要 ViGEm 手柄输出后端"
-    );
-    Ok(())
-}
-
-fn probe_output(
-    backend: OutputBackend,
-    pad_backend: GamepadBackend,
-    target: GamepadTarget,
-) -> Result<()> {
-    if backend == OutputBackend::HidMaestro {
-        motion_core::hidmaestro::probe()?;
-    }
+fn probe_output(target: GamepadTarget) -> Result<()> {
+    use motion_core::hidmaestro::maintenance::pending_restart;
+    anyhow::ensure!(!pending_restart("hidmaestro")
+        && (target != GamepadTarget::DualSense || !pending_restart("usbip")),
+        "组件变更需要重启 Windows");
+    motion_core::hidmaestro::probe()?;
     if target == GamepadTarget::DualSense {
         motion_core::dualsense::probe()?;
-    } else if target != GamepadTarget::None
-        && (backend == OutputBackend::Legacy || pad_backend == GamepadBackend::Vigem)
-    {
-        probe_virtual_driver()?;
     }
     Ok(())
 }
@@ -171,7 +154,6 @@ pub struct Runtime {
     config: Option<RunConfig>,
     engine: Option<Engine>,
     output: Option<Dispatcher<Box<dyn Sink>>>,
-    guard: Option<Guard>,
     calibration: Option<Calibration>,
     pending_reload: Option<(PathBuf, Result<Profile, String>)>,
     pub status: Status,
@@ -184,6 +166,7 @@ pub struct Runtime {
     input_watermark: Option<u64>,
     deferred_event: Option<InputEvent>,
     last_output_flush: Option<Instant>,
+    interval_work: OutputInterval,
     output_overrun: Histogram,
     press_handoffs: Vec<motion_core::engine::PressHandoff>,
     io_clock: IoClock,
@@ -243,7 +226,7 @@ impl Runtime {
             .filter(|_| self.gamepad_output_configured())
             .and_then(|output| output.gamepad_status());
         let mapping_visible = !self.output_paused() && !status.ui_navigation;
-        if (status.emitting || status.state == "observing") && (mapping_visible || self.active_curve_probe().is_some()) {
+        if (status.emitting || status.state == "observing") && (mapping_visible || self.curve_probe.is_some()) {
             status.output_preview = self.output.as_ref().map(Dispatcher::preview);
             if mapping_visible {
                 status.mapping = self.engine.as_ref().map(Engine::mapping_status).unwrap_or_default();
@@ -272,7 +255,6 @@ impl Runtime {
             config: None,
             engine: None,
             output: None,
-            guard: None,
             calibration: None,
             pending_reload: None,
             status: Status::default(),
@@ -282,6 +264,7 @@ impl Runtime {
             input_watermark: None,
             deferred_event: None,
             last_output_flush: None,
+            interval_work: OutputInterval::default(),
             output_overrun: Histogram::default(),
             press_handoffs: vec![],
             io_clock: IoClock::new(now),
@@ -323,9 +306,6 @@ impl Runtime {
         let feedback_release = self.reset_feedback();
         if let Some(output) = &mut self.output {
             output.reset()?;
-        }
-        if let Some(guard) = &mut self.guard {
-            guard.after(&BTreeSet::new())?;
         }
         feedback_release
     }
@@ -440,7 +420,7 @@ impl Runtime {
             || self.status.binding_capture
             || self.resync_input
             || self.measurement_input_interrupted
-            || self.active_curve_probe().is_some()
+            || self.curve_probe.is_some()
     }
     fn update_feedback(&mut self) {
         let probing = self.grip_playback.is_some();
@@ -547,6 +527,11 @@ impl Runtime {
     }
     fn close_output_impl(&mut self, disconnected: bool) -> Result<()> {
         self.io_clock.set_enabled(false);
+        self.last_output_flush = None;
+        if let Some(output) = &self.output {
+            self.status.stats.mouse_counts = output.mouse_counts;
+            self.status.stats.output = output.stats();
+        }
         if disconnected && self.sony_relay.take().is_some() {
             self.feedback.status.haptics = None;
         }
@@ -565,7 +550,6 @@ impl Runtime {
             }
         }
         self.output.take(); // Dispatcher retries releases on Drop.
-        self.guard.take(); // Guardian releases any outstanding intent on EOF.
         self.status.emitting = false;
         self.status.output_backend = None;
         result
@@ -629,7 +613,9 @@ impl Runtime {
     fn finish_session(&mut self, message: &str, keep_input: bool) -> Result<()> {
         self.input_watermark = None;
         self.deferred_event = None;
-        self.last_output_flush = None;
+        self.update_timing_stats();
+        self.status.stats.gyro_hz = 0.;
+        self.status.stats.gyro_quality = None;
         self.calibration_controls = None;
         self.curve_probe = None;
         let mut result = self.close_output();
@@ -703,7 +689,7 @@ impl Runtime {
         for handoff in &self.press_handoffs {
             handoff.merge(&mut frame);
         }
-        Self::apply_frame(&mut self.guard, &mut self.output, &frame)
+        Self::apply_frame(&mut self.output, &frame)
     }
     fn dispatch_current(&mut self, between_slots: bool) -> Result<()> {
         let Some(engine) = &self.engine else { return Ok(()) };
@@ -718,21 +704,14 @@ impl Runtime {
                 }
             }
         }
-        Self::apply_frame(&mut self.guard, &mut self.output, frame)
+        Self::apply_frame(&mut self.output, frame)
     }
     fn apply_frame(
-        guard: &mut Option<Guard>,
         output: &mut Option<Dispatcher<Box<dyn Sink>>>,
         frame: &Frame,
     ) -> Result<()> {
-        if let Some(guard) = guard.as_mut() {
-            guard.before(&frame.held)?;
-        }
         if let Some(output) = output {
             output.apply(frame)?;
-        }
-        if let Some(guard) = guard {
-            guard.after(&frame.held)?;
         }
         Ok(())
     }
@@ -760,7 +739,6 @@ impl Runtime {
     fn start(&mut self, config: RunConfig) -> Result<()> {
         config.io_rates.validate()?;
         Engine::new(config.profile.clone())?;
-        validate_imu_backend(&config, &config.profile)?;
         if config.device_path.trim().is_empty() {
             bail!("请先选择一个手柄接口");
         }
@@ -769,11 +747,9 @@ impl Runtime {
         }
         config.sensor_calibration.validate()?;
         if config.emit {
-            probe_output(
-                config.output_backend,
-                config.gamepad_backend,
-                config.profile.virtual_gamepad,
-            )?;
+            anyhow::ensure!(!config.auto_hide || !motion_core::hidmaestro::maintenance::pending_restart("hidhide"),
+                "组件变更需要重启 Windows");
+            probe_output(config.profile.virtual_gamepad)?;
         }
         let reuse = self
             .connected_input()
@@ -783,9 +759,6 @@ impl Runtime {
         // An explicit Start is a new user selection. Automatic reconnect does
         // not call start(), and retains the previous receiver-bound identity.
         self.haptic_identity = None;
-        if config.output_backend == OutputBackend::Legacy {
-            motion_core::hidmaestro::shutdown()?;
-        }
         *self
             .watch
             .lock()
@@ -845,9 +818,6 @@ impl Runtime {
             if config.auto_hide {
                 self.visibility.preparing()?;
             }
-            if self.guard.is_none() && config.output_backend == OutputBackend::Legacy {
-                self.guard = Some(Guard::start()?);
-            }
             if self.output.is_none() {
                 self.status.state = "preparing_output".into();
                 self.status.message =
@@ -900,36 +870,14 @@ impl Runtime {
                         }
                     };
                     let pad = motion_core::dualsense::DualSenseSink::new(pcm)?;
-                    let keys: Box<dyn Sink + Send> = match config.output_backend {
-                        OutputBackend::HidMaestro => Box::new(
-                            motion_core::hidmaestro::HidMaestroSink::new(GamepadTarget::None)?,
-                        ),
-                        OutputBackend::Legacy => Box::new(WindowsSink::new(GamepadTarget::None)?),
-                    };
+                    let keys = motion_core::hidmaestro::HidMaestroSink::new(GamepadTarget::None)?;
                     Box::new(SplitSink::new(keys, pad))
                 } else {
-                    match config.output_backend {
-                        OutputBackend::HidMaestro
-                            if target != GamepadTarget::None
-                                && config.gamepad_backend == GamepadBackend::Vigem =>
-                        {
-                            Box::new(SplitSink::new(
-                                motion_core::hidmaestro::HidMaestroSink::new(GamepadTarget::None)?,
-                                WindowsSink::new(target)?,
-                            ))
-                        }
-                        OutputBackend::HidMaestro => {
-                            Box::new(motion_core::hidmaestro::HidMaestroSink::new(target)?)
-                        }
-                        OutputBackend::Legacy => Box::new(WindowsSink::new(target)?),
-                    }
+                    Box::new(motion_core::hidmaestro::HidMaestroSink::new(target)?)
                 };
                 let sink: Box<dyn Sink> =
                     Box::new(motion_core::flex_output::FlexVirtualSink::new(sink));
                 self.output = Some(Dispatcher::new(sink).with_scheduled_output());
-            }
-            if let Some(guard) = &mut self.guard {
-                guard.heartbeat()?;
             }
         } else if self.output.is_none() {
             self.output = Some(
@@ -958,7 +906,7 @@ impl Runtime {
         }
         self.status.emitting = config.emit;
         self.reset_feedback()?;
-        self.status.output_backend = config.emit.then_some(config.output_backend);
+        self.status.output_backend = config.emit.then_some(OutputBackend::HidMaestro);
         self.status.state = if config.emit { "running" } else { "observing" }.into();
         self.status.message = if config.emit {
             "映射运行中 · F12 随时停止"
@@ -1148,7 +1096,6 @@ impl Runtime {
             .config
             .as_ref()
             .context("引擎未运行，请先开始映射或观察")?;
-        validate_imu_backend(config, &profile)?;
         if self.calibration.is_some() {
             bail!("请等待静止校准完成");
         }
@@ -1203,13 +1150,12 @@ impl Runtime {
             } else {
                 config.profile.virtual_gamepad != profile.virtual_gamepad
             };
-        let probe_target = (config.emit && (recreate || self.output.is_none()))
-            .then_some((config.output_backend, config.gamepad_backend));
-        if let Some(probe) = self.active_curve_probe() {
+        let probe_target = config.emit && (recreate || self.output.is_none());
+        if let Some(probe) = self.curve_probe {
             self.cancel_curve_probe(probe.status.session_id)?;
         }
-        if let Some((backend, pad_backend)) = probe_target {
-            probe_output(backend, pad_backend, profile.virtual_gamepad)?;
+        if probe_target {
+            probe_output(profile.virtual_gamepad)?;
         }
         if preserve_press
             && !recreate
@@ -1231,7 +1177,7 @@ impl Runtime {
         }
         if recreate {
             // Drop the old device before creating the replacement, with the
-            // guardian lease held for the entire switch.
+            // HID helper lease held for the entire switch.
             if let Err(error) = self.stop_haptics() {
                 let message = format!("切换时无法恢复手柄马达，已暂停：{error:#}");
                 self.fault(message.clone());
@@ -1352,7 +1298,7 @@ impl Runtime {
                             | Command::TrialTurn { .. }
                             | Command::HapticProbe { .. }
                             | Command::StartCurveProbe { .. }
-                            | Command::MarkCurveProbe { .. }
+                            | Command::SetCalibrationControls { .. }
                             | Command::CancelCurveProbe { .. }
                             | Command::BeginMeasure { .. }
                             | Command::EndMeasure { .. }
@@ -1367,8 +1313,8 @@ impl Runtime {
                     if self.grip_playback.is_some() && (changes_input || matches!(request.command,
                         Command::StartCurveProbe { .. } | Command::SetBindingCapture { active:true }
                     )) { bail!("请先停止震动体验。"); }
-                    if self.active_curve_probe().is_some() && changes_input {
-                        bail!("请先结束当前曲线测量。");
+                    if self.curve_probe.is_some() && changes_input {
+                        bail!("请先结束当前曲线校准。");
                     }
                     match request.command {
                         Command::WatchSignals => {
@@ -1393,8 +1339,6 @@ impl Runtime {
                                 emit: false,
                                 auto_hide: false,
                                 hide_target: None,
-                                output_backend: Default::default(),
-                                gamepad_backend: Default::default(),
                                 mouse_display_sync: false,
                                 io_rates: Default::default(),
                                 bias: [0.; 3],
@@ -1422,6 +1366,14 @@ impl Runtime {
                         } => self.apply_profile(profile_id, *profile, profile_file, true),
                         Command::Stop => self.stop_mapping("映射已停止，输出已释放"),
                         Command::Shutdown => self.stop("映射已停止，输出已释放"),
+                        Command::PrepareMaintenance => {
+                            anyhow::ensure!(!self.config.as_ref().is_some_and(|c| c.emit)
+                                && !self.status.emitting && self.grip_playback.is_none(),
+                                "请先停止映射和震动体验，再维护驱动。");
+                            // Stopping normally keeps the helper warm between sessions.
+                            // Release its devices and mutex before elevating maintenance.
+                            motion_core::hidmaestro::shutdown()
+                        }
                         Command::RecoverVisibility => {
                             if self.config.as_ref().is_some_and(|c| c.emit) {
                                 bail!("请先停止映射，再恢复隐藏规则");
@@ -1434,13 +1386,10 @@ impl Runtime {
                             session_id,
                             expected_revision,
                             active,
-                        } => self.set_calibration_controls(session_id, expected_revision, active),
-                        Command::StartCurveProbe { session_id, expected_revision, percent } => {
-                            self.start_curve_probe(session_id, expected_revision, percent)
-                        }
-                        Command::MarkCurveProbe { session_id } => {
-                            let now = self.sdl.as_ref().context("引擎未运行")?.now_ns();
-                            self.mark_curve_probe(session_id, now)
+                            curve,
+                        } => self.set_calibration_controls(session_id, expected_revision, active, curve),
+                        Command::StartCurveProbe { session_id, expected_revision, push, percent, travel, laps, align } => {
+                            self.start_curve_probe(session_id, expected_revision, push, percent, travel, laps, align)
                         }
                         Command::CancelCurveProbe { session_id } => self.cancel_curve_probe(session_id),
                         Command::SetPadShortcuts { bindings } => self.set_pad_shortcuts(bindings),
@@ -1717,6 +1666,7 @@ impl Runtime {
         session_id: CalibrationSessionId,
         expected_revision: u64,
         active: bool,
+        curve: bool,
     ) -> Result<()> {
         if active {
             anyhow::ensure!(
@@ -1730,16 +1680,33 @@ impl Runtime {
             if let Some(controls) = &self.calibration_controls {
                 anyhow::ensure!(controls.session_id == session_id, "请先关闭另一份配置的校准悬浮窗。");
             } else {
+                if curve {
+                    self.reserve_curve(session_id)?;
+                }
                 self.calibration_controls = Some(CalibrationControls {
                     session_id,
                     armed_ns: self.sdl.as_ref().context("引擎未运行")?.now_ns(),
                 });
             }
         } else if self.calibration_controls.as_ref().is_some_and(|c| c.session_id == session_id) {
-            self.cancel_curve_probe(session_id)?;
+            self.release_curve(session_id)?;
             self.calibration_controls = None;
         }
         Ok(())
+    }
+
+    fn send_calibration_button(
+        &self,
+        session_id: CalibrationSessionId,
+        button: CalibrationButton,
+    ) -> Result<()> {
+        if self.curve_probe.is_some() {
+            // A pad press may immediately follow recentering, before the next UI tick.
+            self.publisher.reliable(Event::Status {
+                status: Box::new(self.status_snapshot()),
+            })?;
+        }
+        self.publisher.reliable(Event::CalibrationButton { session_id, button })
     }
 
     fn consume_calibration_button(
@@ -1768,6 +1735,10 @@ impl Runtime {
             Some("dpad_right") => CalibrationButton::More,
             Some("west") => CalibrationButton::Mode,
             Some("east") => CalibrationButton::Back,
+            Some("dpad_up") if self.curve_probe.is_some() => CalibrationButton::Prev,
+            Some("dpad_down") if self.curve_probe.is_some() => CalibrationButton::Next,
+            Some("left_shoulder") if self.curve_probe.is_some() => CalibrationButton::Laps,
+            Some("right_shoulder") if self.curve_probe.is_some() => CalibrationButton::Reset,
             _ => return Ok(false),
         };
         if self.status.buttons.get(usize::from(index)) == Some(&true) {
@@ -1777,13 +1748,14 @@ impl Runtime {
             self.consumed_calibration_buttons.insert(index);
             if !from_snapshot && time.host_ns >= controls.armed_ns {
                 let session_id = controls.session_id;
-                if self.handle_curve_button(button, time.host_ns)? {
+                if self.curve_probe.is_some_and(|p| p.deadline.is_some()) {
+                    if button == CalibrationButton::Back {
+                        self.cancel_curve_probe(session_id)?;
+                        self.publish_status();
+                    }
                     return Ok(true);
                 }
-                self.publisher.reliable(Event::CalibrationButton {
-                    session_id,
-                    button,
-                })?;
+                self.send_calibration_button(session_id, button)?;
             }
         }
         Ok(true)
@@ -1958,7 +1930,13 @@ impl Runtime {
             }
             return Ok(());
         }
-        let probing = self.active_curve_probe().is_some() || self.grip_playback.is_some();
+        if self.curve_probe.is_some() {
+            if let InputEvent::Axis { time, index: 2 | 3, .. } = event {
+                self.curve_axis(time.host_ns, from_snapshot)?;
+            }
+            return Ok(());
+        }
+        let probing = self.grip_playback.is_some();
         if let Some(engine) = &mut self.engine {
             let integrated = engine.clock.stats.integrated;
             if from_snapshot || probing {
@@ -2180,6 +2158,7 @@ impl Runtime {
     fn set_binding_capture(&mut self, active: bool) -> Result<()> {
         if active {
             if self.calibration_controls.is_some()
+                || self.curve_probe.is_some()
                 || self.calibration.is_some()
                 || self.engine.as_ref().is_some_and(Engine::is_measuring)
             {
@@ -2252,18 +2231,53 @@ impl Runtime {
         }
         Ok(())
     }
-    fn output_pass(&mut self, pass: IoPass) -> Result<()> {
-        let advance_at = pass.display_tick.unwrap_or(pass.started).max(pass.started);
+    fn record_flush(&mut self, start: Instant, duration: Duration, target: Duration) {
+        let mut work = std::mem::take(&mut self.interval_work);
+        let flush_us = duration.as_micros() as u64;
+        self.interval_work.previous_flush_us = flush_us;
+        let stats = &mut self.status.stats;
+        stats.output_flush_max_us = stats.output_flush_max_us.max(flush_us);
+        let Some(previous) = self.last_output_flush.replace(start) else { return };
+        let interval = start.saturating_duration_since(previous);
+        work.interval_us = interval.as_micros() as u64;
+        work.target_us = target.as_micros() as u64;
+        work.input_pending = self.input_watermark.is_some();
+        stats.output_intervals += 1;
+        if interval >= target * 2 {
+            stats.output_long_intervals += 1;
+            stats.output_long_with_slow_poll += u64::from(work.sdl_poll_us >= work.target_us);
+            stats.output_long_with_slow_input += u64::from(work.input_work_us >= work.target_us);
+        }
+        if work.interval_us > stats.output_interval_max_us {
+            stats.output_interval_max_us = work.interval_us;
+            stats.worst_output_interval = Some(work);
+        }
+        self.output_overrun.add(interval.saturating_sub(target).as_nanos() as u64);
+    }
+
+    fn output_pass(&mut self, pass: IoPass, ready: Instant) -> Result<()> {
+        // Integrate continuous stick/Flick movement at the output boundary.
+        // An input-only pass can become output-due while draining events.
+        let advance_at = pass.display_tick.unwrap_or(ready).max(ready);
         let dt = advance_at
             .saturating_duration_since(self.last_advance)
             .as_secs_f32();
         self.last_advance = advance_at;
-        if !self.status.emitting || self.output_paused() || self.engine.is_none() {
+        // A stale-input recovery can span multiple slices. Include that gap
+        // in diagnostics even while normal output is temporarily withheld.
+        if !self.status.emitting
+            || (self.output_paused() && !self.resync_input)
+            || self.engine.is_none()
+        {
             self.last_output_flush = None;
         }
-        if let Some(probe) = self.active_curve_probe() {
+        if self.curve_probe.is_some() {
+            let mut pass = pass;
+            if let (Some(tick), Some(end)) = (pass.display_tick, self.curve_probe.and_then(|p| p.deadline)) {
+                pass.display_tick = Some(tick.min(end));
+            }
             self.io_clock.begin_flush(pass);
-            return self.emit_curve_frame(probe.status.percent);
+            return self.curve_output_pass();
         }
         if self.output_paused() {
             self.io_clock.begin_flush(pass);
@@ -2279,20 +2293,13 @@ impl Runtime {
         let now_ns = self.sdl.as_ref().map(Sdl::now_ns).unwrap_or(0);
         engine.advance_output(dt, now_ns);
         self.dispatch_current(false)?;
+        self.interval_work.output_prepare_us = ready.elapsed().as_micros() as u64;
         self.io_clock.begin_flush(pass);
         if let Some(output) = &mut self.output {
             let start = Instant::now();
             output.flush_output()?;
             if self.status.emitting {
-                let stats = &mut self.status.stats;
-                stats.output_flush_max_us = stats.output_flush_max_us.max(start.elapsed().as_micros() as u64);
-                if let Some(previous) = self.last_output_flush.replace(start) {
-                    let interval = start.saturating_duration_since(previous);
-                    stats.output_intervals += 1;
-                    stats.output_long_intervals += u64::from(interval >= pass.output_interval * 2);
-                    stats.output_interval_max_us = stats.output_interval_max_us.max(interval.as_micros() as u64);
-                    self.output_overrun.add(interval.saturating_sub(pass.output_interval).as_nanos() as u64);
-                }
+                self.record_flush(start, start.elapsed(), pass.output_interval);
             }
         }
         Ok(())
@@ -2321,7 +2328,7 @@ impl Runtime {
             self.input(event, true)?;
         }
         self.resync_input = false;
-        if !self.status.binding_capture {
+        if !self.status.binding_capture && self.curve_probe.is_none() {
             self.sync_layer_edges(false)?;
         }
         self.track_pad_shortcut(true);
@@ -2333,24 +2340,34 @@ impl Runtime {
         Ok(())
     }
     fn poll_inputs(&mut self, pass: IoPass) -> Result<()> {
+        let tracking = self.engine.is_some();
         let resume = self.input_watermark.take();
         let Some(sdl) = &mut self.sdl else {
             return Ok(());
         };
         // Decide timeouts only through input known to have been polled. A
         // faster output tick could otherwise overtake a queued release.
-        let watermark = if pass.input_due {
+        let watermark = if let Some(at) = resume {
+            // Finish this pump before admitting another one. In particular a
+            // late poll must not replace the timestamp of a partial drain.
+            at
+        } else if pass.input_due {
             let at = sdl.now_ns();
             let poll_start = Instant::now();
             sdl.poll_events()?;
-            self.status.stats.sdl_poll_max_us = self.status.stats.sdl_poll_max_us
-                .max(poll_start.elapsed().as_micros() as u64);
-            at
-        } else if let Some(at) = resume {
+            if tracking {
+                let us = poll_start.elapsed().as_micros() as u64;
+                self.status.stats.sdl_poll_max_us = self.status.stats.sdl_poll_max_us.max(us);
+                self.interval_work.polls += 1;
+                self.interval_work.sdl_poll_us += us;
+            }
             at
         } else {
             return Ok(());
         };
+        let drain_start = Instant::now();
+        let limit = IoClock::drain_limit(pass, drain_start);
+        let mut budget_expired = false;
         let mut drained = false;
         let mut finish_pair = None;
         for index in 0..256 {
@@ -2387,19 +2404,24 @@ impl Runtime {
             }
             let age = sdl.now_ns().saturating_sub(host_ns);
             let stats = &mut self.status.stats;
-            stats.queue_max_us = stats.queue_max_us.max(age / 1000);
-            if index == 255 {
-                stats.input_full_batches += 1;
+            if tracking {
+                self.interval_work.input_events += 1;
+                self.interval_work.queue_max_us = self.interval_work.queue_max_us.max(age / 1000);
+                stats.queue_max_us = stats.queue_max_us.max(age / 1000);
+                if index == 255 {
+                    stats.input_full_batches += 1;
+                }
             }
             if let InputEvent::Gyro { time, value } = event {
+                self.interval_work.gyro_samples += 1;
                 self.signals.gyro(time, value);
-                if let Some(last) = self.last_gyro_host_ns.replace(host_ns) {
+                if let Some(last) = self.last_gyro_host_ns.replace(host_ns).filter(|_| tracking) {
                     stats.gyro_host_gap_max_us = stats.gyro_host_gap_max_us
                         .max(host_ns.saturating_sub(last) / 1000);
                 }
             }
             if age > MAX_EVENT_AGE_NS {
-                self.status.stats.stale_events += 1;
+                self.status.stats.stale_events += u64::from(tracking);
                 if !self.resync_input {
                     self.begin_input_resync()?;
                 }
@@ -2428,8 +2450,11 @@ impl Runtime {
             if finish_pair.is_some() {
                 break;
             }
-            if self.status.emitting && self.io_clock.yield_input(pass, Instant::now()) {
-                self.status.stats.input_budget_yields += 1;
+            if self.status.emitting && match limit {
+                Some(limit) => Instant::now() >= limit,
+                None => self.io_clock.output_due_at(pass, Instant::now()),
+            } {
+                budget_expired = true;
                 if pair.is_none() {
                     break;
                 }
@@ -2439,8 +2464,22 @@ impl Runtime {
                 finish_pair = pair;
             }
         }
-        if !drained && self.sdl.is_some() && self.status.device.is_some() {
-            self.input_watermark = Some(watermark);
+        if !drained && self.status.device.is_some() {
+            // Hitting the budget on the final event is a completed poll, not
+            // a backlog. Keep a single lookahead in order across slices.
+            if self.deferred_event.is_none() {
+                if let Some(sdl) = &self.sdl {
+                    match sdl.take_event()? {
+                        Some(InputEvent::Disconnected { .. }) => return self.lost_device(),
+                        Some(event) => self.deferred_event = Some(event),
+                        None => drained = true,
+                    }
+                }
+            }
+            if self.deferred_event.is_some() {
+                self.input_watermark = Some(watermark);
+                self.status.stats.input_budget_yields += u64::from(budget_expired);
+            }
         }
         if self.status.device.is_some() && self.connected_input().is_none() {
             self.lost_device()?;
@@ -2454,9 +2493,7 @@ impl Runtime {
                     None => self.finish_input_resync(snapshot)?,
                 }
             }
-            return Ok(());
-        }
-        if drained && self.config.is_some() && !self.output_paused() && !self.seeding {
+        } else if drained && self.config.is_some() && !self.output_paused() && !self.seeding {
             if let Some(engine) = &mut self.engine {
                 let before = engine.base_trigger_inputs();
                 let changed = engine.advance_input(watermark);
@@ -2471,7 +2508,30 @@ impl Runtime {
                 }
             }
         }
+        if tracking {
+            self.interval_work.input_work_us += drain_start.elapsed().as_micros() as u64;
+        }
         Ok(())
+    }
+
+    // Keep the last measured window available after stopping. Idle button
+    // monitoring must not replace mapping latency with empty histograms.
+    fn update_timing_stats(&mut self) {
+        let Some(engine) = &self.engine else { return };
+        let stats = &mut self.status.stats;
+        stats.gyro_events = engine.gyro_events;
+        stats.invalid_timestamps = engine.clock.stats.invalid_timestamps;
+        stats.gaps = engine.clock.stats.gaps;
+        for (histogram, p99) in [
+            (&self.processing, &mut stats.process_p99_us),
+            (&self.queue, &mut stats.queue_p99_us),
+            (&self.output_overrun, &mut stats.output_overrun_p99_us),
+        ] {
+            let window = histogram.summary();
+            if window.count > 0 {
+                *p99 = window.p99_us;
+            }
+        }
     }
     pub fn tick(&mut self) -> Result<()> {
         if self.config.is_some() && emergency_stop() {
@@ -2489,11 +2549,11 @@ impl Runtime {
             && Instant::now() >= self.next_discovery
         {
             if let Err(error) = self.refresh_devices() {
-                self.status.message = format!("设备发现暂不可用：{error:#}");
+                // A background rescan must not erase the reason output stopped.
+                if self.status.state != "faulted" {
+                    self.status.message = format!("设备发现暂不可用：{error:#}");
+                }
             }
-        }
-        if let Some(guard) = &mut self.guard {
-            guard.heartbeat()?;
         }
         if self.config.is_some()
             && self.engine.is_none()
@@ -2545,21 +2605,32 @@ impl Runtime {
                 }
             }
         }
-        let pass = self.io_clock.begin(Instant::now());
-        if !pass.input_due && !pass.output_due && self.input_watermark.is_none() {
-            self.io_clock.wait_until(pass.wake);
+        let mut pass = self.io_clock.begin(Instant::now());
+        let resume = self.input_watermark.is_some();
+        if !pass.input_due && !pass.output_due && !resume {
+            let stop = self.curve_probe.and_then(|p| p.deadline);
+            self.io_clock.wait_until(stop.map_or(pass.wake, |end| end.min(pass.wake)));
             return Ok(());
         }
-        if pass.input_due || (!pass.output_due && self.input_watermark.is_some()) {
+        let service_input = pass.input_due || (resume && !pass.output_due);
+        // IoSchedule::finish must advance the poll deadline only for a real
+        // SDL update. A continuation still owes the next scheduled poll.
+        pass.input_due &= !resume;
+        if service_input {
             self.poll_inputs(pass)?;
+            if !pass.output_due && self.status.emitting {
+                // The next output may have become due during the pump or
+                // drain. Flush here, before another pump or UI/feedback work.
+                pass.output_due = self.io_clock.output_due_at(pass, Instant::now());
+            }
             if !pass.output_due && self.input_watermark.is_some() && self.status.emitting {
                 // Recheck the output deadline before feedback or UI publication.
-                self.io_clock.finish(pass, true);
+                self.io_clock.finish(pass, true, None);
                 return Ok(());
             }
         }
         if pass.output_due {
-            self.output_pass(pass)?;
+            self.output_pass(pass, Instant::now())?;
         }
         if self.last_stats.elapsed() >= Duration::from_secs(1) {
             let window = self.signals.finish_window(self.last_stats.elapsed());
@@ -2571,15 +2642,10 @@ impl Runtime {
                 self.status.stats.gyro_hz = count.saturating_sub(self.last_samples) as f64
                     / self.last_stats.elapsed().as_secs_f64();
                 self.last_samples = count;
-                self.status.stats.gyro_events = count;
-                self.status.stats.invalid_timestamps = engine.clock.stats.invalid_timestamps;
-                self.status.stats.gaps = engine.clock.stats.gaps;
             } else {
                 self.status.stats.gyro_hz = 0.0;
             }
-            self.status.stats.process_p99_us = self.processing.summary().p99_us;
-            self.status.stats.queue_p99_us = self.queue.summary().p99_us;
-            self.status.stats.output_overrun_p99_us = self.output_overrun.summary().p99_us;
+            self.update_timing_stats();
             self.output_overrun = Histogram::default();
             if let Some(output) = &self.output {
                 self.status.stats.mouse_counts = output.mouse_counts;
@@ -2595,8 +2661,10 @@ impl Runtime {
             let start = Instant::now();
             self.update_feedback();
             self.last_feedback = Instant::now();
-            self.status.stats.feedback_tick_max_us = self.status.stats.feedback_tick_max_us
-                .max(self.last_feedback.duration_since(start).as_micros() as u64);
+            if self.engine.is_some() {
+                self.status.stats.feedback_tick_max_us = self.status.stats.feedback_tick_max_us
+                    .max(self.last_feedback.duration_since(start).as_micros() as u64);
+            }
         }
         if self.last_status.elapsed()
             >= Duration::from_millis(if self.status.ui_navigation { 33 } else { 66 })
@@ -2604,7 +2672,7 @@ impl Runtime {
             self.publish_status();
             self.last_status = Instant::now();
         }
-        self.io_clock.finish(pass, self.input_watermark.is_some());
+        self.io_clock.finish(pass, self.input_watermark.is_some(), self.curve_probe.and_then(|p| p.deadline));
         Ok(())
     }
 }
@@ -2950,6 +3018,32 @@ mod tests {
     }
 
     #[test]
+    fn output_timing_correlates_work_with_the_same_gap_and_ignores_idle_monitoring() {
+        let (mut runtime, _, _rx) = fixture();
+        let start = Instant::now();
+        let period = Duration::from_millis(1);
+        runtime.record_flush(start, Duration::from_micros(90), period);
+        runtime.interval_work.sdl_poll_us = 2100;
+        runtime.record_flush(start + period * 3, Duration::ZERO, period);
+        runtime.interval_work.input_work_us = 1500;
+        runtime.record_flush(start + period * 5, Duration::ZERO, period);
+        runtime.update_timing_stats();
+        let stats = &runtime.status.stats;
+        assert_eq!(stats.output_long_intervals, 2);
+        assert_eq!(stats.output_long_with_slow_poll, 1);
+        assert_eq!(stats.output_long_with_slow_input, 1);
+        let worst = stats.worst_output_interval.as_ref().unwrap();
+        assert_eq!(worst.previous_flush_us, 90);
+        assert_eq!(worst.sdl_poll_us, 2100);
+        assert_eq!(worst.input_work_us, 0);
+        assert_eq!(worst.interval_us, 3000);
+        runtime.engine.take();
+        runtime.output_overrun = Histogram::default();
+        runtime.update_timing_stats();
+        assert_eq!(runtime.status.stats.output_overrun_p99_us, 2000);
+    }
+
+    #[test]
     fn held_stick_and_flick_emit_at_the_mouse_output_period() {
         for (hz, flick, expected_counts, max_step) in [
             (500, false, 120, 3),
@@ -2981,7 +3075,7 @@ mod tests {
                 let now = tick.map_or(deadline, |t| t - Duration::from_micros(100));
                 let pass = schedule.begin(now, poll_period, period, tick, Duration::ZERO);
                 assert!(pass.output_due);
-                runtime.output_pass(pass).unwrap();
+                runtime.output_pass(pass, now).unwrap();
                 schedule.flushed(deadline);
                 schedule.finish(pass, deadline, tick.map(|t| t + period));
             };
@@ -3522,7 +3616,6 @@ mod tests {
         assert!(!config.profile.gyro.enabled);
         assert!(config.profile.actions.is_empty());
         assert!(runtime.watch.lock().unwrap().is_none());
-        assert!(runtime.guard.is_none());
         assert!(runtime.output.is_none());
     }
     #[test]
@@ -3775,8 +3868,6 @@ mod tests {
             emit: false,
             auto_hide: false,
             hide_target: None,
-            output_backend: Default::default(),
-            gamepad_backend: Default::default(),
             mouse_display_sync: false,
             io_rates: Default::default(),
             bias: [0.0; 3],
@@ -3788,28 +3879,10 @@ mod tests {
         runtime.status.profile_id = Some("combat".into());
         (runtime, held, rx)
     }
-    #[test]
-    fn dualsense_sensor_passthrough_uses_usbip_independently_of_the_vigem_selection() {
-        use motion_core::profile::GyroOutput;
-        let (mut runtime, _, _) = fixture();
-        let config = runtime.config.as_mut().unwrap();
-        config.emit = true;
-        config.output_backend = OutputBackend::HidMaestro;
-        config.gamepad_backend = GamepadBackend::HidMaestro;
-        config.profile.virtual_gamepad = GamepadTarget::DualSense;
-        config.profile.gyro.output = GyroOutput::DualSenseImu;
-        validate_imu_backend(config, &config.profile).unwrap();
-        config.profile.virtual_gamepad = GamepadTarget::DualShock4;
-        config.profile.gyro.output = GyroOutput::Ds4Imu;
-        assert!(validate_imu_backend(config, &config.profile).is_err());
-        config.gamepad_backend = GamepadBackend::Vigem;
-        validate_imu_backend(config, &config.profile).unwrap();
-    }
-
     fn mock_xbox_status() -> GamepadStatus {
         GamepadStatus {
             target: GamepadTarget::Xbox360,
-            backend: GamepadBackend::Vigem,
+            backend: motion_core::output::GamepadBackend::HidMaestro,
             connected: true,
             player_index: Some(0),
             sensor_queue_drops: None,

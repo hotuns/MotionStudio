@@ -148,7 +148,7 @@ mod tests {
         fn gamepad_status(&self) -> Option<GamepadStatus> {
             Some(GamepadStatus {
                 target: crate::profile::GamepadTarget::Xbox360,
-                backend: GamepadBackend::Vigem,
+                backend: GamepadBackend::HidMaestro,
                 connected: true,
                 player_index: Some(2),
                 sensor_queue_drops: None,

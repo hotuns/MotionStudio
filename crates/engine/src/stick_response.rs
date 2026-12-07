@@ -8,6 +8,10 @@ fn linear() -> f32 {
     1.
 }
 
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 /// Travel, speed and the optional local exponent from this point to the next.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ResponsePoint(pub f32, pub f32, #[serde(default = "linear")] pub f32);
@@ -15,7 +19,11 @@ pub struct ResponsePoint(pub f32, pub f32, #[serde(default = "linear")] pub f32)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RightStickCurve {
+    /// Selects points/Bezier instead of the game's exponent and deadzones.
     pub enabled: bool,
+    /// Profiles predating the separate switches always corrected camera rates.
+    #[serde(skip_serializing_if = "is_true")]
+    pub linearize_gyro: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub linearize_stick: bool,
     pub points: Vec<ResponsePoint>,
@@ -30,6 +38,7 @@ impl Default for RightStickCurve {
     fn default() -> Self {
         Self {
             enabled: false,
+            linearize_gyro: true,
             linearize_stick: false,
             points: vec![ResponsePoint(0., 0., 1.), ResponsePoint(1., 1., 1.)],
             model: CurveModel::Points,
@@ -64,6 +73,7 @@ impl RightStickCurve {
             points.push(ResponsePoint(1., 1., 1.));
         }
         Some(Self {
+            linearize_gyro: saved.linearize_gyro,
             linearize_stick: true,
             points,
             ..Default::default()

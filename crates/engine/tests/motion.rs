@@ -67,9 +67,12 @@ name = "ADS"
 input = "left_shoulder"
 [layers.settings.gyro.right_stick_curve]
 enabled = false
+linearize_gyro = false
+linearize_stick = true
 "#)).unwrap();
     let saved = parse_profile(&toml::to_string(&p).unwrap()).unwrap();
     let curve = saved.gyro.right_stick_curve.as_ref().unwrap();
+    assert!(curve.linearize_gyro && !curve.linearize_stick);
     assert!((curve.speed_at(0.3) - 0.05).abs() < 1e-6);
     assert!((curve.travel_at(0.05) - 0.3).abs() < 1e-6);
     assert_eq!(curve.travel_at(0.), 0.);
@@ -83,10 +86,43 @@ enabled = false
     let ads = motion_core::layers::resolve(&saved, &[0]).unwrap();
     let inherited = ads.gyro.right_stick_curve.unwrap();
     assert!(!inherited.enabled);
+    assert!(!inherited.linearize_gyro && inherited.linearize_stick);
     assert_eq!(inherited.points, curve.points);
     let mut invalid = curve.clone();
     invalid.points[3].1 = 0.1;
     assert!(invalid.validate().is_err());
+}
+
+#[test]
+fn verification_samples_the_live_inverse_without_thumb_or_aim_history() {
+    use motion_core::bezier::CurveModel;
+    use motion_core::stick_response::{ResponsePoint, RightStickCurve};
+    let mut p = profile();
+    gamepad(&mut p);
+    p.gyro.enabled = false;
+    p.gyro.output = GyroOutput::Mouse;
+    p.gyro.jsm_response.right_unpower = 2.;
+    p.gyro.jsm_response.right_undeadzone_inner = 0.1;
+    p.gyro.jsm_response.right_undeadzone_outer = 0.2;
+    let mut engine = Engine::new(p.clone()).unwrap();
+    axis(&mut engine, 2, 16000);
+    let held = engine.frame.pad.unwrap().right_x;
+    assert!((engine.compensated_right_travel(0.25).unwrap() - 0.45).abs() < 1e-5);
+    assert_eq!(engine.frame.pad.unwrap().right_x, held);
+
+    p.gyro.right_stick_curve = Some(RightStickCurve {
+        enabled: true,
+        points: vec![ResponsePoint(0., 0., 1.), ResponsePoint(0.4, 0.1, 1.), ResponsePoint(1., 1., 1.)],
+        ..Default::default()
+    });
+    engine.apply_layer(p.clone()).unwrap();
+    assert!((engine.compensated_right_travel(0.1).unwrap() - 0.4).abs() < 1e-5);
+    let curve = p.gyro.right_stick_curve.as_mut().unwrap();
+    curve.linearize_stick = true;
+    curve.model = CurveModel::Bezier;
+    curve.bezier_points = vec![[0., 0.], [1./3., 0.], [2./3., 1./3.], [1., 1.]];
+    engine.apply_layer(p).unwrap();
+    assert!((engine.compensated_right_travel(0.25).unwrap() - 0.5).abs() < 1e-5);
 }
 
 #[test]
@@ -157,6 +193,42 @@ fn mapped_thumb_uses_the_game_inverse_when_idle_and_combines_once_when_aiming() 
     p.gyro.right_stick_curve.as_mut().unwrap().linearize_stick = false;
     e.apply_layer(p).unwrap();
     assert!((right(&e) - 0.25).abs() < 0.001);
+}
+
+#[test]
+fn gyro_and_thumb_compensation_are_independent_for_native_and_custom_responses() {
+    use motion_core::stick_response::{ResponsePoint, RightStickCurve};
+    // x² game response. Thumb and gyro each contribute one quarter of full scale.
+    for custom in [false, true] {
+        for (apply_gyro, apply_stick, expected) in [
+            (false, false, 0.5),
+            (true, false, (0.25_f32.powi(2) + 0.25).sqrt()),
+            (false, true, 0.75),
+            (true, true, 0.5_f32.sqrt()),
+        ] {
+            let mut p = profile();
+            gamepad(&mut p);
+            p.gyro.stick_full_scale_dps = 360.;
+            p.gyro.jsm_response.right_unpower = 2.;
+            p.gyro.right_stick_curve = Some(RightStickCurve {
+                enabled: custom,
+                linearize_gyro: apply_gyro,
+                linearize_stick: apply_stick,
+                points: vec![ResponsePoint(0., 0., 2.), ResponsePoint(1., 1., 1.)],
+                ..Default::default()
+            });
+            let saved = parse_profile(&toml::to_string(&p).unwrap()).unwrap();
+            let mut e = Engine::new(saved).unwrap();
+            axis(&mut e, 2, 8192);
+            for ms in [10, 20, 30] {
+                gyro(&mut e, ms, 0., 0., 90.);
+                e.advance_output(0.01, time(ms).host_ns);
+            }
+            let x = e.frame.pad.unwrap().right_x as f32 / 32767.;
+            assert!((x - expected).abs() < 0.001, "{custom} {apply_gyro} {apply_stick} {x}");
+            assert!((e.compensated_right_travel(0.25).unwrap() - 0.5).abs() < 0.001);
+        }
+    }
 }
 
 #[test]
@@ -866,12 +938,15 @@ fn native_quadratic_flick_payout_uses_elapsed_time_for_both_directions() {
 
 #[test]
 fn flick_snaps_only_the_initial_angle_and_keeps_sweeps_continuous() {
-    for (snap_mode, strength, expected) in [
-        (FlickSnap::None, 1., 60.),
-        (FlickSnap::Four, 1., 90.),
-        (FlickSnap::Eight, 1., 45.),
-        (FlickSnap::Four, 0.5, 75.),
-        (FlickSnap::Four, 0., 60.),
+    for (snap_mode, strength, range, expected) in [
+        (FlickSnap::None, 1., 45., 60.),
+        (FlickSnap::Four, 1., 45., 90.),
+        (FlickSnap::Eight, 1., 45., 45.),
+        (FlickSnap::Four, 0.5, 45., 75.),
+        (FlickSnap::Four, 0., 45., 60.),
+        (FlickSnap::Four, 1., 20., 60.),
+        (FlickSnap::Eight, 1., 16., 45.),
+        (FlickSnap::Eight, 1., 14., 60.),
     ] {
         for direction in [-1., 1.] {
             let mut p = profile();
@@ -879,6 +954,13 @@ fn flick_snaps_only_the_initial_angle_and_keeps_sweeps_continuous() {
             f.enabled = true;
             f.snap_mode = snap_mode;
             f.snap_strength = strength;
+            f.snap_range_deg = range;
+            let preview = motion_core::engine::preview_flick(
+                f, [0.8660254 * direction as f32, -0.5], 0., [0.; 2], &[], None,
+            );
+            let preview = serde_json::to_value(preview).unwrap();
+            assert_eq!(preview["reached"], true);
+            assert!((preview["target"].as_f64().unwrap() - expected * direction).abs() < 0.01);
             let mut e = Engine::new(p).unwrap();
             // Set the sub-threshold Y component first, then cross the rim at 60°.
             for (index, value) in [(3, -16384), (2, (28377. * direction) as i16)] {
@@ -961,6 +1043,35 @@ fn flick_only_finishes_the_initial_turn_but_never_emits_sweep_or_stabiliser_tail
         }
         assert!((next + 900.).abs() < 0.01, "rearmed turn {next}");
     }
+}
+
+#[test]
+fn flick_preview_uses_draft_calibration_and_times_the_snapped_turn() {
+    let mut f: Flick = serde_json::from_str(r#"{"enabled":true,"snap_mode":"four"}"#).unwrap();
+    assert_eq!(f.snap_range_deg, 45.);
+    f.smooth_ms = 120.;
+    f.time_exponent = 1.;
+    let read = |f: &Flick, point, speed| {
+        serde_json::to_value(motion_core::engine::preview_flick(
+            f, point, 0.2, [0.1, 0.], &[1.25; 72], speed,
+        )).unwrap()
+    };
+    let center = read(&f, [0.16, 0.], None);
+    assert!(center["target"].is_null());
+    assert_eq!(center["reached"], false);
+    let right = read(&f, [0.85, -0.15], None);
+    assert_eq!(right["reached"], true);
+    assert_eq!(right["target"], 90.);
+    assert!((right["duration_ms"].as_f64().unwrap() - 60.).abs() < 0.01);
+    let left = read(&f, [-0.65, -0.15], Some(360.));
+    assert_eq!(left["target"], -90.);
+    assert!((left["duration_ms"].as_f64().unwrap() - 250.).abs() < 0.01);
+    f.forward_deadzone = 95.;
+    let ignored = read(&f, [0.85, 0.15], None);
+    assert_eq!(ignored["target"], 0.);
+    assert_eq!(ignored["duration_ms"], 0.);
+    f.rotate_only = true;
+    assert!(read(&f, [0.85, -0.15], None)["target"].is_null());
 }
 
 #[test]

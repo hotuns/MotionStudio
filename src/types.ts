@@ -3,8 +3,8 @@ import {keyboardKeys} from './keyboard';
 export {keyNames} from './keyboard';
 export type TriggerSettings = {toggle?:boolean;trigger?:'down'|'short'|'long'|'double'|'on_press'|'on_release';trigger_ms?:number;sustain?:boolean;turbo_ms?:number|null;allow_simultaneous?:boolean;chord_wait_ms?:number};
 export type Action = TriggerSettings & {name:string;input:string;output:string;threshold:number;repeat_ms?:number|null};
-export type OutputBackend = 'hid_maestro'|'legacy';
-export type GamepadBackend = 'vigem'|'hid_maestro'|'usb_ip';
+export type OutputBackend = 'hid_maestro';
+export type GamepadBackend = 'hid_maestro'|'usb_ip';
 export type GamepadStatus = {target:GamepadTarget;backend:GamepadBackend;connected:boolean;player_index:number|null;sensor_queue_drops?:number;protected_devices:string[]};
 export type MouseTracePoint = {sequence:number;time_ms:number;position:[number,number];age_ms?:number};
 export type KeyMouseEvent = {age_ms:number} & ({kind:'button';name:string;down:boolean}|{kind:'wheel';delta:[number,number]});
@@ -37,13 +37,13 @@ export type MotionConfig={
   angle_snap:number;angle_snap_ease:boolean;brake_strength:number;brake_threshold:number;cutoff_dps:number;recovery_ms:number;noise_gate:number;
   edge:{mode:'off'|'ramp'|'momentum'|'both';zone:number;blend:number;ramp:number;max_dps:number;momentum:number;decay_s:number;gyro_keep:number;horizontal_only:boolean};
   rotation:{stick:'right'|'left';sensitivity:number;deadzone:number;smooth_ms:number;relative:boolean;return_ms:number;takeover:boolean;takeover_dps:number;outer:number};
-  flick:{destination?:'follow'|'mouse'|'right_stick';enabled:boolean;only?:boolean;rotate_only?:boolean;rotate_smooth_override?:number;snap_mode?:'none'|'four'|'eight';snap_strength?:number;standalone?:boolean;stick:'right'|'left';enable_input:string|null;pause_input?:string|null;deadzone:number;release_ratio?:number;disengage_ms?:number;time_exponent?:number;smooth_ms:number;release_ease:number;forward_deadzone:number;stabilise_ms:number;speed_gate_ms:number;slow_lock:boolean;suppress:'full'|'deadzone'|'off';stick_aim:boolean;aim_sensitivity:number;max_dps:number;vertical_ratio:number};
+  flick:{destination?:'follow'|'mouse'|'right_stick';enabled:boolean;only?:boolean;rotate_only?:boolean;rotate_smooth_override?:number;snap_mode?:'none'|'four'|'eight';snap_strength?:number;snap_range_deg?:number;standalone?:boolean;stick:'right'|'left';enable_input:string|null;pause_input?:string|null;deadzone:number;release_ratio?:number;disengage_ms?:number;time_exponent?:number;smooth_ms:number;release_ease:number;forward_deadzone:number;stabilise_ms:number;speed_gate_ms:number;slow_lock:boolean;suppress:'full'|'deadzone'|'off';stick_aim:boolean;aim_sensitivity:number;max_dps:number;vertical_ratio:number};
   trackball:{horizontal_input:string|null;vertical_input:string|null;decay:number};bindings:MotionBinding[];turns:TurnBinding[];custom_filters?:CustomFilter[];
 };
 export type StickResponsePoint = [travel:number, speed:number, exponent?:number];
 export type Gyro = {
   enabled:boolean;
-  right_stick_curve?:{enabled?:boolean;linearize_stick?:boolean;model?:'points'|'bezier';points?:StickResponsePoint[];bezier_points?:ResponsePoint[]};
+  right_stick_curve?:{enabled?:boolean;linearize_gyro?:boolean;linearize_stick?:boolean;model?:'points'|'bezier';points?:StickResponsePoint[];bezier_points?:ResponsePoint[]};
   jsm_response?:{
     auto_calibrate_gyro?:boolean; mouse_x_axes?:number|null; mouse_y_axes?:number|null;
     smoothing_enabled?:boolean; smooth_time_ms?:number; smooth_threshold_dps?:number; decay_smoothing?:boolean; one_euro?:boolean;
@@ -100,7 +100,7 @@ export type GameEdit =
 export type IoRates = {polling_hz: number; output_hz: number};
 export type ControllerOverlayConfig={enabled:boolean;obs_enabled?:boolean;content?:'controller'|'key_mouse'|'both';width:number;opacity:number;position:'top_left'|'top_right'|'bottom_left'|'bottom_right';monitor:string|null;follow_motion:boolean};
 export type UpdateSource = 'sealos' | 'github';
-export type Settings = {onboarding_pending?:boolean;games?:LibraryGame[];controller_overlay?:ControllerOverlayConfig;mouse_display_sync?:boolean;io_rates?:IoRates;language?:'zh-CN'|'en';update_source?:UpdateSource|null;hide_targets?:Record<string,string>;auto_hide:boolean;overlay_enabled:boolean;overlay_duration_ms:number;overlay_position:'top_left'|'top_right'|'bottom_left'|'bottom_right';output_backend:OutputBackend;gamepad_backend?:GamepadBackend;version:number;selected_profile:string;device_path:string;device_profiles?:Record<string,string>;cursor_enabled:boolean;cursor_debounce_ms?:number;cursor_shown:Target;cursor_hidden:Target;shortcut_profile:string|null;shortcut_key:Shortcut|null;shortcut_pad?:string|null;shortcut_rules?:ShortcutRule[]|null;calibrations:Record<string,number[]>;motion_calibrations:Record<string,SensorCalibration>};
+export type Settings = {onboarding_pending?:boolean;games?:LibraryGame[];controller_overlay?:ControllerOverlayConfig;mouse_display_sync?:boolean;io_rates?:IoRates;language?:'zh-CN'|'en';update_source?:UpdateSource|null;hide_targets?:Record<string,string>;auto_hide:boolean;overlay_enabled:boolean;overlay_duration_ms:number;overlay_position:'top_left'|'top_right'|'bottom_left'|'bottom_right';version:number;selected_profile:string;device_path:string;device_profiles?:Record<string,string>;cursor_enabled:boolean;cursor_debounce_ms?:number;cursor_shown:Target;cursor_hidden:Target;shortcut_profile:string|null;shortcut_key:Shortcut|null;shortcut_pad?:string|null;shortcut_rules?:ShortcutRule[]|null;calibrations:Record<string,number[]>;motion_calibrations:Record<string,SensorCalibration>};
 export type Device = {touchpads?:number;rumble?:boolean;lightbar?:boolean;id:number;name:string;vendor:number;product:number;path:string;origin:'physical'|'virtual'|'unknown';gyro:boolean;gamepad:boolean;accelerometer:boolean;buttons:string[];open_error?:string};
 export type NavCommand='up'|'down'|'left'|'right'|'confirm'|'back'|'edit'|'save'|'sidebar'|'menu'|'previous_zone'|'next_zone';
 export type MappingStatus={name:string;input:string;output:string;trigger:NonNullable<TriggerSettings['trigger']>;active:boolean;latched:boolean;reason:string};
@@ -115,7 +115,7 @@ export type SignalPreview = {
 };
 export type Status = {
   signal_preview?:SignalPreview;
-  curve_probe?: {session_id:string;percent:number;phase:{phase:'waiting_for_mark'|'timing'|'finished'|'interrupted';seconds?:number}} | null;
+  curve_probe?: {session_id:string;seeds:number[];push:number;centered:boolean;phase:'ready'|'turning'|'finished'|'interrupted'|'returning'} | null;
   mapping?:MappingStatus[];
   mouse_display_sync?:{live:boolean;frame_hz:number;reports_per_frame:number;vrr?:boolean;fallback_hz?:number};
   output_preview?: OutputPreviewStatus | null;
@@ -126,9 +126,9 @@ export type JsmReport={profile:Profile;lines:{file:string;line:number;source:str
 export type Snapshot = {status:Status;devices:Device[];restart_count:number;engine_ready:boolean;policy_error:string|null;logs:string[]};
 export type Workspace = {profiles:Entry[];settings:Settings;snapshot:Snapshot;warnings:string[];data_dir:string};
 export type ComponentKind = 'hidmaestro' | 'hidhide' | 'vigem' | 'usbip';
-export type RemovalMethod = 'direct' | 'windows';
+export type RemovalMethod = 'direct' | 'uninstaller' | 'driver' | 'windows';
 export type ComponentRemoval = {kind: ComponentKind; method: RemovalMethod};
-export type ComponentStatus = {supported?:boolean;uninstallMethods?:Partial<Record<ComponentKind, RemovalMethod>>;usbip?:{status:string;error:string|null};hidmaestro?:{status:string;error:string|null};hidhide:{status:string;error:string|null};vigem:{status:string;error:string|null};cliAvailable:boolean;controlAvailable:boolean;hidhideSession?:boolean;cloakEnabled:boolean;inverse:boolean;engineAllowed:boolean;enginePath:string;hiddenCount:number;managedCount:number;error:string|null;devices:{id:string;name:string;description:string;listed:boolean;managed:boolean;xinputAvailable:boolean;sharedFunctions:number}[]};
+export type ComponentStatus = {supported?:boolean;vigemPackages?:string[];bundledVersions?:Partial<Record<ComponentKind,string>>;uninstallMethods?:Partial<Record<ComponentKind, RemovalMethod>>;usbip?:{status:string;error:string|null};hidmaestro?:{status:string;error:string|null};hidhide:{status:string;error:string|null};vigem:{status:string;error:string|null};cliAvailable:boolean;controlAvailable:boolean;hidhideSession?:boolean;cloakEnabled:boolean;inverse:boolean;engineAllowed:boolean;enginePath:string;hiddenCount:number;managedCount:number;error:string|null;devices:{id:string;name:string;description:string;listed:boolean;managed:boolean;xinputAvailable:boolean;sharedFunctions:number}[]};
 export const buttonNames = ['south','east','west','north','back','guide','start','left_stick_click','right_stick_click','left_shoulder','right_shoulder','dpad_up','dpad_down','dpad_left','dpad_right','misc1','right_paddle1','left_paddle1','right_paddle2','left_paddle2','touchpad','misc2','misc3','misc4','misc5','misc6'] as const;
 export const labels:Record<string,string> = {south:'A / 南键',east:'B / 东键',west:'X / 西键',north:'Y / 北键',back:'View / 返回',guide:'主菜单',start:'Menu / 开始',left_stick_click:'左摇杆按下',right_stick_click:'右摇杆按下',left_shoulder:'LB / 左肩键',right_shoulder:'RB / 右肩键',dpad_up:'方向键 ↑',dpad_down:'方向键 ↓',dpad_left:'方向键 ←',dpad_right:'方向键 →',left_trigger:'LT / 左扳机',right_trigger:'RT / 右扳机',left_stick_up:'左摇杆 ↑',left_stick_down:'左摇杆 ↓',left_stick_left:'左摇杆 ←',left_stick_right:'左摇杆 →',right_stick_up:'右摇杆 ↑',right_stick_down:'右摇杆 ↓',right_stick_left:'右摇杆 ←',right_stick_right:'右摇杆 →',left_paddle1:'左扩展键 1',right_paddle1:'右扩展键 1',left_paddle2:'左扩展键 2',right_paddle2:'右扩展键 2',touchpad:'触摸板按下'};
 for(let n=1;n<=6;n++) labels['misc'+n]='扩展键 '+n;

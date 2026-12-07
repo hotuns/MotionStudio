@@ -4,6 +4,7 @@ use crate::engine::InputEvent;
 use crate::profile::BUTTONS;
 use crate::timing::SampleTime;
 use anyhow::{bail, Context, Result};
+pub use flexinput_devices::ControllerKind;
 use flexinput_devices::{
     raw::{RawDevice, RawEvent},
     sdl_backend::SdlBackend,

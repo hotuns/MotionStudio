@@ -27,7 +27,7 @@ export type ActionMappingsProps = {
   baseProfile?: Profile;
   layerId?: string;
   onEditBase?: () => void;
-  onOverviewSetting?: (tab:'motion'|'sticks') => void;
+  onOverviewSetting?: (tab:'motion'|'sticks'|'flick') => void;
   device?: Device | null;
   status?: Status;
   blocked: boolean;
@@ -144,7 +144,7 @@ export function ActionMappings({view, profile, baseProfile, layerId='', onEditBa
   }
   function openOverviewEntry(entry:OverviewEntry) {
     if(locked)return;
-    if(entry.kind==='setting') {onOverviewSetting?.(entry.setting==='gyro'?'motion':'sticks');return;}
+    if(entry.kind==='setting') {onOverviewSetting?.(entry.setting==='gyro'?'motion':entry.setting==='flick'?'flick':'sticks');return;}
     if(layerId&&!entry.layerId) {onEditBase?.();return;}
     if(entry.kind==='binding')edit(entry.index);
     else if(entry.kind==='gamepad')editGamepad(entry.value,entry.index);

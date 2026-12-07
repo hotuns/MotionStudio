@@ -67,6 +67,7 @@ impl PressHandoff {
             press.active &= self
                 .engine
                 .controls
+                .runner
                 .result
                 .sink_outputs
                 .get_pin(ACTIONS, &self.engine.action_pins[press.index].raw)

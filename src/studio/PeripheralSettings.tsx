@@ -57,7 +57,7 @@ export function FeedbackSettings({canProbe,profileId,profile,device,status,layer
    <p className={styles.hint}>把游戏原生 DualSense 触觉震动转给飞智八爪鱼 6 Pro 握把（支持有线和无线接收器）。</p>
    {config.audio_haptics_enabled && /APEX command 0xa1 timed out/i.test(runtime?.haptics?.error || (status?.state==='faulted' && status.message) || '') &&
     <p role="alert">读取八爪鱼配置槽超时。请关闭飞智空间站网页并退出 xHaptics Engine，再启动映射。若仍超时，请退出 Motion Studio，将手柄关机再开机，然后只打开 Motion Studio 重试。</p>}
-   <p className={styles.hint}>请先在「组件管理」安装 usbip-win2 驱动。游戏音频仍可输出到耳机或音箱。</p>
+   <p className={styles.hint}>请先在「组件管理」安装虚拟输出驱动。游戏音频仍可输出到耳机或音箱。</p>
    {config.audio_haptics_enabled&&<Range label="音圈触觉强度" settingPath="feedback.audio_haptics_gain" value={config.audio_haptics_gain} min={0} max={2} step={0.05} unit="×" onChange={v=>set('audio_haptics_gain',v)}/>}
    {runtime?.haptics&&<div role="status">
     <p>{runtime.haptics.error?'音圈输出异常':runtime.haptics.state==='streaming'?'音圈输出已建立':runtime.haptics.state==='starting'?'正在检查音圈接口':runtime.haptics.state==='paused'?'音圈输出已暂停':'音圈输出已停止'}</p>

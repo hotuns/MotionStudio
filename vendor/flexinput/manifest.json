@@ -185,10 +185,10 @@
     {
       "path": "crates/engine/src/eval/device_cal.rs",
       "upstreamSha256": "0a7f3810f3150c47012dc0ddaed26324b83af28015baf46272022727973e53fe",
-      "vendoredSha256": "9c3e98f350e852c3f950e7200f371567efb5b7377b82f54c2bb0dd1b0ffc8136",
+      "vendoredSha256": "7a7c7b49e5fa3284331381fd71225abe80844104b586ae4b966b5751c7b30c67",
       "modified": true,
       "upstreamGitBlob": "8a3d6a1010c1c89189865094f6300bdca6126034",
-      "patch": "Expose StickRebound and the existing trigger range function to the headless adapter. The upstream algorithms are unchanged."
+      "patch": "Expose StickRebound and the existing trigger range function to the headless adapter. The upstream algorithms are unchanged. Expose headless preview of radial calibration and deadzone for the selected thumb."
     },
     {
       "path": "crates/engine/src/eval/feedback.rs",
@@ -223,9 +223,9 @@
     {
       "path": "crates/engine/src/eval/modules/jsm/aim.rs",
       "upstreamSha256": "481997db60aea3944217a537c89f4a238225b59706912062d273def7851aa299",
-      "vendoredSha256": "c488faf06936a3f1f3a6b4b358806a27dc76b34f45813aca7cf2311066e5f7e0",
+      "vendoredSha256": "49599b43cd8094f6ad470ba5aedd11ccdae77a3597e69732312e80f5748fdf25",
       "modified": true,
-      "notes": "Headless gyro sample timing with the original per-sample math and filter order. Both Flick sites now call the shared original easing expression in eval/curves.rs. Reuse flick_time_scale at both existing time-exponent call sites without changing JSM timing behavior. Extract unchanged initial flick snapping and FLICK_ONLY rotation decision for shared JSM/RWS use. Expose sample_motion, sampled output ticks, independent gyro/stick resets and the cutoff preview. Both axes now consume the fresh sample interval in the shared mouse conversion. Accept the Studio activation gate on a fresh sample, mute the retained rate independently of sensor history, expose native Flick engagement for completed thumb input, and size the outer-ring smoother to the standalone 64 ms window. Share the unfiltered native projection with the game-angle calibration input. Expose the projected gyro input and a final camera-rate transform for timestamped custom filters before either output. Accept an optional post-filter speed-to-gain callback at the native sensitivity stage for custom Bézier acceleration. Optional screen-axis masks for smoothing, One Euro, cutoff, snap and brake. Both axes enabled by default. Expose the native stick mouse vector before the legacy gyro destination gate for independent Flick output."
+      "notes": "Headless gyro sample timing with the original per-sample math and filter order. Both Flick sites now call the shared original easing expression in eval/curves.rs. Reuse flick_time_scale at both existing time-exponent call sites without changing JSM timing behavior. Extract unchanged initial flick snapping and FLICK_ONLY rotation decision for shared JSM/RWS use. Expose sample_motion, sampled output ticks, independent gyro/stick resets and the cutoff preview. Both axes now consume the fresh sample interval in the shared mouse conversion. Accept the Studio activation gate on a fresh sample, mute the retained rate independently of sensor history, expose native Flick engagement for completed thumb input, and size the outer-ring smoother to the standalone 64 ms window. Share the unfiltered native projection with the game-angle calibration input. Expose the projected gyro input and a final camera-rate transform for timestamped custom filters before either output. Accept an optional post-filter speed-to-gain callback at the native sensitivity stage for custom Bézier acceleration. Optional screen-axis masks for smoothing, One Euro, cutoff, snap and brake. Both axes enabled by default. Expose the native stick mouse vector before the legacy gyro destination gate for independent Flick output. Share initial angle and virtual stick duration with the read-only preview. Optionally bound the native snap to a configurable half-sector."
     },
     {
       "path": "crates/engine/src/eval/modules/jsm/analog.rs",
@@ -530,10 +530,10 @@
     {
       "path": "crates/hidmaestro/src/deploy.rs",
       "upstreamSha256": "07977df5ec1aed2fbad78a2f80ea7e53d2f9e19d096c0a42bf45f57328ce29c6",
-      "vendoredSha256": "2e5e592721b6f8e17b39b235ac78cfc6e45f367677754cc241570cdbfd71b9aa",
+      "vendoredSha256": "3d0f073649e0bb11918c324f127b226c47cbfefe32e0243343c3128f67ac1313",
       "modified": true,
       "upstreamGitBlob": "b476d790fc6980b7ee21729d7407abf5a1a4db51",
-      "patch": "Motion Studio reconciliation key and protected staging prefix. No reinstall or trust-removal entry exposed."
+      "patch": "Motion Studio reconciliation key and protected staging prefix. No reinstall or trust-removal entry exposed. Expose the existing restricted StagingDir and system32 resolver to the component helper."
     },
     {
       "path": "crates/hidmaestro/src/descriptor.rs",
@@ -930,17 +930,17 @@
     {
       "path": "crates/virtual/Cargo.toml",
       "upstreamSha256": "a2aa3b9fbb05d6ee56e95318944bcb3e6268beae0506cf709ff364c3e23ade37",
-      "vendoredSha256": "303a64038f7fcedb3eac21657bcfcdad493016f258c429ad032d4f560ec3efff",
+      "vendoredSha256": "e22990591b5061c342b4c2ac645be4c35a36cf0a3303613247ee231fbf03d309",
       "upstreamGitBlob": "b2d417c904f5379c11cd76322d5ca37f7e1b664f",
       "modified": true,
-      "patch": "Headless dependencies for original native HID/GIP/ViGEm gamepads; optional upstream tests do not run by default. Windows display clock uses the upstream Windows APIs. Add the pinned flexinput-usbip dependency for composite DualSense output."
+      "patch": "Headless dependencies for original native HID/GIP/ViGEm gamepads; optional upstream tests do not run by default. Windows display clock uses the upstream Windows APIs. Add the pinned flexinput-usbip dependency for composite DualSense output. Remove the ViGEm client from the headless build."
     },
     {
       "path": "crates/virtual/src/headless.rs",
-      "vendoredSha256": "2a55cab7ac3621610146d3535b39d7fabec3bce1c286b2c0416099f84e1d1697",
+      "vendoredSha256": "14355ea1c9ef917d6b5c32558f48c56c87bf27868ab2a44d308e3c0114c94a62",
       "added": true,
       "modified": true,
-      "patch": "Headless lifecycle feedback_sequence metadata added with a default implementation; original virtual device source/feedback contract retained. Expose the upstream Windows display clock. Expose the extracted upstream I/O scheduling rules. Expose the pinned composite_device module through the existing headless entry."
+      "patch": "Headless lifecycle feedback_sequence metadata added with a default implementation; original virtual device source/feedback contract retained. Expose the upstream Windows display clock. Expose the extracted upstream I/O scheduling rules. Expose the pinned composite_device module through the existing headless entry. Retire the derived ViGEm device export."
     },
     {
       "path": "crates/virtual/src/io_schedule.rs",
@@ -995,8 +995,8 @@
       "upstreamSha256": "86c7c527bfdec8e149211fc82ffe6ae72b020947f66d2df78d6b7ce939b364b7",
       "upstreamGitBlob": "7b34287b2c480617eec78ccdfdc4350ed1027ab3",
       "modified": true,
-      "patch": "Retain original input/output encoding and decoding. Add feedback-command sequence metadata including native ping and timeout; pure offline test with input/output None. Shared-section upstream tests remain explicitly opt-in.",
-      "vendoredSha256": "8b8deadf483c2e2ab84d46b42caf1d5707672a4d783cf78f9650b7982a5dd1b1"
+      "patch": "Retain original input/output encoding and decoding. Add feedback-command sequence metadata including native ping and timeout; pure offline test with input/output None. Shared-section upstream tests remain explicitly opt-in. Stage DS4 samples, clear to normalized gravity and stamp the 16-bit sensor clock before the original shared-memory submission.",
+      "vendoredSha256": "1e2c5d6990604547df4a294ca39e32b439dbd7631822d4e28ad74d3fdd670f18"
     },
     {
       "path": "crates/virtual/src/sony_feedback.rs",
@@ -1032,23 +1032,16 @@
       "upstreamSha256": null,
       "modified": true,
       "derivedFrom": "crates/virtual/src/lib.rs::apply_pin (verbatim body; public headless entry)",
-      "vendoredSha256": "59dd4757f6fcb901b944ed828ce0f11160bdfdb9d4298b52f5c46f3ec2931295"
-    },
-    {
-      "path": "crates/virtual/src/native_gamepads.rs",
-      "upstreamSha256": null,
-      "modified": true,
-      "derivedFrom": "crates/virtual/src/windows.rs::instance_label, XRumble, VirtualXInput through VirtualDS4 and pure axis/button helpers; headless checked flush and player-index API exposure (see docs/flexinput-reuse.md)",
-      "vendoredSha256": "a772341d1393c2e58f6d141486313a15d9d1379d8f4b44968b7abc7c9711d0e3",
-      "patch": "Preserve original reports, target and notifications. Add command sequence counters captured atomically with polled values; existing fallible flush/player-index exposure retained. Offline tests never connect a driver. DS4 checked submit treats only Win32 259 as transient; Studio resubmits retained DS4 state at output cadence. Preserve immediate IOCTL errors and wait only on pending operations. Enable the reserved opt-in DS4 extended report with calibrated Sony axes, wrapping sensor timestamps, neutral priming and zero-gyro clearing. Ordinary reports preserve the cached sensor timestamp byte."
+      "vendoredSha256": "68b6427578fe608271294ec3aa419f077f5ceb087912267134eddd0a103b7511",
+      "patch": "Factor out shared calibrated Sony pin staging and wrapping clock support for DS4 and DualSense."
     },
     {
       "path": "crates/virtual/src/composite_device.rs",
       "upstreamSha256": "b300de0f0cf7a45f78f784b7ea2d4c84d8da29c2ae0bba6a859b581e61b351c8",
       "upstreamGitBlob": "b72a99f76296dd09d582e3240e159e860e6dc6eb",
-      "vendoredSha256": "30cc0958036b93b67112f35c9a17624f1c167adc39e4eaac7f2f8e10d08f2408",
+      "vendoredSha256": "e12a27c6c615830cda762b4900aca59b4da93d86d67a211f2a45febb5515392f",
       "modified": true,
-      "patch": "Add fallible attach_existing and raw PCM seam, host connection status and feedback command sequence. Disable automatic installation and global attachment sweeps. Gate original GUI-metadata tests behind upstream-output-tests. Stage calibrated DualSense IMU pins, stamp the per-sample 3 MHz USB clock, and submit ordered reports with pause/reset handling and queue-loss accounting. Add detached and loopback reader tests. Expose per-poll raw adaptive trigger updates and ordered grip mode commands for physical DualSense forwarding. Decode speaker diagnostic selection/start/stop from USB feature 0x80. Stage ordered two-finger touch with per-contact tracking IDs and advertise virtual USB connection status. Advance the input report sequence independently of IMU mode and repeat the last frame on idle ticks. Expose nonblocking HID input queue depth and wait diagnostics."
+      "patch": "Add fallible attach_existing and raw PCM seam, host connection status and feedback command sequence. Disable automatic installation and global attachment sweeps. Gate original GUI-metadata tests behind upstream-output-tests. Stage calibrated DualSense IMU pins, stamp the per-sample 3 MHz USB clock, and submit ordered reports with pause/reset handling and queue-loss accounting. Add detached and loopback reader tests. Expose per-poll raw adaptive trigger updates and ordered grip mode commands for physical DualSense forwarding. Decode speaker diagnostic selection/start/stop from USB feature 0x80. Stage ordered two-finger touch with per-contact tracking IDs and advertise virtual USB connection status. Advance the input report sequence independently of IMU mode and repeat the last frame on idle ticks. Expose nonblocking HID input queue depth and wait diagnostics. Share the calibrated Sony IMU pin staging and clock with the DS4 adapter without changing USB queue behavior."
     },
     {
       "path": "crates/usbip/src/audio.rs",

@@ -12,5 +12,11 @@
   "右摇杆游戏曲线补偿": "Right stick game curve compensation",
   "线性补偿": "Linearization",
   "如果游戏不支持线性摇杆响应，Motion Studio 可以根据你填入或测得的游戏曲线自动补偿，让视角转速尽量与摇杆推幅成正比。": "If the game has no linear stick response option, Motion Studio can automatically compensate using the curve you enter or measure, so turn speed stays roughly proportional to stick travel.",
-  "体感和快速转向输出到虚拟右摇杆时会使用下方的游戏曲线。打开此开关，实体摇杆也会在应用个人手感曲线后进行补偿。": "Gyro and Flick Stick use this game curve when targeting the virtual right stick. Turn this on to also compensate physical stick input after applying your personal response curve."
+  "应用到体感": "Apply to gyro",
+  "应用到右摇杆": "Apply to right stick",
+  "补偿输出到虚拟右摇杆的体感瞄准和快速转向。鼠标输出和传感器直通不受影响。": "Compensate gyro aiming and Flick Stick routed to the virtual right stick. Mouse output and sensor passthrough are unaffected.",
+  "实体摇杆映射到虚拟右摇杆时，先应用个人手感曲线，再补偿游戏曲线。": "For stick input mapped to the virtual right stick, apply your personal response curve first, then compensate for the game’s curve.",
+  "当前映射不使用线性补偿。下方曲线仍可编辑、校准和保存。": "Linearization is off for this mapping. You can still edit, calibrate and save the curve below.",
+  "线性补偿 体感瞄准 快速转向": "Linearization gyro aiming Flick Stick",
+  "线性补偿 矫正实体摇杆输出": "Linearization physical stick response"
 }

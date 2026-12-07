@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,9 +36,12 @@ for(const path of ['src-tauri/resources/SDL3.dll','vendor/sdl3/SDL3.lib']){
   if(!entry||statSync(file).size!==entry.size||sha(file)!==entry.sha256)throw new Error('Official SDL integrity check failed: '+path);
 }
 const drivers=JSON.parse(readFileSync(resolve(root,'src-tauri/drivers/manifest.json'),'utf8'));
-for(const entry of Object.values(drivers.installers)){
+if(readdirSync(resolve(root,'src-tauri/drivers')).some(name=>/\.exe$/i.test(name)&&name!==drivers.installers.hidhide.file))throw new Error('Unlisted driver installer');
+const expectedUsb=['usbip2_ude.inf','usbip2_ude.cat','usbip2_ude.sys','usbip2_filter.sys'].map(f=>'usbip/'+f).sort();
+if(Object.keys(drivers.installers).join()!=='hidhide'||drivers.usbip.files.map(e=>e.file).sort().join()!==expectedUsb.join())throw new Error('Unexpected driver payload list');
+for(const entry of [...Object.values(drivers.installers),...drivers.usbip.files]){
   const file=resolve(root,'src-tauri/drivers',entry.file);
   if(statSync(file).size!==entry.size||sha(file)!==entry.sha256)throw new Error('Driver installer integrity check failed: '+entry.file);
 }
 if(sha(resolve(root,'licenses/HIDMaestro-MIT.txt'))!==sha(resolve(vendorRoot,'crates/hidmaestro/driver/LICENSE')))throw new Error('HIDMaestro license is missing or changed');
-console.log('Verified '+manifest.files.length+' vendored files including HIDMaestro payloads, official SDL and '+Object.keys(drivers.installers).length+' official installers.');
+console.log('Verified '+manifest.files.length+' vendored files including HIDMaestro payloads, official SDL, HidHide and four signed-package USB/IP files.');

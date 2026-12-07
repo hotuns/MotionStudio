@@ -7,6 +7,7 @@ use motion_core::{
     motion_config::{MotionMode, Stick},
     profile::{GamepadTarget, Gyro, GyroOutput},
     protocol::{CalibrationButton, Command},
+    sdl::{ControllerKind, Device},
     storage::Language,
 };
 use std::sync::{Arc, Mutex};
@@ -22,10 +23,23 @@ use curve::{CurveDraft, CurvePhase, CurveView};
 pub const LABEL: &str = "game-calibration";
 const MAPPING_CHANGED: &str = "校准所用的映射已改变，请重新打开校准悬浮窗。";
 const IMU_CALIBRATION_UNAVAILABLE: &str = "传感器直通由游戏处理，无需校准游戏转角。";
-const PAD_BUTTONS: [CalibrationButton; 6] = [
+const PAD_BUTTONS: [CalibrationButton; 10] = [
     CalibrationButton::Measure, CalibrationButton::Apply, CalibrationButton::Less,
     CalibrationButton::More, CalibrationButton::Mode, CalibrationButton::Back,
+    CalibrationButton::Prev, CalibrationButton::Next, CalibrationButton::Laps, CalibrationButton::Reset,
 ];
+
+// Labels follow the physical input, even when the virtual output uses a different layout.
+fn pad_labels(device: Option<&Device>) -> [&'static str; PAD_BUTTONS.len()] {
+    use ControllerKind::*;
+    let kind = device.map(|d| ControllerKind::detect(&d.name, Some(d.vendor), Some(d.product)));
+    let [south, north, west, east, left, right] = match kind {
+        Some(DualSense | DualShock4) => ["×", "△", "□", "○", "L1", "R1"],
+        Some(SwitchPro | JoyCon2L | JoyCon2R) => ["B", "X", "Y", "A", "L", "R"],
+        _ => ["A", "Y", "X", "B", "LB", "RB"],
+    };
+    [south, north, "十字键 ←", "十字键 →", west, east, "十字键 ↑", "十字键 ↓", left, right]
+}
 
 #[derive(Clone, Default)]
 pub struct CalibrationWindow {
@@ -119,6 +133,7 @@ impl Session {
     fn reserve_buttons(&self, state: &AppState, revision: u64, active: bool) -> Result<(), String> {
         state.client.request(Command::SetCalibrationControls {
             session_id: self.id, expected_revision: revision, active,
+            curve: self.curve.is_some() && self.saved.is_none(),
         })
     }
 
@@ -156,6 +171,7 @@ impl Session {
         };
         CalibrationView {
             id: self.id,
+            pad_labels: pad_labels(snapshot.status.device.as_ref()),
             blocked,
             profile_name: self.profile_name.clone(),
             output: self.output,
@@ -216,6 +232,7 @@ impl Session {
 
 struct CalibrationView {
     id: Uuid,
+    pad_labels: [&'static str; PAD_BUTTONS.len()],
     profile_name: String,
     output: GyroOutput,
     stick: Stick,
@@ -226,7 +243,7 @@ struct CalibrationView {
     measurement_error: Option<String>,
     result: Option<GameAngleMeasurement>,
     saved: Option<Saved>,
-    pad_actions: [Option<CalibrationAction>; 6],
+    pad_actions: [Option<CalibrationAction>; PAD_BUTTONS.len()],
     action_error: Option<String>,
     manual: bool,
     manual_available: bool,
@@ -289,7 +306,7 @@ pub async fn open_calibration_window(
         let snapshot = owner.client.snapshot.lock().map_err(text)?;
         if curve_mode && (entry.profile.virtual_gamepad == GamepadTarget::None ||
             !snapshot.status.output_gamepad.as_ref().is_some_and(|pad| pad.connected && pad.target == entry.profile.virtual_gamepad)) {
-            return Err("请先启用虚拟手柄输出并启动映射，再测量游戏曲线。".into());
+            return Err("请先启用虚拟手柄输出并启动映射，再校准游戏曲线。".into());
         }
         let language = owner.settings.lock().map_err(text)?.language;
         let session = Session {
@@ -311,7 +328,7 @@ pub async fn open_calibration_window(
                 && snapshot.status.device.as_ref().is_some_and(|d| d.gyro),
             original_scale: scale,
             draft_scale: scale,
-            curve: curve_mode.then(|| CurveDraft::new(gyro.right_stick_curve.clone())),
+            curve: curve_mode.then(|| CurveDraft::new(gyro)),
             result: None,
             saved: None,
             action_error: None,
@@ -334,8 +351,8 @@ pub async fn open_calibration_window(
     .await?;
 
     let title = match (language, curve_mode) {
-        (Language::En, true) => "Motion Studio · Game stick curve",
-        (_, true) => "Motion Studio · 游戏摇杆曲线测量",
+        (Language::En, true) => "Motion Studio · In-game curve calibration",
+        (_, true) => "Motion Studio · 游戏内曲线校准",
         (Language::En, false) => "Motion Studio · Game angle calibration",
         (_, false) => "Motion Studio · 游戏内转角校准",
     };
@@ -421,10 +438,15 @@ fn close_session(state: &AppState, id: Uuid) {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CalibrationAction {
-    CurveStart,
-    CurveMark,
+    CurveStart { push: u64 },
     CurveCancel,
-    CurveZero,
+    CurveShort,
+    CurveOver,
+    CurveConfirm,
+    CurveReset,
+    CurveAlign,
+    CurveReview,
+    CurveReturn,
     CurveLaps,
     CurvePrev,
     CurveNext,
@@ -507,8 +529,10 @@ fn perform_action(
             }
         }
         match action {
-            CalibrationAction::CurveStart | CalibrationAction::CurveMark | CalibrationAction::CurveCancel
-            | CalibrationAction::CurveZero | CalibrationAction::CurveLaps
+            CalibrationAction::CurveStart { .. } | CalibrationAction::CurveCancel
+            | CalibrationAction::CurveShort | CalibrationAction::CurveOver | CalibrationAction::CurveConfirm
+            | CalibrationAction::CurveAlign | CalibrationAction::CurveReview | CalibrationAction::CurveReturn
+            | CalibrationAction::CurveReset | CalibrationAction::CurveLaps
             | CalibrationAction::CurvePrev | CalibrationAction::CurveNext => {
                 session.ready(snapshot)?;
                 if session.saved.is_some() { return Err(MAPPING_CHANGED.into()); }
@@ -615,7 +639,7 @@ fn perform_action(
                 session.ready(snapshot)?;
                 let mut entry = state.store.load(&session.profile_id).map_err(text)?;
                 if let Some(curve) = &session.curve {
-                    if session.saved.is_some() || entry.profile.gyro.right_stick_curve.as_ref() != curve.original.as_deref() {
+                    if session.saved.is_some() || !curve.unchanged(&entry.profile.gyro) {
                         return Err(MAPPING_CHANGED.into());
                     }
                     entry.profile.gyro.right_stick_curve = Some(curve.fitted()?);
@@ -784,6 +808,12 @@ mod tests {
             buttons: vec![],
             open_error: None,
         });
+        assert_eq!(session.view(&snapshot).pad_labels[0], "A");
+        let mut pad = snapshot.status.device.clone().unwrap();
+        (pad.vendor, pad.product) = (0x054c, 0x0ce6);
+        assert_eq!(pad_labels(Some(&pad)), ["×", "△", "十字键 ←", "十字键 →", "□", "○", "十字键 ↑", "十字键 ↓", "L1", "R1"]);
+        (pad.vendor, pad.product) = (0x057e, 0x2009);
+        assert_eq!(&pad_labels(Some(&pad))[..2], &["B", "X"]);
         assert!(
             matches!(session.pad_action(&snapshot, CalibrationButton::Measure), Some(CalibrationAction::Start { axis }) if axis == "yaw")
         );

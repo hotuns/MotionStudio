@@ -1,5 +1,5 @@
 //! FlexInput's VirtualDevice/pin contract over Studio-owned output transports.
-//! SendInput compatibility and HID lifetime ownership remain explicit adapters.
+//! The HID helper owns device lifetime and neutral release reports.
 use crate::{
     engine::{ImuState, PadState},
     output::{MouseTracePoint, OutputStats, Sink},

@@ -1,21 +1,71 @@
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {ActionMappings, type ActionMappingsProps} from './ActionMappings';
-import {profileUsesSensorOutput,setGamepadTarget} from '../sensor-passthrough';
+import {isSensorOutput,profileUsesSensorOutput,setGamepadTarget} from '../sensor-passthrough';
 import {FeedbackSettings, TouchpadSettings} from './PeripheralSettings';
-import type {GamepadTarget,ProfileLayer} from '../types';
+import type {GamepadTarget,Profile,ProfileLayer} from '../types';
 import {GameCurveCompensation} from './GameCurveCompensation';
 import {flickOutput} from '../motion-presets';
+import {hasGameCurveCorrection} from '../stick-response';
 import {StickInputSettings} from './ControllerInputSettings';
 import {StickSettings} from './StickSettings';
+import {FlickStickSettings,flickModeLabel} from './FlickStickSettings';
 import {TriggerSettings} from './TriggerSettings';
 import {gameTabs, type GameTab} from './game-tabs';
 import styles from './GameProfilesPage.module.css';
 import {StudioIcon} from './StudioIcon';
-import {MotionOutputSettings} from './AdvancedMotion';
 import {MotionSettings, type MotionSettingsInputs} from './MotionSettings';
 import {SettingContext,settingStyles} from './SettingLayout';
 import type {SettingRequest} from './settings-catalog';
 import {t} from '../i18n';
+
+function RelatedSettings({profile,tab,onTab}:{profile:Profile;tab:GameTab;onTab:(tab:GameTab)=>void}) {
+  if(tab!=='motion'&&tab!=='flick'&&tab!=='sticks')return null;
+  const g=profile.gyro, f=g.motion.flick, curve=g.right_stick_curve;
+  const sensor=isSensorOutput(g.output);
+  const active=f.enabled||f.stick_aim;
+  const available=active&&!sensor&&(g.enabled||f.standalone);
+  const sameThumb=available&&profile.stick_mouse.enabled&&profile.stick_mouse.stick===f.stick;
+  const mixed=available&&g.enabled&&g.motion.mode==='pointer'&&flickOutput(g)!==g.output;
+  const correction=profile.virtual_gamepad!=='none'&&hasGameCurveCorrection(g);
+  const thumbComp=tab==='sticks'&&correction&&curve?.linearize_stick;
+  const aimComp=correction&&curve?.linearize_gyro!==false&&(
+    (tab==='motion'&&g.enabled&&g.output==='right_stick'&&g.motion.mode==='pointer')||
+    (tab==='flick'&&available&&flickOutput(g)==='right_stick'));
+  const source=tab==='sticks'&&active;
+  const gated=tab==='flick'&&active&&!sensor&&!available;
+  const passthrough=tab==='motion'&&sensor&&active;
+  const split=mixed&&(tab==='motion'||tab==='flick');
+  const overlap=sameThumb&&(tab==='sticks'||tab==='flick');
+  const rotationConflict=active&&g.motion.mode==='stick_rotation'&&g.motion.rotation.stick===f.stick&&(tab==='motion'||tab==='flick');
+  if(!(source||gated||passthrough||split||overlap||aimComp||thumbComp||rotationConflict))return null;
+  return <aside className={styles.links}>
+    {rotationConflict&&<div data-warning="true">
+      <span>体感旋转与快速转向不能使用同一根摇杆。请为其中一项选择另一根摇杆。</span>
+      <button type="button" className="ghost-btn" onClick={()=>onTab(tab==='motion'?'flick':'motion')}>{tab==='motion'?'前往快速转向':'前往体感设置'}</button>
+    </div>}
+    {source&&<div>
+      <span>{f.stick==='left'?'左摇杆':'右摇杆'} · {flickModeLabel(f)} · {!available?'当前停用':f.suppress==='full'?'使用时屏蔽原始输出':f.suppress==='deadzone'&&f.enabled?'只屏蔽外圈':'保留原始输出'}</span>
+      <button type="button" className="ghost-btn" onClick={()=>onTab('flick')}>前往快速转向</button>
+    </div>}
+    {overlap&&<div data-warning="true">
+      <span>{f.suppress==='full'?'同一摇杆还启用了摇杆鼠标，快速转向生效时会暂停摇杆鼠标。':'同一摇杆还启用了摇杆鼠标，请检查两种输出是否会重叠。'}</span>
+      {tab==='flick'&&<button type="button" className="ghost-btn" onClick={()=>onTab('sticks')}>前往摇杆设置</button>}
+    </div>}
+    {gated&&<div data-warning="true"><span>体感已关闭。请开启体感，或在启用条件中选择「关闭体感时也启用」。</span>
+      <button type="button" className="ghost-btn" onClick={()=>onTab('motion')}>前往体感设置</button>
+    </div>}
+    {passthrough&&<div><span>传感器直通期间停用快速转向，已保留原设置。</span>
+      <button type="button" className="ghost-btn" onClick={()=>onTab('flick')}>前往快速转向</button>
+    </div>}
+    {split&&<div>
+      <span>{g.output==='mouse'?'体感输出鼠标，快速转向输出虚拟右摇杆。':'体感输出虚拟右摇杆，快速转向输出鼠标。'}请确认游戏支持混合输入，并分别校准。</span>
+      <button type="button" className="ghost-btn" onClick={()=>onTab(tab==='motion'?'flick':'motion')}>{tab==='motion'?'前往快速转向':'前往体感设置'}</button>
+    </div>}
+    {(thumbComp||aimComp)&&<div><span>{thumbComp?'映射到虚拟右摇杆时会应用游戏曲线补偿。':'当前右摇杆输出已应用游戏曲线补偿。'}</span>
+      <button type="button" className="ghost-btn" onClick={()=>onTab('compensation')}>前往线性补偿</button>
+    </div>}
+  </aside>;
+}
 
 type Props = Omit<ActionMappingsProps, 'view' | 'touchOnly' | 'onClearTouch'> & {
   profileId: string;
@@ -26,11 +76,10 @@ type Props = Omit<ActionMappingsProps, 'view' | 'touchOnly' | 'onClearTouch'> & 
   editingLayer?: ProfileLayer;
   settingRequest?: SettingRequest;
   onRestoreSetting: (paths: string[]) => void;
-  vigemGamepad: boolean;
   canMeasure: boolean;
   onOpenCalibration: () => void;
   onFlickCalibration: () => void;
-  onMeasureCurve?: () => void;
+  onCalibrateCurve?: () => void;
   measuring: boolean;
   onTab: (tab: GameTab) => void;
   onEditBase: () => void;
@@ -46,7 +95,7 @@ export function GameProfilesPage(props: Props) {
   const measuring = props.measuring;
   const virtual = profile.virtual_gamepad !== 'none';
   const flick = profile.gyro.motion.flick;
-  const conflicts = !virtual && ((profile.gyro.enabled && profile.gyro.output==='right_stick')
+  const conflicts = !virtual && !isSensorOutput(profile.gyro.output) && ((profile.gyro.enabled && profile.gyro.output==='right_stick')
     || ((profile.gyro.enabled || flick.standalone) && (flick.enabled || flick.stick_aim) && flickOutput(profile.gyro)==='right_stick'));
   const base = props.baseProfile ?? profile;
   const sensorsRequired = profileUsesSensorOutput(base);
@@ -65,11 +114,13 @@ export function GameProfilesPage(props: Props) {
         const section=sections.find(el=>el.dataset.settingSection===request.section);
         const candidates=Array.from(page.querySelectorAll<HTMLElement>('[data-setting-path]'))
           .filter(el=>el.dataset.settingPath?.split(' ').includes(request.path));
-        const field=candidates.find(el=>section?.contains(el)&&el.dataset.settingPath===request.path)
+        const field=candidates.find(el=>section?.contains(el)&&el.dataset.settingLabel===request.label)
+          ??candidates.find(el=>section?.contains(el)&&el.dataset.settingPath===request.path)
+          ??candidates.find(el=>section?.contains(el)&&el.querySelector('button[aria-pressed="true"]'))
           ??candidates.find(el=>section?.contains(el))
           ??candidates.find(el=>el.dataset.settingPath===request.path)??candidates[0];
         const fallback = ({
-          motion:'motion-main', sticks:'stick-deadzone', triggers:'trigger-stages', compensation:'game-linear-compensation',
+          motion:'motion-main', sticks:'stick-deadzone', flick:'flick-main', triggers:'trigger-stages', compensation:'game-linear-compensation',
           touch:'touch-general', feedback:'feedback-general', actions:undefined, gameActions:undefined,
         })[tab];
         const target=field??section??sections.find(el=>el.dataset.settingSection===fallback);
@@ -107,6 +158,21 @@ export function GameProfilesPage(props: Props) {
     return () => observer.disconnect();
   }, []);
 
+  useLayoutEffect(()=>{
+    const current=navigationRef.current?.querySelector<HTMLElement>('nav [aria-current="page"]');
+    const list=current?.parentElement;
+    if(!list||!current)return;
+    const reveal=()=>{
+      const bounds=list.getBoundingClientRect(), button=current.getBoundingClientRect();
+      if(button.left<bounds.left)list.scrollLeft+=button.left-bounds.left;
+      if(button.right>bounds.right)list.scrollLeft+=button.right-bounds.right;
+    };
+    reveal();
+    const observer=new ResizeObserver(reveal);
+    observer.observe(list);
+    return ()=>observer.disconnect();
+  },[tab]);
+
   const selectTab = (next: GameTab) => {
     setTouchOnly(false);
     onTab(next);
@@ -137,7 +203,7 @@ export function GameProfilesPage(props: Props) {
           }}>
           <option value="none" disabled={sensorsRequired}>键盘与鼠标</option>
           <option value="xbox_360" disabled={sensorsRequired}>虚拟 Xbox 360</option>
-          <option value="dualshock_4" disabled={sensorsRequired&&!props.vigemGamepad}>虚拟 DualShock 4（PS4）</option>
+          <option value="dualshock_4">虚拟 DualShock 4（PS4）</option>
           <option value="dualsense">虚拟 DualSense（PS5）</option>
         </select>
       </section>
@@ -145,8 +211,10 @@ export function GameProfilesPage(props: Props) {
     {tab==='actions'&&<p className={styles.profileContext}>{virtual ? '点击手柄按键即可改键，也可以一键填入标准手柄布局。' : '把手柄按键映射成游戏里的键盘或鼠标操作。'}</p>}
     {searchHint&&<div className={settingStyles.shared}><p className={settingStyles.notice} role="status">{searchHint}</p>
       <button type="button" className="ghost-btn" onClick={()=>setSearchHint(null)}>关闭提示</button></div>}
-    {measuring&&<div className={settingStyles.shared}><p className={settingStyles.notice}>正在游戏里测曲线，完成后再回来编辑。</p>
-      <button type="button" className="secondary-btn" onClick={props.onOpenCalibration}>返回校准悬浮窗</button></div>}
+    {measuring&&<div className={settingStyles.shared}>{status?.curve_probe?.phase==='returning'
+      ? <p className={settingStyles.notice}>请松开右摇杆，回中后恢复映射。</p>
+      : <><p className={settingStyles.notice}>正在进行游戏内校准，结束后可继续编辑。</p>
+        <button type="button" className="secondary-btn" onClick={props.onOpenCalibration}>返回校准悬浮窗</button></>}</div>}
     {conflicts && <div className={styles.warning}>体感或快速转向使用了虚拟右摇杆。请在上方选择虚拟手柄，或将对应的输出改为鼠标。</div>}
     <div key={props.editingLayerKey} data-pad-zone="game-panel" className={styles.tabPanel}>
       {tab==='actions' || tab==='gameActions' ? <ActionMappings view={tab} profileId={props.profileId} profile={profile} baseProfile={props.baseProfile} layerId={props.editingLayerKey}
@@ -154,13 +222,14 @@ export function GameProfilesPage(props: Props) {
         capture={capture} onCapture={props.onCapture} onCancelCapture={props.onCancelCapture} onAssignEscape={props.onAssignEscape}
         onUpdate={onUpdate} onEdit={props.onEdit} onBatch={props.onBatch} touchOnly={touchOnly} onClearTouch={()=>setTouchOnly(false)}/> :
         <fieldset className="studio-content" disabled={blocked || !!capture || measuring}>
+          <RelatedSettings profile={profile} tab={tab} onTab={selectTab}/>
           {tab==='sticks' && <StickInputSettings profile={profile} update={onUpdate}
             axes={status?.device && status.device.path===device?.path ? status.axes : undefined}/>}
-          {tab==='sticks' && <StickSettings profile={profile} update={onUpdate} canMeasure={props.canMeasure} onFlickCalibration={props.onFlickCalibration}/>}
-          {tab==='sticks'&&<MotionOutputSettings profile={profile} update={onUpdate}
-            vigemGamepad={props.vigemGamepad} tab="sticks"
-            canMeasure={props.canMeasure} onOpenCalibration={props.onOpenCalibration}/>}
-          {tab==='compensation' && <GameCurveCompensation profile={profile} update={onUpdate} onMeasureCurve={props.onMeasureCurve}/>}
+          {tab==='sticks' && <StickSettings profile={profile} update={onUpdate} onMappings={()=>selectTab('actions')}/>}
+          {tab==='flick' && <FlickStickSettings key={props.profileId+':'+(device?.path??'')} profile={profile} update={onUpdate} onTab={selectTab}
+            axes={status?.device&&status.device.path===device?.path?status.axes:undefined}
+            canMeasure={props.canMeasure} onFlickCalibration={props.onFlickCalibration}/>}
+          {tab==='compensation' && <GameCurveCompensation profile={profile} update={onUpdate} onCalibrateCurve={props.onCalibrateCurve}/>}
           {tab==='triggers' && <TriggerSettings profile={profile} layerMode={layerMode} update={onUpdate} onEditBase={props.onEditBase}/>}
           {tab==='feedback' && <section className="app-card" data-setting-section="feedback-general">
             <h2>震动与灯光</h2>
@@ -176,7 +245,7 @@ export function GameProfilesPage(props: Props) {
             {profile.virtual_gamepad==='dualshock_4' && <p className={styles.hint}>虚拟 DualShock 4 的触摸板按键可在动作映射中绑定。</p>}
           </section>}
           {tab==='motion' && <MotionSettings {...props.motion} profile={profile} profileId={props.profileId} update={onUpdate}
-            vigemGamepad={props.vigemGamepad} canMeasure={props.canMeasure} onOpenCalibration={props.onOpenCalibration}/>}
+            canMeasure={props.canMeasure} onOpenCalibration={props.onOpenCalibration}/>}
         </fieldset>}
     </div>
   </div></SettingContext.Provider>;

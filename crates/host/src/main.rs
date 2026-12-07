@@ -1,6 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "console")]
 mod calibration;
-mod guardian;
 mod io_clock;
 mod runtime;
 
@@ -22,8 +21,6 @@ fn main() {
             motion_core::visibility::run_helper(args[2].parse()?, &args[3])?;
             Ok(())
         })()
-    } else if args.iter().any(|a| a == "--guardian") {
-        guardian::run()
     } else {
         let dll = args
             .windows(2)
@@ -41,7 +38,7 @@ fn main() {
         } else {
             std::panic::catch_unwind(|| runtime::run(&dll)).unwrap_or_else(|_| {
                 Err(anyhow::anyhow!(
-                    "Engine panicked; output guardian will release held keys"
+                    "Engine panicked; HID helper will release held keys"
                 ))
             })
         }

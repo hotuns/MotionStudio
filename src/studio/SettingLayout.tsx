@@ -20,7 +20,7 @@ export function SettingField({label, path, children, disabled = false, inheritan
   const candidate = path ?? settingForLabel(label)?.path;
   const paths = typeof candidate === 'string' ? [candidate] : candidate ?? [];
   const overridden = context?.layer && paths.some(path=>layerSettingOverridden(context.layer!,path));
-  return <div className={styles.field} data-setting-path={paths.join(' ') || undefined}>
+  return <div className={styles.field} data-setting-path={paths.join(' ') || undefined} data-setting-label={label}>
     {children}
     {inheritance && context?.layer && paths.length > 0 && <div className={styles.inheritance}>
       <span data-overridden={!!overridden}>{overridden ? '本层覆盖' : '继承基础层'}</span>

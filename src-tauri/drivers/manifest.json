@@ -11,28 +11,38 @@
       "sourceUrl": "https://api.github.com/repos/nefarius/HidHide/zipball/v1.5.230.0",
       "license": "MIT",
       "licenseFile": "HidHide-LICENSE.txt"
-    },
-    "vigem": {
-      "file": "ViGEmBus_1.22.0_x64_x86_arm64.exe",
-      "version": "1.22.0",
-      "sha256": "89220a7865076b342892f98865f3499fb7c4cfd673159e89d352c360fd014c6a",
-      "size": 6278576,
-      "url": "https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe",
-      "releaseUrl": "https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0",
-      "sourceUrl": "https://api.github.com/repos/nefarius/ViGEmBus/zipball/v1.22.0",
-      "license": "BSD-3-Clause",
-      "licenseFile": "ViGEmBus-LICENSE.txt"
-    },
-    "usbip": {
-      "file": "USBip-0.9.8.1-x64.exe",
-      "version": "0.9.8.1",
-      "sha256": "38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a",
-      "size": 26083632,
-      "url": "https://github.com/vadimgrn/usbip-win2/releases/download/v.0.9.8.1/USBip-0.9.8.1-x64.exe",
-      "releaseUrl": "https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1",
-      "sourceUrl": "https://api.github.com/repos/vadimgrn/usbip-win2/zipball/v.0.9.8.1",
-      "license": "BSD-2-Clause",
-      "licenseFile": "USBip-LICENSE.txt"
     }
+  },
+  "usbip": {
+    "version": "0.9.8.1",
+    "url": "https://github.com/vadimgrn/usbip-win2/releases/download/v.0.9.8.1/USBip-0.9.8.1-x64.exe",
+    "releaseUrl": "https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1",
+    "sourceUrl": "https://api.github.com/repos/vadimgrn/usbip-win2/zipball/v.0.9.8.1",
+    "license": "BSD-2-Clause",
+    "licenseFile": "USBip-LICENSE.txt",
+    "sourceFile": "USBip-0.9.8.1-x64.exe",
+    "sourceSha256": "38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a",
+    "files": [
+      {
+        "file": "usbip/usbip2_ude.inf",
+        "sha256": "1ae9e8dc497929de1a6be1291ae1dca6a19e7fd6c0351e8c266f65dd91f15073",
+        "size": 2964
+      },
+      {
+        "file": "usbip/usbip2_ude.sys",
+        "sha256": "abd4fc43dce40e027e4acc884cbfe92433e026206f6565c5ee5284a39441169a",
+        "size": 157200
+      },
+      {
+        "file": "usbip/usbip2_ude.cat",
+        "sha256": "84dd6cc5985857adf1514a9ee202210ff3ee1384c9be40fd49d6810e23e25f3a",
+        "size": 11404
+      },
+      {
+        "file": "usbip/usbip2_filter.sys",
+        "sha256": "b93a5fc3c23d56f9b49634742374e32f269e53f764caa2d5fcb43e3259f7eced",
+        "size": 61928
+      }
+    ]
   }
 }

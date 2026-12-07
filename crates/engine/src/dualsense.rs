@@ -85,7 +85,7 @@ pub fn probe() -> Result<()> {
     );
     ensure!(
         host_controller_available(),
-        "虚拟 DualSense 需要 usbip-win2 虚拟 USB 主控制器，请在「设置与组件」检查组件。"
+        "虚拟 DualSense 需要 USB/IP 虚拟主控制器，请在「组件管理 → 虚拟输出驱动」检查驱动详情。"
     );
     Ok(())
 }

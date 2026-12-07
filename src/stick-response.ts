@@ -52,6 +52,13 @@ function powerKnots(gyro: Gyro): StickResponsePoint[] {
   return points;
 }
 
+export function hasGameCurveCorrection(gyro: Gyro): boolean {
+  const curve=gyro.right_stick_curve;
+  if(!curve?.enabled)return powerKnots(gyro)!==linearStickResponse;
+  if(curve.model==='bezier')return !!curve.bezier_points?.some(([x,y])=>Math.abs(x-y)>1e-6);
+  return !!curve.points?.some(([x,y,power=1])=>x!==y||power!==1);
+}
+
 export function selectStickResponse(gyro: Gyro, mode: 'power' | CurveModel) {
   const saved=gyro.right_stick_curve;
   const curve={...saved, enabled:mode!=='power'};

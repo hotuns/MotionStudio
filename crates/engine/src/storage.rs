@@ -26,6 +26,13 @@ pub enum SwitchTarget {
     Restore,
     Profile(String),
 }
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetiredKeyboardBackend { Legacy, HidMaestro }
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetiredGamepadBackend { Vigem, HidMaestro, UsbIp }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -37,8 +44,12 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub games: Vec<crate::game_library::Game>,
     pub device_path: String,
-    pub output_backend: crate::output::OutputBackend,
-    pub gamepad_backend: crate::output::GamepadBackend,
+    // Pre-v39 settings stored backend preferences. Consume them once without
+    // changing the user's game profiles. Neither selector affects output.
+    #[serde(rename = "output_backend", skip_serializing)]
+    pub obsolete_output_backend: Option<RetiredKeyboardBackend>,
+    #[serde(rename = "gamepad_backend", skip_serializing)]
+    pub obsolete_gamepad_backend: Option<RetiredGamepadBackend>,
     pub mouse_display_sync: bool,
     pub io_rates: crate::timing::IoRates,
     pub auto_hide: bool,
@@ -73,8 +84,8 @@ impl Default for Settings {
             device_profiles: BTreeMap::new(),
             games: Vec::new(),
             device_path: String::new(),
-            output_backend: Default::default(),
-            gamepad_backend: Default::default(),
+            obsolete_output_backend: None,
+            obsolete_gamepad_backend: None,
             mouse_display_sync: false,
             io_rates: Default::default(),
             auto_hide: true,
@@ -339,6 +350,12 @@ impl Store {
         };
         settings.validate()?;
         self.reconcile_game_files(&mut settings)?;
+        // The regular atomic settings writer keeps the old file as a backup.
+        if settings.obsolete_output_backend.is_some() || settings.obsolete_gamepad_backend.is_some() {
+            settings.obsolete_output_backend = None;
+            settings.obsolete_gamepad_backend = None;
+            self.save_settings(&settings)?;
+        }
         Ok(settings)
     }
     // A user can remove a TOML on disk, or restore settings from before a

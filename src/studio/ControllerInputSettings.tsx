@@ -81,11 +81,11 @@ export function StickReboundSettings({profile,update}:Props) {
   </SettingSection>;
 }
 
-export function StickDirectionSettings({profile,update}:Props) {
+export function StickDirectionSettings({profile,update,onMappings}:Props & {onMappings:()=>void}) {
   const c=inputConfig(profile);
   const directionId=useId();
   const defaultOverlap=Number((90-2*Math.atan(native.stick_direction_ratio)*180/Math.PI).toFixed(2));
-  return <SettingSection id="stick-directions" title="摇杆方向映射" summary="按轴阈值或八向重叠">
+  return <SettingSection id="stick-directions" title="方向判定" summary="按轴阈值或八向重叠">
     <div className={settingStyles.fieldGrid}>
       {(['lstick_directions','rstick_directions'] as const).map((key,index)=>{
         const overlapKey=index===0?'lstick_overlap_degrees':'rstick_overlap_degrees';
@@ -113,6 +113,7 @@ export function StickDirectionSettings({profile,update}:Props) {
     </div>
     <p className={styles.hint}>八向重叠：斜推可同时按住两个方向键（如 W+D，适合移动）；按轴阈值：水平和垂直各自达到阈值才触发。</p>
     {(c.lstick_directions==='eight_way'||c.rstick_directions==='eight_way')&&<p className={styles.hint}>重叠角度越大，越容易斜向同时按住两键。0° 只触发单方向，默认约 36.87°。</p>}
+    <button type="button" className="ghost-btn" onClick={onMappings}>前往按键映射</button>
   </SettingSection>;
 }
 

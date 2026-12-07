@@ -93,6 +93,4 @@ mod sony_feedback;
 #[cfg(windows)]
 pub mod hidmaestro_device;
 #[cfg(windows)]
-pub mod native_gamepads;
-#[cfg(windows)]
 pub mod composite_device;

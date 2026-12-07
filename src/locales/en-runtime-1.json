@@ -32,7 +32,7 @@
   "HIDMaestro 驱动 INF 缺失": "The HIDMaestro driver INF is missing",
   "无法读取 HIDMaestro 驱动版本": "Could not read the HIDMaestro driver version",
   "HIDMaestro 驱动版本不匹配（需要 {0}，检测到 {1}）；请使用对应版本，避免影响其他应用": "HIDMaestro driver version mismatch (required {0}, detected {1}). Use the matching version to avoid affecting other apps.",
-  "请先到「设置与组件」安装 HIDMaestro 输出驱动": "Install the HIDMaestro output driver in Settings and components first",
+  "请先到「组件管理」安装虚拟输入驱动 HIDMaestro": "Install the HIDMaestro virtual input driver in Component management first.",
   "HIDMaestro 输出辅助进程已停止，请重新开始映射": "The HIDMaestro output helper has stopped. Start mapping again.",
   "HIDMaestro 输出已断开，映射已停止": "HIDMaestro output disconnected; mapping stopped",
   "HIDMaestro 输出辅助进程心跳超时": "The HIDMaestro output helper heartbeat timed out",

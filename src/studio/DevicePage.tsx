@@ -7,13 +7,15 @@ import { StudioIcon } from './StudioIcon';
 import styles from './DevicePage.module.css';
 import motionStyles from './MotionControls.module.css';
 
-export default function DevicePage({ snapshot, devicePath, device, active, busy, canObserve, calibration, revealCalibration, onSelect, onObserve, onStop, onScan, onSettings }: {
+export default function DevicePage({ snapshot, devicePath, device, active, busy, canObserve, canSelect, canScan, calibration, revealCalibration, onSelect, onObserve, onStop, onScan, onSettings }: {
   snapshot: Snapshot | null;
   devicePath: string;
   device?: Device | null;
   active: boolean;
   busy: boolean;
   canObserve: boolean;
+  canSelect: boolean;
+  canScan: boolean;
   calibration?: ReactNode;
   revealCalibration: boolean;
   onSelect: (path: string) => void;
@@ -55,7 +57,6 @@ export default function DevicePage({ snapshot, devicePath, device, active, busy,
   const pressed = buttonNames.filter((_, index) => status?.buttons[index]);
   const extended = buttonNames.slice(15).filter(button => device?.buttons.includes(button));
   const stats = status?.stats;
-  const canScan = snapshot?.engine_ready && !active && !busy;
   const processed = status?.processed_axes;
   const mapping = !!latest?.emitting || !!latest?.output_backend;
   const stopLabel = latest?.state === 'preparing_output' ? '取消启动' : latest?.state === 'waiting' ? '取消等待'
@@ -67,8 +68,8 @@ export default function DevicePage({ snapshot, devicePath, device, active, busy,
     <section className={styles.connection} aria-label="连接状态">
       <div className="studio-device-controls">
         <label className="studio-field">映射使用的手柄
-          <select value={devicePath} disabled={active || busy} onChange={event => onSelect(event.target.value)}>
-            <option value="">选择手柄接口</option>
+          <select value={devicePath} disabled={!canSelect} onChange={event => onSelect(event.target.value)}>
+            <option value="" disabled={active || latest?.ui_navigation}>选择手柄接口</option>
             {devicePath && !devices.some(entry => entry.path === devicePath) &&
               <option value={devicePath}>上次选择的接口 · 等待连接</option>}
             {devices.filter(entry => entry.gamepad && entry.path).map(entry => (
@@ -84,7 +85,7 @@ export default function DevicePage({ snapshot, devicePath, device, active, busy,
               <StudioIcon name="stop" size={16} />{stopLabel}
             </button>
             : <button type="button" className="primary-btn" disabled={!canObserve || busy} onClick={onObserve}>开始观察输入</button>}
-          <button type="button" className="secondary-btn" disabled={!canScan} title={active ? '停止后可重新检测' : undefined} onClick={onScan}>
+          <button type="button" className="secondary-btn" disabled={!canScan} title={active && !canScan ? '停止后可重新检测' : undefined} onClick={onScan}>
             <StudioIcon name="refresh" size={16} />重新检测
           </button>
         </div>

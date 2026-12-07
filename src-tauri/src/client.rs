@@ -19,6 +19,11 @@ use tauri::{AppHandle, Emitter, Manager};
 
 type EngineReply = Result<Option<GameAngleMeasurement>, String>;
 
+// Windows can hold the first SDL device enumeration for several seconds
+// during driver removal. The worker sends Hello before it starts that scan.
+const INITIAL_SCAN_TIMEOUT: Duration = Duration::from_secs(30);
+const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(6);
+
 #[derive(Clone, Default, Serialize)]
 pub struct Snapshot {
     pub status: Status,
@@ -164,10 +169,41 @@ impl Client {
                 }
             }
             Event::Status { status } => {
-                {
+                let new_fault = {
                     let mut snapshot = self.snapshot.lock().unwrap();
+                    #[cfg(debug_assertions)]
+                    if snapshot.status_seen.is_none() {
+                        eprintln!("[motion-engine] first status received, state={}", status.state);
+                    }
+                    let new_fault = status.state == "faulted" && snapshot.status.state != "faulted";
                     snapshot.status = *status.clone();
                     snapshot.status_seen = Some(Instant::now());
+                    new_fault
+                };
+                if new_fault {
+                    self.log(status.message.clone());
+                    // Keep window calls off the engine reader. Only surface a
+                    // short notice outside Studio, never device paths or logs.
+                    let app = self.app.clone();
+                    let _ = self.app.run_on_main_thread(move || {
+                        let Some(state) = app.try_state::<crate::AppState>() else {
+                            return;
+                        };
+                        if app.get_webview_window("main")
+                            .is_some_and(|w| w.is_focused().unwrap_or(true))
+                            || !state.client.snapshot.lock().is_ok_and(|s| s.status.state == "faulted")
+                        {
+                            return;
+                        }
+                        let Ok(settings) = state.settings.lock() else {
+                            return;
+                        };
+                        let result = state.overlay.show_fault(&settings);
+                        drop(settings);
+                        if let Err(error) = result {
+                            state.client.log(error);
+                        }
+                    });
                 }
                 self.publish_calibration();
                 let _ = self.app.emit("engine-status", status);
@@ -229,6 +265,9 @@ impl Client {
             | EngineCommand::Apply { .. }
             | EngineCommand::ApplyCursor { .. } => 120,
             EngineCommand::RecoverVisibility => 30,
+            EngineCommand::PrepareMaintenance if self.snapshot.lock().unwrap().status_seen.is_none() => {
+                INITIAL_SCAN_TIMEOUT.as_secs() + 2
+            }
             _ => 8,
         };
         let id = self.serial.fetch_add(1, Ordering::Relaxed);
@@ -278,7 +317,7 @@ impl Client {
             return Err("应用正在退出".into());
         }
         self.kill();
-        // The guardian owns a separate output lease, so a new worker cannot emit
+        // The HID helper owns a separate output lease, so a new worker cannot emit
         // until the previous worker's releases have completed.
         {
             let mut state = self.snapshot.lock().unwrap();
@@ -301,17 +340,39 @@ impl Client {
                 if this.stopping.load(Ordering::Relaxed) {
                     break;
                 }
-                let dead = this
+                let exit = this
                     .child
                     .lock()
                     .unwrap()
                     .as_mut()
-                    .is_some_and(|c| c.try_wait().ok().flatten().is_some());
-                let preparing = this.snapshot.lock().unwrap().status.state == "preparing_output";
-                let stale = this.child.lock().unwrap().is_some()
-                    && this.last_seen.lock().unwrap().elapsed()
-                        > Duration::from_secs(if preparing { 120 } else { 6 });
-                if dead || stale {
+                    .and_then(|child| child.try_wait().ok().flatten());
+                let last_seen = this.last_seen.lock().unwrap().elapsed();
+                let (preparing, scanning) = {
+                    let mut snapshot = this.snapshot.lock().unwrap();
+                    let scanning = snapshot.engine_ready && snapshot.status_seen.is_none();
+                    if scanning && last_seen > HEARTBEAT_TIMEOUT {
+                        snapshot.status.message = "正在等待 Windows 完成首次手柄检测…".into();
+                    }
+                    (snapshot.status.state == "preparing_output", scanning)
+                };
+                let timeout = if preparing {
+                    Duration::from_secs(120)
+                } else if scanning {
+                    INITIAL_SCAN_TIMEOUT
+                } else {
+                    HEARTBEAT_TIMEOUT
+                };
+                let stale = this.child.lock().unwrap().is_some() && last_seen > timeout;
+                if exit.is_some() || stale {
+                    #[cfg(debug_assertions)]
+                    eprintln!("[motion-engine] exit={exit:?} last_event={last_seen:?} scanning={scanning} preparing={preparing}");
+                    if stale && scanning && !preparing {
+                        this.kill();
+                        let mut snapshot = this.snapshot.lock().unwrap();
+                        snapshot.status.state = "faulted".into();
+                        snapshot.status.message = "首次手柄检测超时。请在组件管理中检查驱动状态，再到更新诊断重启引擎。".into();
+                        continue;
+                    }
                     this.log("引擎意外退出或无响应；清理输出后恢复待机，不自动恢复映射。".into());
                     restarts.retain(|t| t.elapsed() < Duration::from_secs(60));
                     if restarts.len() >= 3 {

@@ -628,6 +628,14 @@ pub(crate) fn preprocess_dev_sigs_into<S: std::hash::BuildHasher>(
     }
 }
 
+/// Inspect a physical thumb before and after the source's radial deadzone.
+pub fn preview_stick(raw: Vec2, center: Vec2, radial: &[f32; STICK_RADIAL_BUCKETS], dz: f32) -> (Vec2, Vec2) {
+    let v = raw - center;
+    let calibrated = Vec2::from(apply_stick_scale(v.x, v.y, radial));
+    let Signal::Vec2(active) = apply_deadzone(Signal::Vec2(calibrated), dz) else { unreachable!() };
+    (calibrated, active)
+}
+
 pub(crate) fn apply_deadzone(sig: Signal, dz: f32) -> Signal {
     if dz <= 0.0 { return sig; }
     match sig {

@@ -16,9 +16,10 @@ Motion Studio is an independent application. The project contains adapted open-s
 | Rhai | https://github.com/rhaiscript/rhai, 1.27.0 pinned in Cargo.lock | Optional numeric motion-script runtime; MIT OR Apache-2.0, licenses/Rhai-MIT.txt and licenses/Rhai-Apache-2.0.txt. No file/module or input/output-device API is exposed to scripts. |
 | JSM Studio codebase | https://github.com/hotuns/JSM_Studio | Adapted React workspace, visual styles and controller artwork, Windows driver inventory, HidHide management and installer handling. Original notice retained in licenses/Studio-origin.txt |
 | HidHide | 1.5.230.0, https://github.com/nefarius/HidHide | Optional original driver installer; MIT notice in src-tauri/drivers |
-| ViGEmBus | 1.22.0, https://github.com/nefarius/ViGEmBus | Optional original driver installer; BSD-3-Clause notice in src-tauri/drivers |
+| usbip-win2 | [0.9.8.1](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1) | Four unmodified x64 host controller and audio filter files. BSD-2-Clause notice in src-tauri/drivers/USBip-LICENSE.txt |
+| HIDMaestro USB/IP installer | [9866baf6](https://github.com/hifihedgehog/HIDMaestro/tree/9866baf60312fcf847ab01d528b09e11ff652281/sdk/HIDMaestro.Core/Internal/Usbip) | Adapted scoped host and root-hub setup. MIT notice in licenses/HIDMaestro-MIT.txt |
 
-Cargo.lock and package-lock.json pin application dependencies including Tauri, React, Vite, serde, glam, Windows bindings and vigem-client. Those dependencies retain their respective upstream licenses. Motion Studio does not ship the FlexInput graphical editor or adopt its profile file format.
+Cargo.lock and package-lock.json pin application dependencies including Tauri, React, Vite, serde, glam and Windows bindings. Those dependencies retain their respective upstream licenses. Motion Studio does not ship the FlexInput graphical editor or adopt its profile file format.
 
 The software updater uses tauri-plugin-updater 2.14.1, rustls 0.23.46, ring 0.17.14, minisign-verify 0.3.0 and zip 4.6.1. Their original license files are retained under licenses/software-updater, including ring's BoringSSL and other third-party notices.
 

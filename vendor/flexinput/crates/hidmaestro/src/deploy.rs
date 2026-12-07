@@ -562,14 +562,14 @@ fn install_inf(inf: &Path) -> Result<(), DeployError> {
 /// open; the random name means no one can create it first; and creation fails
 /// rather than reusing a directory that already exists. It also keeps the path
 /// plain ASCII, which the catalog builder needs — a user profile path may not be.
-pub(crate) struct StagingDir(PathBuf);
+pub struct StagingDir(PathBuf);
 
 impl StagingDir {
     /// Protected DACL: full control for SYSTEM and Administrators, inherited by
     /// everything created inside; no other principal gets any access.
     const SDDL: &'static str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
-    pub(crate) fn create() -> Result<StagingDir, DeployError> {
+    pub fn create() -> Result<StagingDir, DeployError> {
         let parent = windows_dir().join("Temp");
         let sddl: Vec<u16> = Self::SDDL.encode_utf16().chain(std::iter::once(0)).collect();
         let mut descriptor: *mut c_void = std::ptr::null_mut();
@@ -605,7 +605,7 @@ impl StagingDir {
         result
     }
 
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -645,7 +645,7 @@ fn windows_dir() -> PathBuf {
     PathBuf::from(String::from_utf16_lossy(&buf[..n]))
 }
 
-pub(crate) fn system32() -> PathBuf {
+pub fn system32() -> PathBuf {
     windows_dir().join("System32")
 }
 

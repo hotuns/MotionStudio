@@ -7,7 +7,7 @@ const group = (tab: GameTab, section: string, prefix: string, fields: [string, s
 
 export const settingsCatalog: SettingTarget[] = [
   ...group('motion','motion-main','gyro.',[
-    ['enabled','启用体感'], ['output','体感输出','DS4 DualSense PS5 传感器直通 ViGEm USB/IP IMU'],
+    ['enabled','启用体感'], ['output','体感输出','DS4 DualSense PS5 传感器直通 HIDMaestro USB/IP IMU'],
   ]),
   ...group('motion','motion-activation','gyro.',[
     ['activation','开启按键','任意按下 同时按下 多键触发方式'], ['activation_mode','开启方式'], ['pause_input','按住暂停'], ['activation_threshold','扳机与摇杆阈值'],
@@ -53,7 +53,13 @@ export const settingsCatalog: SettingTarget[] = [
   ...group('motion','motion-idle','gyro.',[['noise_threshold','静止抑制']]),
   ...group('motion','motion-idle','gyro.motion.',[['noise_gate','实测噪声抑制宽度'], ['cutoff_dps','死区'], ['recovery_ms','离开死区后的恢复时间']]),
   ...group('motion','motion-brake','gyro.motion.',[['brake_strength','减速刹车强度'], ['brake_threshold','刹车触发减速量']]),
-  ...group('motion','motion-direction-stability','gyro.motion.',[['angle_snap','水平／垂直吸附角'], ['angle_snap_ease','柔和进入角度吸附'], ['drift_correction','使用重力修正姿态漂移']]),
+  ...group('motion','motion-direction-stability','gyro.motion.',[['angle_snap','水平／垂直吸附角'], ['angle_snap_ease','柔和进入角度吸附'], ['snap_axis','吸附作用轴']]),
+  ...group('motion','motion-drift','gyro.motion.',[['drift_correction','使用重力修正姿态漂移']]),
+  ...group('motion','motion-smoothing','gyro.motion.',[['smooth_axis','平滑作用轴'],['euro_axis','One Euro 作用轴'],['button_stability.inputs','触发按键','按键扰动抑制']]),
+  ...group('motion','motion-smoothing','gyro.jsm_response.',[['smoothing_enabled','防抖预设','轻微 均衡 更稳 自定义']]),
+  ...group('motion','motion-idle','gyro.motion.',[['idle_axis','死区作用轴']]),
+  ...group('motion','motion-brake','gyro.motion.',[['brake_axis','刹车作用轴']]),
+  ...group('motion','motion-filters','gyro.motion.',[['script_axis','屏幕坐标脚本作用轴']]),
   ...group('motion','motion-filters','gyro.',[['timestamp_source','采样时钟'], ['motion.custom_filters','自定义滤波']]),
   ...group('motion','motion-ds4-filters','gyro.ds4_imu_filter.',[
     ['smoothing_ms','直通平滑时间'], ['noise_gate','直通噪声抑制倍率'], ['use_custom_filters','直通应用原始角速度脚本','Rhai'],
@@ -66,7 +72,9 @@ export const settingsCatalog: SettingTarget[] = [
     ['left','左摇杆响应曲线','分段曲线 贝塞尔曲线'], ['right','右摇杆响应曲线','分段曲线 贝塞尔曲线'],
   ]),
   ...group('compensation','game-linear-compensation','gyro.',[
-    ['right_stick_curve.linearize_stick','矫正实体摇杆输出'], ['right_stick_curve.enabled','游戏摇杆响应','分段曲线 线性补偿 在游戏中测量曲线 标准 动态'],
+    ['right_stick_curve.linearize_gyro','应用到体感','线性补偿 体感瞄准 快速转向'],
+    ['right_stick_curve.linearize_stick','应用到右摇杆','线性补偿 矫正实体摇杆输出'],
+    ['right_stick_curve.enabled','游戏摇杆响应','分段曲线 线性补偿 游戏内曲线校准 标准 动态'],
     ['right_stick_curve.points','游戏曲线点'], ['right_stick_curve.bezier_points','游戏贝塞尔曲线','Bézier Bezier'],
     ['jsm_response.right_undeadzone_inner','右摇杆内死区补偿'], ['jsm_response.right_undeadzone_outer','右摇杆外死区补偿'], ['jsm_response.right_unpower','右摇杆响应指数'],
   ]),
@@ -79,16 +87,20 @@ export const settingsCatalog: SettingTarget[] = [
   ]),
   ...group('sticks','stick-rebound','', [['stick_rebound_ms','防回弹窗口','启用摇杆防回弹']]),
   ...group('sticks','stick-mouse','stick_mouse.',[['enabled','启用摇杆鼠标'], ['stick','摇杆鼠标使用的摇杆'], ['speed','最大移动速度'], ['exponent','摇杆鼠标响应'], ['response_points','摇杆鼠标响应曲线']]),
-  ...group('sticks','flick-main','gyro.motion.flick.',[
-    ['only','仅拨动','FLICK_ONLY'], ['rotate_only','仅转动','ROTATE_ONLY'], ['rotate_smooth_override','外圈转动平滑阈值','ROTATE_SMOOTH_OVERRIDE'], ['snap_mode','拨动角度吸附','FLICK_SNAP_MODE'], ['snap_strength','拨动角度吸附强度','FLICK_SNAP_STRENGTH'],
-    ['enabled','启用拨动／转动','快速转向 Flick Stick'], ['smooth_ms','180° 基准释放时间','转角释放时间 转身完成时间'], ['time_exponent','按转角调整时间','拨动时间指数 FLICK_TIME_EXPONENT'], ['stick','拨动使用的摇杆'], ['deadzone','拨动转身阈值'],
+  ...group('flick','flick-main','gyro.motion.flick.',[
+    ['enabled','启用快速转向','Flick Stick 拨动 转动'], ['only','仅拨动','FLICK_ONLY'], ['rotate_only','仅转动','ROTATE_ONLY'],
+    ['stick_aim','连续瞄准','配套摇杆瞄准'], ['stick','使用的摇杆','拨动使用的摇杆'], ['destination','快速转向输出','Flick Stick FLICK_STICK_OUTPUT'],
   ]),
-  ...group('sticks','flick-main','gyro.motion.flick.',[
-    ['destination','快速转向输出','Flick Stick FLICK_STICK_OUTPUT'], ['standalone','关闭体感时也启用'],
-    ['enable_input','按住启用（不设置则常开）'], ['pause_input','按住暂停拨动','暂停摇杆瞄准'], ['suppress','原始摇杆输出'],
+  ...group('flick','flick-angles','gyro.motion.flick.',[
+    ['deadzone','拨动转身阈值','转动阈值 外圈 满速推幅'], ['forward_deadzone','正前方死角'], ['snap_mode','拨动角度吸附','FLICK_SNAP_MODE'],
+    ['snap_range_deg','吸附角度范围','吸附范围'], ['snap_strength','拨动角度吸附强度','FLICK_SNAP_STRENGTH'],
+    ['smooth_ms','180° 基准释放时间','转角释放时间 转身完成时间'], ['time_exponent','按转角调整时间','拨动时间指数 FLICK_TIME_EXPONENT'],
   ]),
-  ...group('sticks','flick-main','gyro.motion.flick.',[['forward_deadzone','正前方死角']]),
-  ...group('sticks','flick-main','gyro.motion.flick.',[['stick_aim','启用配套摇杆瞄准'], ['aim_sensitivity','摇杆瞄准倍率'], ['max_dps','连续瞄准基础转速'], ['vertical_ratio','摇杆纵向比例']]),
+  ...group('flick','flick-rotation','gyro.motion.flick.',[['rotate_smooth_override','外圈转动平滑阈值','ROTATE_SMOOTH_OVERRIDE']]),
+  ...group('flick','flick-conditions','gyro.motion.flick.',[
+    ['standalone','关闭体感时也启用'], ['enable_input','按住启用（不设置则常开）'], ['pause_input','按住暂停快速转向','按住暂停拨动 暂停摇杆瞄准'], ['suppress','原始摇杆输出'],
+  ]),
+  ...group('flick','flick-aim','gyro.motion.flick.',[['aim_sensitivity','摇杆瞄准倍率'], ['max_dps','连续瞄准基础转速'], ['vertical_ratio','摇杆纵向比例']]),
   ...group('triggers','trigger-stages','trigger_stages.',[
     ['left_mode','左扳机全拉模式'], ['right_mode','右扳机全拉模式'], ['soft_threshold','轻拉阈值','随扳机移动触发轻拉'], ['skip_delay_ms','快速全拉时间窗'],
   ]),

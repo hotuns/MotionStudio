@@ -1,184 +1,269 @@
 use super::{CalibrationAction as Action, CalibrationButton as Button};
 use motion_core::{
-    protocol::{Command, CurveProbePhase, CurveProbeStatus},
+    bezier::CurveModel,
+    profile::Gyro,
+    protocol::{curve_turn_seconds, Command, CurveProbePhase, CurveProbeStatus, CURVE_TARGETS},
     stick_response::{ResponsePoint, RightStickCurve},
 };
 use std::sync::Arc;
 use uuid::Uuid;
 
-// Measure the reference first. Keep the intermediate points in ascending travel order.
-const TRAVEL: [u8; 6] = [100, 25, 50, 75, 10, 90];
-const GUIDED_COUNT: usize = 4;
-const LAP_COUNTS: [u8; 5] = [1, 3, 5, 10, 20];
-const UNORDERED: &str = "测得的转速随推杆量下降或超过满杆转速。请重新测量可疑档位后再保存。";
+const FULL: usize = CURVE_TARGETS.len() - 1;
+const GUIDE: [usize; 3] = [0, 2, 4]; // 10%, 50%, 90%. Other points are optional.
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum CurvePhase {
-    Idle,
-    Align,
-    Timing,
-    Complete,
+    Ready,
+    Turning(u64),
+    Feedback,
     Interrupted,
+    Review,
 }
 
 pub(super) struct CurveView {
-    pub percent: u8,
+    pub target: u8,
+    pub travel: f32,
     pub laps: u8,
+    pub seconds: f64,
     pub phase: CurvePhase,
-    pub samples: Vec<(u8, f64)>,
+    pub aligning: bool,
+    pub centered: bool,
+    pub confirmed: Vec<(u8, f32)>,
+    pub preview: Vec<ResponsePoint>,
     pub can_save: bool,
-    pub problem: Option<&'static str>,
 }
 
-#[derive(Clone, Copy)]
-enum LapTime {
-    Still,
-    Seconds(f64),
+#[derive(Clone, Copy, Default)]
+struct Step {
+    seed: i16,
+    travel: i16,
+    low: i16,
+    high: i16,
+    confirmed: bool,
+}
+
+impl Step {
+    fn midpoint(&self) -> i16 {
+        self.low + (self.high - self.low) / 2
+    }
 }
 
 #[derive(Clone)]
 pub(super) struct CurveDraft {
-    pub original: Option<Arc<RightStickCurve>>,
+    original: Option<Arc<RightStickCurve>>,
+    power: [f32; 3],
+    scale: f32,
+    steps: [Step; CURVE_TARGETS.len()],
     index: usize,
-    lap_times: [Option<LapTime>; TRAVEL.len()],
-    lap_choice: [usize; TRAVEL.len()],
-    pub phase: CurvePhase,
+    laps: u8,
+    aligning: bool,
+    centered: bool,
+    phase: CurvePhase,
 }
 
 impl CurveDraft {
-    pub fn new(original: Option<RightStickCurve>) -> Self {
+    pub fn new(g: &Gyro) -> Self {
+        let r = &g.jsm_response;
         Self {
-            original: original.map(Arc::new),
+            original: g.right_stick_curve.clone().map(Arc::new),
+            power: [
+                r.right_undeadzone_inner,
+                r.right_undeadzone_outer,
+                r.right_unpower,
+            ],
+            scale: g.stick_full_scale_dps,
+            steps: [Step::default(); CURVE_TARGETS.len()],
             index: 0,
-            lap_times: [None; TRAVEL.len()],
-            lap_choice: [0; TRAVEL.len()],
-            phase: CurvePhase::Idle,
+            laps: 1,
+            aligning: false,
+            centered: false,
+            phase: CurvePhase::Ready,
         }
     }
 
-    pub fn percent(&self) -> u8 {
-        TRAVEL[self.index]
+    pub fn unchanged(&self, g: &Gyro) -> bool {
+        let r = &g.jsm_response;
+        self.original.as_deref() == g.right_stick_curve.as_ref()
+            && self.scale == g.stick_full_scale_dps
+            && self.power
+                == [
+                    r.right_undeadzone_inner,
+                    r.right_undeadzone_outer,
+                    r.right_unpower,
+                ]
     }
 
-    fn lap_count(&self) -> u8 {
-        LAP_COUNTS[self.lap_choice[self.index]]
+    fn target(&self) -> u8 {
+        CURVE_TARGETS[self.index]
     }
 
-    fn cycle_laps(&mut self) {
-        let choice = &mut self.lap_choice[self.index];
-        *choice = (*choice + 1) % LAP_COUNTS.len();
+    fn complete(&self) -> bool {
+        GUIDE.iter().all(|&i| self.steps[i].confirmed)
     }
 
-    fn select(&mut self, next: bool) {
-        let count = if self.guided_complete() {
-            TRAVEL.len()
-        } else {
-            GUIDED_COUNT
+    // Reserve at least one axis code per intervening target. Recalibrating
+    // one point cannot move or invalidate a previously confirmed neighbour.
+    fn limits(&self, i: usize) -> (i16, i16) {
+        let low = (0..i)
+            .rev()
+            .find(|&j| self.steps[j].confirmed)
+            .map_or(i as i16 + 1, |j| self.steps[j].travel + (i - j) as i16);
+        let high = (i + 1..FULL)
+            .find(|&j| self.steps[j].confirmed)
+            .map_or(i16::MAX - (FULL - i) as i16, |j| {
+                self.steps[j].travel - (j - i) as i16
+            });
+        (low, high)
+    }
+
+    fn reset_step(&mut self, i: usize) {
+        let (low, high) = self.limits(i);
+        let seed = self.steps[i].seed;
+        let mut step = Step {
+            seed,
+            travel: seed,
+            low,
+            high,
+            confirmed: false,
         };
-        let step = if next { 1 } else { count - 1 };
-        self.index = (self.index + step) % count;
-        self.phase = CurvePhase::Idle;
-    }
-
-    fn record(&mut self, lap: LapTime) {
-        self.lap_times[self.index] = Some(lap);
-        self.phase = CurvePhase::Idle;
-        if let Some(index) = self.lap_times[..GUIDED_COUNT]
-            .iter()
-            .position(Option::is_none)
-        {
-            self.index = index;
+        if !(low..=high).contains(&seed) {
+            step.travel = step.midpoint();
         }
+        self.steps[i] = step;
     }
 
-    fn guided_complete(&self) -> bool {
-        self.lap_times[..GUIDED_COUNT].iter().all(Option::is_some)
+    fn tune(&mut self, short: bool) -> Result<(), String> {
+        let mut step = self.steps[self.index];
+        let (low, high) = self.limits(self.index);
+        step.low = step.low.max(low);
+        step.high = step.high.min(high);
+        if short {
+            step.low = step.travel + 1;
+        } else {
+            step.high = step.travel - 1;
+        }
+        if step.low > step.high {
+            return Err("本档已到调整边界，请重置本档或复查相邻档位。".into());
+        }
+        // At 10% a jump straight to 55% could add several whole turns,
+        // making the final position alone a misleading cue. Bound large steps.
+        let delta = (step.travel / 3).max(328);
+        step.travel = step.midpoint().clamp(
+            step.travel.saturating_sub(delta),
+            step.travel.saturating_add(delta),
+        );
+        step.confirmed = false;
+        self.steps[self.index] = step;
+        self.phase = CurvePhase::Ready;
+        Ok(())
+    }
+
+    fn confirm(&mut self) {
+        self.steps[self.index].confirmed = true;
+        for i in 0..FULL {
+            if self.steps[i].confirmed {
+                continue;
+            }
+            let (low, high) = self.limits(i);
+            let step = &mut self.steps[i];
+            if !(low..=high).contains(&step.travel) {
+                self.reset_step(i);
+            } else {
+                step.low = step.low.max(low);
+                step.high = step.high.min(high);
+            }
+        }
+        if let Some(i) = GUIDE.into_iter().find(|&i| !self.steps[i].confirmed) {
+            self.index = i;
+        }
+        self.phase = CurvePhase::Ready;
     }
 
     pub fn observe(&mut self, id: Uuid, probe: Option<&CurveProbeStatus>) {
-        if !matches!(self.phase, CurvePhase::Align | CurvePhase::Timing) {
+        let Some(probe) = probe.filter(|p| p.session_id == id) else {
+            return;
+        };
+        self.centered = probe.centered;
+        if self.steps[FULL].seed == 0 {
+            for (i, &seed) in probe.seeds.iter().enumerate() {
+                self.steps[i].seed = seed;
+                self.reset_step(i);
+            }
+        }
+        if self.phase != CurvePhase::Turning(probe.push) {
             return;
         }
-        let matching = probe.filter(|p| p.session_id == id && p.percent == self.percent());
-        match matching.map(|p| &p.phase) {
-            Some(CurveProbePhase::WaitingForMark) => self.phase = CurvePhase::Align,
-            Some(CurveProbePhase::Timing) => self.phase = CurvePhase::Timing,
-            Some(CurveProbePhase::Finished { seconds })
-                if seconds.is_finite() && *seconds > 0.0 =>
-            {
-                self.record(LapTime::Seconds(*seconds / f64::from(self.lap_count())));
-            }
-            None => self.phase = CurvePhase::Idle, // Cancelled from the controller.
-            _ => self.phase = CurvePhase::Interrupted,
+        match probe.phase {
+            CurveProbePhase::Finished => self.phase = CurvePhase::Feedback,
+            CurveProbePhase::Interrupted if self.aligning => self.phase = CurvePhase::Ready,
+            CurveProbePhase::Interrupted => self.phase = CurvePhase::Interrupted,
+            _ => return,
         }
-    }
-
-    fn samples(&self) -> Vec<(u8, f64)> {
-        let Some(LapTime::Seconds(reference)) = self.lap_times[0] else {
-            return Vec::new();
-        };
-        let mut samples: Vec<_> = TRAVEL
-            .into_iter()
-            .zip(self.lap_times)
-            .filter_map(|(travel, lap)| {
-                let speed = match lap? {
-                    LapTime::Still => 0.0,
-                    LapTime::Seconds(time) => reference / time * 100.0,
-                };
-                Some((travel, speed))
-            })
-            .collect();
-        samples.sort_by_key(|&(travel, _)| travel);
-        samples
+        self.aligning = false;
     }
 
     pub fn view(&self) -> CurveView {
-        let samples = self.samples();
-        let invalid = samples.windows(2).any(|pair| pair[0].1 > pair[1].1);
-        let can_save = self.guided_complete()
-            && !invalid
-            && !matches!(self.phase, CurvePhase::Align | CurvePhase::Timing);
-        let phase =
-            if can_save && self.lap_times[self.index].is_some() && self.phase == CurvePhase::Idle {
-                CurvePhase::Complete
-            } else {
-                self.phase
-            };
-        let problem = if phase == CurvePhase::Interrupted {
-            Some("本档测量已中断，摇杆输出已回中。可重新开始这一档。")
-        } else if invalid {
-            Some(UNORDERED)
-        } else {
-            None
-        };
+        let percent = |value: i16| f32::from(value) * 100. / f32::from(i16::MAX);
         CurveView {
-            percent: self.percent(),
-            laps: self.lap_count(),
-            phase,
-            samples,
-            can_save,
-            problem,
+            target: self.target(),
+            travel: percent(self.steps[self.index].travel),
+            laps: self.laps,
+            seconds: curve_turn_seconds(self.scale, self.target(), self.laps),
+            phase: self.phase,
+            centered: self.centered,
+            aligning: self.aligning,
+            confirmed: self
+                .steps
+                .iter()
+                .zip(CURVE_TARGETS)
+                .filter_map(|(s, t)| s.confirmed.then_some((t, percent(s.travel))))
+                .collect(),
+            can_save: self.complete(),
+            preview: if self.phase == CurvePhase::Review {
+                self.response_points()
+            } else {
+                Vec::new()
+            },
         }
     }
 
     pub fn pad_action(&self, button: Button) -> Option<Action> {
-        if matches!(self.phase, CurvePhase::Align | CurvePhase::Timing) {
+        use Action::*;
+        if self.phase == CurvePhase::Review {
             return match button {
-                Button::Measure => Some(Action::CurveMark),
-                Button::Back => Some(Action::CurveCancel),
-                Button::Mode if self.phase == CurvePhase::Align && self.percent() != 100 => {
-                    Some(Action::CurveZero)
-                }
+                Button::Measure if self.centered => Some(Apply),
+                Button::Back => Some(CurveReturn),
                 _ => None,
             };
         }
+        if matches!(self.phase, CurvePhase::Turning(_)) {
+            return (button == Button::Back).then_some(CurveCancel);
+        }
+        if let Button::Stick { push } = button {
+            return (self.steps[FULL].seed > 0).then_some(CurveStart { push });
+        }
+        if button == Button::Back {
+            return Some(Close);
+        }
+        if !self.centered {
+            return None;
+        }
+        if button == Button::Mode {
+            return Some(CurveAlign);
+        }
+        if self.aligning {
+            return None;
+        }
+        let judge = self.phase == CurvePhase::Feedback && self.index != FULL;
         match button {
-            Button::Measure => Some(Action::CurveStart),
-            Button::Mode => Some(Action::CurveLaps),
-            Button::Back => Some(Action::Close),
-            Button::Apply if self.view().can_save => Some(Action::Apply),
-            Button::Less if self.lap_times[0].is_some() => Some(Action::CurvePrev),
-            Button::More if self.lap_times[0].is_some() => Some(Action::CurveNext),
+            Button::Less if judge => Some(CurveShort),
+            Button::More if judge => Some(CurveOver),
+            Button::Measure if judge => Some(CurveConfirm),
+            Button::Apply if self.complete() => Some(CurveReview),
+            Button::Prev => Some(CurvePrev),
+            Button::Next => Some(CurveNext),
+            Button::Laps => Some(CurveLaps),
+            Button::Reset if self.index != FULL => Some(CurveReset),
             _ => None,
         }
     }
@@ -190,60 +275,105 @@ impl CurveDraft {
         session_id: Uuid,
         revision: u64,
     ) -> Result<(), String> {
-        // Mouse clicks and pad commands must both still belong to the current step.
-        if !super::PAD_BUTTONS
-            .iter()
-            .any(|button| self.pad_action(*button) == Some(action))
+        use Action::*;
+        if !matches!(action, CurveStart { .. })
+            && !super::PAD_BUTTONS
+                .iter()
+                .any(|button| self.pad_action(*button) == Some(action))
         {
             return Ok(());
         }
         match action {
-            Action::CurveStart => {
+            CurveStart { push } => {
+                if self.pad_action(Button::Stick { push }) != Some(action) {
+                    return Ok(());
+                }
                 if let Err(error) = client.request(Command::StartCurveProbe {
                     session_id,
                     expected_revision: revision,
-                    percent: self.percent(),
+                    push,
+                    percent: self.target(),
+                    travel: self.steps[self.index].travel,
+                    laps: self.laps,
+                    align: self.aligning,
                 }) {
-                    // A timed-out start may already have driven the virtual stick.
                     let _ = client.request(Command::CancelCurveProbe { session_id });
                     return Err(error);
                 }
-                self.phase = CurvePhase::Align;
+                self.phase = CurvePhase::Turning(push);
             }
-            Action::CurveMark => client.request(Command::MarkCurveProbe { session_id })?,
-            Action::CurveCancel | Action::CurveZero => {
-                client.request(Command::CancelCurveProbe { session_id })?;
-                if action == Action::CurveZero {
-                    self.record(LapTime::Still);
-                } else {
-                    self.phase = CurvePhase::Idle;
-                }
+            CurveCancel => client.request(Command::CancelCurveProbe { session_id })?,
+            CurveShort | CurveOver => self.tune(action == CurveShort)?,
+            CurveConfirm => self.confirm(),
+            CurveReview => self.phase = CurvePhase::Review,
+            CurveReturn => self.phase = CurvePhase::Ready,
+            CurvePrev | CurveNext => {
+                let n = self.steps.len();
+                self.index = (self.index + if action == CurveNext { 1 } else { n - 1 }) % n;
+                self.phase = CurvePhase::Ready;
             }
-            Action::CurvePrev | Action::CurveNext => self.select(action == Action::CurveNext),
-            Action::CurveLaps => self.cycle_laps(),
+            CurveAlign => {
+                self.aligning = !self.aligning;
+                self.phase = CurvePhase::Ready;
+            }
+            CurveLaps => {
+                self.laps = 3 - self.laps;
+                self.phase = CurvePhase::Ready;
+            }
+            CurveReset => {
+                self.reset_step(self.index);
+                self.phase = CurvePhase::Ready;
+            }
             _ => unreachable!(),
         }
         Ok(())
     }
 
-    pub fn fitted(&self) -> Result<RightStickCurve, String> {
-        let view = self.view();
-        if !view.can_save {
-            return Err(view
-                .problem
-                .unwrap_or("请完成满杆和三个中间档位的测量。")
-                .into());
-        }
+    fn response_points(&self) -> Vec<ResponsePoint> {
         let mut points = vec![ResponsePoint(0., 0., 1.)];
-        points.extend(
-            view.samples
-                .iter()
-                .map(|&(x, y)| ResponsePoint(f32::from(x) / 100., (y / 100.) as f32, 1.)),
-        );
+        for (step, target) in self
+            .steps
+            .iter()
+            .zip(CURVE_TARGETS)
+            .filter(|(s, _)| s.confirmed)
+        {
+            points.push(ResponsePoint(
+                f32::from(step.travel) / f32::from(i16::MAX),
+                f32::from(target) / 100.,
+                1.,
+            ));
+        }
+        points.push(ResponsePoint(1., 1., 1.));
+        // Keep known deadzones if they still fit outside the calibrated range.
+        let (inner, outer) = match self.original.as_deref().filter(|c| c.enabled) {
+            Some(c) if c.model == CurveModel::Points => (
+                c.points
+                    .iter()
+                    .rev()
+                    .find(|p| p.1 == 0.)
+                    .map_or(0., |p| p.0),
+                c.points.iter().find(|p| p.1 == 1.).map_or(1., |p| p.0),
+            ),
+            Some(_) => (0., 1.),
+            None => (self.power[0], 1. - self.power[1]),
+        };
+        if inner > 0. && inner < points[1].0 {
+            points.insert(1, ResponsePoint(inner, 0., 1.));
+        }
+        if outer < 1. && outer > points[points.len() - 2].0 {
+            points.insert(points.len() - 1, ResponsePoint(outer, 1., 1.));
+        }
+        points
+    }
+
+    pub fn fitted(&self) -> Result<RightStickCurve, String> {
+        if !self.complete() || !self.centered || self.phase != CurvePhase::Review {
+            return Err("请先确认 10%、50%、90% 三档，再预览并保存曲线。".into());
+        }
         let curve = RightStickCurve {
             enabled: true,
-            points,
-            model: motion_core::bezier::CurveModel::Points,
+            points: self.response_points(),
+            model: CurveModel::Points,
             ..self.original.as_deref().cloned().unwrap_or_default()
         };
         curve.validate().map_err(super::text)?;
@@ -255,62 +385,104 @@ impl CurveDraft {
 mod tests {
     use super::*;
 
+    fn ready() -> (CurveDraft, CurveProbeStatus) {
+        let status = CurveProbeStatus {
+            session_id: Uuid::new_v4(),
+            seeds: [3277, 8192, 16384, 24575, 29490, i16::MAX],
+            push: 0,
+            centered: true,
+            phase: CurveProbePhase::Ready,
+        };
+        let mut draft = CurveDraft::new(&Gyro::default());
+        draft.observe(status.session_id, Some(&status));
+        (draft, status)
+    }
+
     #[test]
-    fn recorded_laps_generate_forward_points_and_reference_retries_rescale_them() {
-        let original = RightStickCurve {
+    fn only_a_completed_matching_turn_can_be_judged_after_release() {
+        let (mut d, mut s) = ready();
+        d.phase = CurvePhase::Turning(42);
+        s.phase = CurveProbePhase::Finished;
+        d.observe(s.session_id, Some(&s));
+        assert_eq!(d.phase, CurvePhase::Turning(42));
+        s.push = 42;
+        s.phase = CurveProbePhase::Interrupted;
+        d.observe(s.session_id, Some(&s));
+        assert_eq!(d.phase, CurvePhase::Interrupted);
+        assert!(d.pad_action(Button::Measure).is_none());
+        d.phase = CurvePhase::Turning(43);
+        s.push = 43;
+        s.phase = CurveProbePhase::Finished;
+        s.centered = false;
+        d.observe(s.session_id, Some(&s));
+        assert!(d.pad_action(Button::Measure).is_none());
+        s.centered = true;
+        d.observe(s.session_id, Some(&s));
+        assert!(matches!(
+            d.pad_action(Button::Measure),
+            Some(Action::CurveConfirm)
+        ));
+        assert!(matches!(
+            d.pad_action(Button::Less),
+            Some(Action::CurveShort)
+        ));
+        assert!(matches!(
+            d.pad_action(Button::More),
+            Some(Action::CurveOver)
+        ));
+    }
+
+    #[test]
+    fn adjustments_bracket_the_target_and_preserve_confirmed_neighbors() {
+        let (mut d, _) = ready();
+        let first = d.steps[0].travel;
+        d.tune(true).unwrap();
+        let higher = d.steps[0].travel;
+        assert!(higher > first && higher < 2 * first);
+        d.tune(false).unwrap();
+        assert!((first + 1..higher).contains(&d.steps[0].travel));
+        d.confirm();
+        d.confirm();
+        d.confirm();
+        d.index = 0;
+        d.reset_step(0);
+        let middle = d.steps[2].travel;
+        while d.tune(true).is_ok() {}
+        assert!(d.steps[0].travel < middle - 1);
+        assert_eq!(d.steps[2].travel, middle);
+        assert!(!d.complete());
+    }
+
+    #[test]
+    fn review_requires_all_three_targets_and_only_saves_confirmed_points() {
+        let (mut d, _) = ready();
+        d.original = Some(Arc::new(RightStickCurve {
+            enabled: true,
+            linearize_gyro: false,
             linearize_stick: true,
             ..Default::default()
-        };
-        let mut draft = CurveDraft::new(Some(original));
-        let session_id = Uuid::new_v4();
-        for (percent, presses, laps, seconds) in [
-            (100, 3, 10, 20.0),
-            (25, 0, 1, 10.0),
-            (50, 1, 3, 15.0),
-            (75, 2, 5, 12.5),
-        ] {
-            assert_eq!(draft.percent(), percent);
-            for _ in 0..presses {
-                draft.cycle_laps();
-            }
-            assert_eq!(draft.view().laps, laps);
-            draft.phase = CurvePhase::Timing;
-            assert!(draft.pad_action(Button::Mode).is_none());
-            draft.observe(
-                session_id,
-                Some(&CurveProbeStatus {
-                    session_id,
-                    percent,
-                    phase: CurveProbePhase::Finished { seconds },
-                }),
-            );
+        }));
+        for target in [10, 50, 90] {
+            assert_eq!(d.target(), target);
+            assert!(d.fitted().is_err());
+            d.confirm();
         }
-        let fitted = draft.fitted().unwrap();
-        assert!(fitted.enabled && fitted.linearize_stick);
-        assert_eq!(fitted.points[2], ResponsePoint(0.5, 0.4, 1.0));
-        draft.select(true);
-        assert_eq!(draft.percent(), 10);
-        draft.record(LapTime::Still);
+        assert!(matches!(
+            d.pad_action(Button::Apply),
+            Some(Action::CurveReview)
+        ));
+        assert!(d.fitted().is_err());
+        d.phase = CurvePhase::Review;
+        let result = d.fitted().unwrap();
+        assert_eq!(d.view().preview, result.points);
+        assert!(result.enabled && result.linearize_stick && !result.linearize_gyro);
         assert_eq!(
-            draft.fitted().unwrap().points[1],
-            ResponsePoint(0.1, 0.0, 1.0)
+            result.points.iter().map(|p| p.1).collect::<Vec<_>>(),
+            [0., 0.1, 0.5, 0.9, 1.]
         );
-        draft.select(true);
-        draft.select(true);
-        assert_eq!(draft.percent(), 100);
-        assert_eq!(draft.view().laps, 10);
-        draft.cycle_laps();
-        assert_eq!(draft.view().laps, 20);
-        assert_eq!(
-            draft.fitted().unwrap().points[3],
-            ResponsePoint(0.5, 0.4, 1.0)
-        );
-        draft.record(LapTime::Seconds(3.0));
-        assert!(draft.fitted().is_err()); // 75% would exceed the new full-stick reference.
-        draft.record(LapTime::Seconds(2.25));
-        assert_eq!(
-            draft.fitted().unwrap().points[3],
-            ResponsePoint(0.5, 0.45, 1.0)
-        );
+        d.index = FULL;
+        d.phase = CurvePhase::Feedback;
+        assert!(d.pad_action(Button::Measure).is_none());
+        assert!(d.pad_action(Button::More).is_none());
     }
 }
