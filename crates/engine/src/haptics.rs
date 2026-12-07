@@ -2,6 +2,10 @@
 //! isolated from SDL's timestamped event loop and the USB/IP pacing callback.
 mod apex;
 mod dsp;
+mod minimum;
+pub mod probe;
+pub mod tuning;
+use tuning::{Mixer, Tuning};
 #[cfg(windows)]
 pub(crate) mod dualsense_bt;
 mod protocol;
@@ -23,7 +27,20 @@ const MAX_AGE: Duration = Duration::from_millis(40);
 const PERIOD: Duration = Duration::from_millis(8);
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct HapticStatus {
+    pub route: String,
+    pub input_peak: [f32; 2],
+    pub output_peak: [f32; 2],
+    pub limited_samples: u64,
+    pub ducked_samples: u64,
+    pub missed_deadlines: u64,
+    pub callback_drops: u64,
+    pub max_write_us: u64,
+    pub max_interval_us: u64,
+    pub clock_corrections: u64,
+    pub buffer_target_ms: usize,
+    pub mode_flags: [u8; 2],
     pub state: String,
     pub received_frames: u64,
     pub sent_packets: u64,
@@ -39,6 +56,7 @@ struct Chunk {
     pcm: Vec<u8>,
 }
 struct Inbox {
+    tuning: Tuning,
     chunks: VecDeque<Chunk>,
     bytes: usize,
     enabled: bool,
@@ -52,11 +70,13 @@ struct Inbox {
 pub struct Bus {
     inbox: Arc<Mutex<Inbox>>,
     epoch: Arc<AtomicU64>,
+    contention: Arc<AtomicU64>,
 }
 impl Default for Bus {
     fn default() -> Self {
         Self {
             inbox: Arc::new(Mutex::new(Inbox {
+                tuning: Tuning::default(),
                 chunks: VecDeque::new(),
                 bytes: 0,
                 enabled: false,
@@ -70,6 +90,7 @@ impl Default for Bus {
                 uid: None,
             })),
             epoch: Arc::new(AtomicU64::new(0)),
+            contention: Default::default(),
         }
     }
 }
@@ -80,7 +101,12 @@ impl Bus {
     }
     fn push(&self, pcm: &[u8], now: Instant) {
         let Ok(mut inbox) = self.inbox.try_lock() else {
-            self.epoch.fetch_add(1, Ordering::AcqRel);
+            // A contended status read must not invalidate the entire playing block.
+            self.contention
+                .fetch_add((pcm.len() / 8) as u64, Ordering::Relaxed);
+            if pcm.is_empty() {
+                self.epoch.fetch_add(1, Ordering::AcqRel);
+            }
             return;
         };
         if !inbox.enabled
@@ -95,11 +121,12 @@ impl Bus {
             return;
         }
         inbox.status.received_frames += (pcm.len() / 8) as u64;
-        if pcm.len() > MAX_BYTES || inbox.bytes + pcm.len() > MAX_BYTES {
-            inbox.status.dropped_frames += (inbox.bytes / 8) as u64;
-            inbox.chunks.clear();
-            inbox.bytes = 0;
-            self.epoch.fetch_add(1, Ordering::AcqRel);
+        while inbox.bytes + pcm.len() > MAX_BYTES {
+            let Some(old) = inbox.chunks.pop_front() else {
+                break;
+            };
+            inbox.bytes -= old.pcm.len();
+            inbox.status.dropped_frames += (old.pcm.len() / 8) as u64;
         }
         let skip = pcm.len().saturating_sub(MAX_BYTES);
         inbox.status.dropped_frames += (skip / 8) as u64;
@@ -118,6 +145,9 @@ impl Bus {
             i.bytes = 0;
             self.epoch.fetch_add(1, Ordering::AcqRel);
         }
+        if !enabled {
+            i.status.mode_flags = [0; 2];
+        }
         i.enabled = enabled;
         i.gain = if gain.is_finite() {
             gain.clamp(0., 2.)
@@ -131,11 +161,20 @@ impl Bus {
         };
         i.heartbeat = Instant::now();
     }
+    pub fn configure(&self, tuning: Tuning, flags: Option<[u8; 2]>) {
+        let mut i = self.inbox.lock().unwrap();
+        i.tuning = tuning;
+        if let Some(f) = flags {
+            i.status.mode_flags = f;
+        }
+    }
     pub fn suspend(&self) {
         self.update(false, 0., [0.; 2]);
     }
     pub fn status(&self) -> HapticStatus {
-        self.inbox.lock().unwrap().status.clone()
+        let mut status = self.inbox.lock().unwrap().status.clone();
+        status.callback_drops = self.contention.load(Ordering::Relaxed);
+        status
     }
     pub fn identity(&self) -> Option<Vec<u8>> {
         self.inbox.lock().unwrap().uid.clone()
@@ -149,6 +188,10 @@ struct WaveRenderer<const RATE: usize, const TAPS: usize, const BLOCK: usize> {
     samples: VecDeque<(Instant, [f32; 2])>,
     last_feed: Option<Instant>,
     sample_clock: u64,
+    mix: Mixer,
+    tuning: Tuning,
+    missed: u64,
+    last_signal: Option<Instant>,
 }
 impl<const RATE: usize, const TAPS: usize, const BLOCK: usize> Default
     for WaveRenderer<RATE, TAPS, BLOCK>
@@ -159,6 +202,10 @@ impl<const RATE: usize, const TAPS: usize, const BLOCK: usize> Default
             samples: VecDeque::with_capacity(RATE * 40 / 1000),
             last_feed: None,
             sample_clock: 0,
+            mix: Default::default(),
+            tuning: Default::default(),
+            missed: 0,
+            last_signal: None,
         }
     }
 }
@@ -168,10 +215,11 @@ impl<const RATE: usize, const TAPS: usize, const BLOCK: usize> WaveRenderer<RATE
         self.samples.clear();
         self.last_feed = None;
         self.sample_clock = 0;
+        self.mix = Mixer::default();
+        self.last_signal = None;
     }
     fn feed(&mut self, chunk: Chunk, now: Instant) -> u64 {
         if now.saturating_duration_since(chunk.at) > MAX_AGE {
-            self.reset();
             return (chunk.pcm.len() / 8) as u64;
         }
         if self
@@ -195,7 +243,9 @@ impl<const RATE: usize, const TAPS: usize, const BLOCK: usize> WaveRenderer<RATE
         rumble: [f32; 2],
     ) -> ([[f32; 2]; BLOCK], u64, u64) {
         if !enabled {
-            self.reset();
+            if self.last_feed.is_some() || self.sample_clock != 0 {
+                self.reset();
+            }
             return ([[0.; 2]; BLOCK], 0, 0);
         }
         while self
@@ -204,22 +254,40 @@ impl<const RATE: usize, const TAPS: usize, const BLOCK: usize> WaveRenderer<RATE
             .is_some_and(|(at, _)| now.saturating_duration_since(*at) > MAX_AGE)
         {
             self.samples.pop_front();
+            self.missed += (48000 / RATE) as u64;
         }
         let mut output = [[0.; 2]; BLOCK];
         let mut underrun = 0;
         let mut clipped = 0;
         for pair in &mut output {
             let sample = self.samples.pop_front().map(|s| s.1).unwrap_or_else(|| {
-                underrun += 1;
+                if self
+                    .last_signal
+                    .is_some_and(|t| now.saturating_duration_since(t) < MAX_AGE)
+                {
+                    underrun += 1;
+                }
                 [0.; 2]
             });
+            if sample.iter().any(|v| v.abs() > 0.0005) {
+                self.last_signal = Some(now);
+            }
             for side in 0..2 {
                 // OpenFlydigi ds5_apex6.py's ordinary rumble approximation,
                 // mixed by the one motor owner while stream mode is active.
                 let phase = self.sample_clock as f64 / RATE as f64
                     * [80., 160.][side]
                     * std::f64::consts::TAU;
-                let value = sample[side] * gain + 0.35 * rumble[side] * phase.sin() as f32;
+                let value = if RATE == 1000 {
+                    self.mix.mix(
+                        side,
+                        sample[side] * gain,
+                        0.35 * rumble[side] * phase.sin() as f32,
+                        &self.tuning,
+                    )
+                } else {
+                    sample[side] * gain
+                };
                 clipped += u64::from(value.abs() > 1.);
                 pair[side] = value.clamp(-1., 1.);
             }
@@ -234,7 +302,7 @@ fn stream_waveforms<const RATE: usize, const TAPS: usize, const BLOCK: usize>(
     cancel: &AtomicBool,
     period: Duration,
     speaker_enabled: bool,
-    mut write: impl FnMut([[f32; 2]; BLOCK], Option<&[[i16; 2]; 512]>) -> Result<bool>,
+    mut write: impl FnMut([[f32; 2]; BLOCK], Option<&[[i16; 2]; 512]>, bool, bool) -> Result<bool>,
 ) -> Result<()> {
     let waiter = flexinput_engine::HrWaiter::new();
     let mut renderer = WaveRenderer::<RATE, TAPS, BLOCK>::default();
@@ -243,10 +311,20 @@ fn stream_waveforms<const RATE: usize, const TAPS: usize, const BLOCK: usize>(
     let mut front = VecDeque::new();
     let mut epoch = bus.epoch.load(Ordering::Acquire);
     let mut next = Instant::now();
+    let mut previous = None;
+    let mut last_sent: Option<Instant> = None;
+    let mut target = 0usize;
+    let mut primed = false;
+    let mut stable = 0;
+    let mut peak = [0f32; 2];
+    let mut out_peak = [0f32; 2];
+    let mut last_peak = next;
+    let mut previous_active = false;
+    let mut previous_sent = false;
 
     while !cancel.load(Ordering::Acquire) {
         let now = Instant::now();
-        let (chunks, active, gain, rumble, current) = {
+        let (chunks, active, gain, rumble, current, tuning) = {
             let mut i = bus.inbox.lock().unwrap();
             let chunks = std::mem::take(&mut i.chunks);
             i.bytes = 0;
@@ -257,20 +335,57 @@ fn stream_waveforms<const RATE: usize, const TAPS: usize, const BLOCK: usize>(
                 i.gain,
                 i.rumble,
                 bus.epoch.load(Ordering::Acquire),
+                i.tuning,
             )
         };
-        if current != epoch || now.saturating_duration_since(next) > MAX_AGE {
+        let discontinuity = current != epoch
+            || previous != Some(tuning)
+            || previous_active != active
+            || now.saturating_duration_since(next) > MAX_AGE;
+        let mut dropped = 0;
+        if discontinuity {
+            if previous != Some(tuning) {
+                renderer.filter = dsp::StereoResampler::for_mode(if RATE == 1000 {
+                    tuning.apex_filter
+                } else {
+                    tuning.ds_filter
+                });
+                renderer.tuning = tuning;
+                previous = Some(tuning);
+            }
+            dropped += renderer.samples.len() as u64 * (48000 / RATE) as u64;
+            previous_active = active;
+            primed = false;
+            target = 0;
+            stable = 0;
+            previous_sent = false;
             renderer.reset();
             front.clear();
             epoch = current;
         }
-        let mut dropped = 0;
+        if now.duration_since(last_peak) >= Duration::from_millis(200) {
+            peak = [0.; 2];
+            out_peak = [0.; 2];
+            last_peak = now;
+        }
         for chunk in chunks {
-            if chunk.epoch == current {
+            if chunk.epoch == current && active {
+                for p in chunk.pcm.chunks_exact(8) {
+                    for (j, &ix) in [4, 6].iter().enumerate() {
+                        peak[j] = peak[j]
+                            .max((i16::from_le_bytes([p[ix], p[ix + 1]]) as f32).abs() / 32768.);
+                    }
+                }
                 if speaker_enabled && active && now.saturating_duration_since(chunk.at) <= MAX_AGE {
-                    front.extend(chunk.pcm.chunks_exact(8).map(|p| (chunk.at, [
-                        i16::from_le_bytes([p[0], p[1]]), i16::from_le_bytes([p[2], p[3]]),
-                    ])));
+                    front.extend(chunk.pcm.chunks_exact(8).map(|p| {
+                        (
+                            chunk.at,
+                            [
+                                i16::from_le_bytes([p[0], p[1]]),
+                                i16::from_le_bytes([p[2], p[3]]),
+                            ],
+                        )
+                    }));
                     front.drain(..front.len().saturating_sub(MAX_BYTES / 8));
                 }
                 dropped += renderer.feed(chunk, now);
@@ -278,35 +393,137 @@ fn stream_waveforms<const RATE: usize, const TAPS: usize, const BLOCK: usize>(
                 dropped += (chunk.pcm.len() / 8) as u64;
             }
         }
-        let (packet, underrun, clipped) = renderer.render(now, active, gain, rumble);
+        // Let one short block accumulate at startup. Following a real gap, grow
+        // the reserve by 1 ms. Never delay pure HID rumble or wait on silence.
+        let queued = renderer.samples.len();
+        let recent = renderer
+            .last_feed
+            .is_some_and(|t| now.saturating_duration_since(t) < period);
+        let waited = renderer
+            .samples
+            .front()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= period);
+        if queued >= BLOCK + target || !recent || waited {
+            primed = queued > 0;
+        }
+        let hold = active && !primed && queued > 0 && recent && rumble == [0.; 2];
+        let (packet, underrun, clipped) = if hold {
+            ([[0.; 2]; BLOCK], 0, 0)
+        } else {
+            renderer.render(now, active, gain, rumble)
+        };
+        dropped += std::mem::take(&mut renderer.missed);
+        if underrun > 0 && queued > 0 {
+            target = (target + RATE / 1000).min(BLOCK / 2);
+            primed = false;
+            stable = 0;
+        } else if queued >= BLOCK {
+            stable += 1;
+            if stable >= 250 {
+                target = target.saturating_sub(RATE / 1000);
+                stable = 0;
+            }
+        } else if queued == 0 {
+            primed = false;
+        }
+        for pair in packet {
+            for j in 0..2 {
+                out_peak[j] = out_peak[j].max(pair[j].abs());
+            }
+        }
         // Recheck transitions after DSP, before emitting the packet.
-        let interrupted = cancel.load(Ordering::Acquire) || epoch != bus.epoch.load(Ordering::Acquire);
-        let packet = if interrupted
-        {
+        let interrupted =
+            cancel.load(Ordering::Acquire) || epoch != bus.epoch.load(Ordering::Acquire);
+        let packet = if interrupted {
             [[0.; 2]; BLOCK]
         } else {
             packet
         };
+        let consumed = queued.saturating_sub(renderer.samples.len()).min(BLOCK);
         let speaker = speaker_enabled.then(|| {
-            if interrupted || !active { front.clear(); }
-            while front.front().is_some_and(|(at, _)| now.saturating_duration_since(*at) > MAX_AGE) {
+            if interrupted || !active {
+                front.clear();
+            }
+            if hold {
+                return [[0; 2]; 512];
+            }
+            while front
+                .front()
+                .is_some_and(|(at, _)| now.saturating_duration_since(*at) > MAX_AGE)
+            {
                 front.pop_front();
             }
-            std::array::from_fn(|_| front.pop_front().map_or([0; 2], |(_, pcm)| pcm))
+            // Keep the unconsumed fractional resampler window in both channels.
+            std::array::from_fn(|i| {
+                if i < consumed * (48000 / RATE) {
+                    front.pop_front().map_or([0; 2], |(_, pcm)| pcm)
+                } else {
+                    [0; 2]
+                }
+            })
         });
-        let sent = write(packet, speaker.as_ref())?;
+        let start = Instant::now();
+        let sent = write(
+            packet,
+            speaker.as_ref(),
+            tuning.ds_double,
+            discontinuity || interrupted || !active,
+        )?;
+        let write_us = start.elapsed().as_micros() as u64;
+        // Correct slow clock drift with a bounded period change (at most 0.5%).
+        let reserve = renderer.samples.len();
+        let correction = if !active || !primed || queued < BLOCK {
+            0.
+        } else {
+            ((target as f64 - reserve as f64) / BLOCK as f64 * 0.005).clamp(-0.005, 0.005)
+        };
+        next += period.mul_f64(1. + correction);
+        let after = Instant::now();
+        let late = next <= after;
+        if late {
+            // Advance by whole slots without burst writes or shifting the time base.
+            let slots = after.duration_since(next).as_nanos() / period.as_nanos() + 1;
+            next += period.mul_f64(slots as f64);
+        }
         {
             let mut i = bus.inbox.lock().unwrap();
             i.status.state = if active { "streaming" } else { "paused" }.into();
             i.status.sent_packets += u64::from(sent);
+            i.status.route = if RATE == 1000 {
+                "APEX 0x57"
+            } else if tuning.ds_double {
+                "BT 0x39"
+            } else {
+                "BT 0x36"
+            }
+            .into();
+            i.status.input_peak = peak;
+            i.status.output_peak = out_peak;
+            i.status.limited_samples += std::mem::take(&mut renderer.mix.limited);
+            i.status.ducked_samples += std::mem::take(&mut renderer.mix.ducked);
+            i.status.buffer_target_ms = target * 1000 / RATE;
+            i.status.clock_corrections += u64::from(correction != 0.);
+            i.status.missed_deadlines += u64::from(late && active);
+            if sent {
+                i.status.max_write_us = i.status.max_write_us.max(write_us);
+                if previous_sent {
+                    if let Some(at) = last_sent {
+                        i.status.max_interval_us = i
+                            .status
+                            .max_interval_us
+                            .max(start.duration_since(at).as_micros() as u64);
+                    }
+                }
+                last_sent = Some(start);
+            }
+            previous_sent = sent
+                || (tuning.ds_double
+                    && speaker_enabled
+                    && last_sent.is_some_and(|at| start.duration_since(at) < period.mul_f64(1.6)));
             i.status.dropped_frames += dropped;
             i.status.underrun_samples += underrun;
             i.status.clipped_samples += clipped;
             i.status.queued_ms = renderer.samples.len() * 1000 / RATE + i.bytes / (48 * 8);
-        }
-        next += period;
-        if next <= Instant::now() {
-            next = Instant::now() + period;
         }
         waiter.wait(next.saturating_duration_since(Instant::now()));
     }
@@ -340,7 +557,7 @@ impl Session {
                         &worker_cancel,
                         PERIOD,
                         false,
-                        |packet, _| {
+                        |packet, _, _, _| {
                             device.write(packet)?;
                             Ok(true)
                         },

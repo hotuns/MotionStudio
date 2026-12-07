@@ -12,6 +12,7 @@ pub struct FeedbackConfig {
     /// Opt-in, capability-checked APEX 6 Pro native grip waveform output.
     pub audio_haptics_enabled: bool,
     pub audio_haptics_gain: f32,
+    pub haptic_tuning: crate::haptics::tuning::Tuning,
     pub dualsense_triggers: bool,
     pub dualsense_speaker: bool,
     pub dualsense_bt_haptics: bool,
@@ -24,6 +25,7 @@ impl Default for FeedbackConfig {
             lightbar_enabled: true,
             audio_haptics_enabled: false,
             audio_haptics_gain: 1.,
+            haptic_tuning: Default::default(),
             dualsense_triggers: false,
             dualsense_speaker: false,
             dualsense_bt_haptics: false,
@@ -37,6 +39,7 @@ impl FeedbackConfig {
     }
 
     pub fn validate(&self) -> Result<()> {
+        ensure!(self.haptic_tuning.valid(), "Invalid haptic filter");
         ensure!(!(self.audio_haptics_enabled && self.dualsense_native()), "请选择与实体手柄型号匹配的反馈模式");
         ensure!(self.audio_haptics_gain.is_finite() && (0.0..=2.).contains(&self.audio_haptics_gain), "Audio haptics gain must be between 0 and 2");
         ensure!(

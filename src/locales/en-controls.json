@@ -277,5 +277,14 @@
   "当前接口没有体感，请在「设备输入」选择支持体感的接口，或关闭配置的体感。": "This interface has no gyro. Select a gyro-capable interface in Devices and input, or disable gyro in the profile.",
   "整组配置已导入，刷新配置列表失败：{0}": "Profiles imported, but the profile list could not be refreshed: {0}",
   "打开 Motion Studio": "Open Motion Studio",
-  "退出 Motion Studio": "Exit Motion Studio"
+  "退出 Motion Studio": "Exit Motion Studio",
+  "快速切换配置": "Quick switch",
+  "输入分批让出次数": "Input yields for output",
+  "输出间隔超出目标 P99": "P99 output interval overrun",
+  "输出间隔峰值": "Peak output interval",
+  "间隔达两倍周期 / 总次数": "Intervals ≥ 2 periods / total",
+  "输出提交耗时峰值": "Peak output flush time",
+  "键鼠写入与确认耗时峰值": "Peak keyboard/mouse write or ACK wait",
+  "键鼠排队耗时峰值": "Peak keyboard/mouse queue time",
+  "请先在「组件管理」安装 usbip-win2 驱动。游戏音频仍可输出到耳机或音箱。": "Install the usbip-win2 driver in Component management first. Game audio can still play through your headphones or speakers."
 }

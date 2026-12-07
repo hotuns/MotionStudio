@@ -8,7 +8,7 @@ use std::{
     collections::VecDeque,
     ffi::c_void,
     ptr, slice,
-    sync::{mpsc, Arc, Condvar, Mutex},
+    sync::{atomic::{AtomicU64, Ordering}, mpsc, Arc, Condvar, Mutex},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -35,6 +35,8 @@ extern "C" fn matches_endpoint(id: *const u16, len: usize, container: *const u8)
 const MAX_BYTES: usize = 48 * 8 * 40;
 #[derive(Default)]
 struct Queue {
+    metrics: crate::haptics::HapticStatus,
+    last_write:Option<Instant>,
     active: bool,
     grip_gain: f32,
     reset: bool,
@@ -53,6 +55,7 @@ impl Queue {
 type Bus = Arc<(Mutex<Queue>, Condvar)>;
 struct Speaker {
     bus: Bus,
+    drops: Arc<AtomicU64>,
     worker: Option<JoinHandle<()>>,
 }
 struct Stream(*mut c_void);
@@ -94,12 +97,14 @@ fn render_stream(stream: &Stream, bus: &Bus) {
         }
         let (at, bytes, offset) = pending.take().unwrap();
         if at.elapsed() > Duration::from_millis(40) {
+            q.metrics.dropped_frames+=((bytes.len()-offset)/8) as u64;
             continue;
         }
         let gain = q.grip_gain;
         drop(q);
         let data = &bytes[offset..];
         let mut used = 0;
+        let started=Instant::now();
         let hr = unsafe {
             ms_speaker_write(stream.0, data.as_ptr(), (data.len() / 8) as u32, gain, &mut used)
         };
@@ -107,6 +112,34 @@ fn render_stream(stream: &Stream, bus: &Bus) {
         if hr < 0 {
             q.error = Some(hr);
             return;
+        }
+        if used > 0 {
+            let mut peak = [0f32; 2];
+            let mut clipped = 0;
+            drop(q);
+            for frame in data[..used as usize * 8].chunks_exact(8) {
+                for (side, idx) in [4, 6].into_iter().enumerate() {
+                    let v =
+                        (i16::from_le_bytes([frame[idx], frame[idx + 1]]) as f32).abs() / 32768.;
+                    peak[side] = peak[side].max(v);
+                    clipped += u64::from(v * gain > 1.);
+                }
+            }
+            q = lock.lock().unwrap();
+            q.metrics.input_peak = peak;
+            q.metrics.output_peak = peak.map(|v| (v * gain).min(1.));
+            q.metrics.clipped_samples += clipped;
+            q.metrics.sent_packets += 1;
+            q.metrics.max_write_us = q
+                .metrics
+                .max_write_us
+                .max(started.elapsed().as_micros() as u64);
+            if let Some(prev) = q.last_write.replace(started) {
+                let dt = started.duration_since(prev).as_micros() as u64;
+                if dt < 40_000 {
+                    q.metrics.max_interval_us = q.metrics.max_interval_us.max(dt);
+                }
+            }
         }
         let next = offset + used as usize * 8;
         if next < bytes.len() {
@@ -143,11 +176,13 @@ impl Speaker {
         ensure!(hr >= 0, "未能打开所选 DualSense 的 USB 音频端点；原生握把触觉需要四声道 ({hr:#010x})");
         Ok(Self {
             bus,
+            drops: Default::default(),
             worker: Some(worker),
         })
     }
     fn sink(&self) -> flexinput_usbip::PcmSink {
         let shared = self.bus.clone();
+        let drops = self.drops.clone();
         Box::new(move |pcm| {
             let (lock, wake) = &*shared;
             if pcm.is_empty() {
@@ -159,6 +194,7 @@ impl Speaker {
                 return;
             }
             let Ok(mut q) = lock.try_lock() else {
+                drops.fetch_add((pcm.len() / 8) as u64, Ordering::Relaxed);
                 return;
             };
             if !q.active || q.closed || q.error.is_some() {
@@ -167,8 +203,10 @@ impl Speaker {
             while q.bytes + pcm.len() > MAX_BYTES {
                 let (_, old) = q.chunks.pop_front().unwrap();
                 q.bytes -= old.len();
+                q.metrics.dropped_frames += (old.len() / 8) as u64;
             }
             q.bytes += pcm.len();
+            q.metrics.received_frames += (pcm.len() / 8) as u64;
             q.chunks.push_back((Instant::now(), pcm.to_vec()));
             wake.notify_one();
         })
@@ -268,13 +306,27 @@ impl Relay {
             enhanced: false,
         })
     }
+    pub fn usb_status(&self) -> Option<crate::haptics::HapticStatus> {
+        let q = self.speaker.as_ref()?.bus.0.lock().ok()?;
+        let mut s = q.metrics.clone();
+        s.callback_drops = self.speaker.as_ref()?.drops.load(Ordering::Relaxed);
+        s.route = "USB PCM".into();
+        s.state = if q.active { "streaming" } else { "paused" }.into();
+        s.queued_ms = q.bytes / (48 * 8);
+        s.mode_flags = [self.grip[0], self.grip[1]];
+        if q.last_write
+            .is_none_or(|at| at.elapsed() > Duration::from_millis(200))
+        {
+            s.input_peak = [0.; 2];
+            s.output_peak = [0.; 2];
+        }
+        Some(s)
+    }
     pub fn pcm_sink(&self) -> Option<flexinput_usbip::PcmSink> {
         self.bluetooth_audio.as_ref().map(|session| session.bus.pcm_sink())
             .or_else(|| self.speaker.as_ref().map(Speaker::sink))
     }
-    pub fn waveform_gain(&self, gain: f32) -> f32 {
-        if self.grip == [0; 4] { gain } else { 0. }
-    }
+    // Forward grip mode bits independently. Only the controller selects the actuator mode.
 
     pub fn rumble_levels(&self) -> [f32; 2] {
         if self.grip[0] & 1 == 0 && self.grip[1] == 0 { return [0.; 2]; }
@@ -341,7 +393,7 @@ impl Relay {
         }
         self.speaker_test.update(if active { tone } else { Some(false) })?;
         if let Some(speaker) = &self.speaker {
-            speaker.activate(active, self.waveform_gain(gain))?;
+            speaker.activate(active, gain)?;
         }
         if !active {
             if let Some(grips) = &self.bluetooth_audio { grips.bus.suspend(); }

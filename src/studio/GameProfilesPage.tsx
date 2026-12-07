@@ -2,7 +2,6 @@ import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'reac
 import {ActionMappings, type ActionMappingsProps} from './ActionMappings';
 import {profileUsesSensorOutput,setGamepadTarget} from '../sensor-passthrough';
 import {FeedbackSettings, TouchpadSettings} from './PeripheralSettings';
-import {Dialog} from './Controls';
 import type {GamepadTarget,ProfileLayer} from '../types';
 import {GameCurveCompensation} from './GameCurveCompensation';
 import {flickOutput} from '../motion-presets';
@@ -40,7 +39,6 @@ type Props = Omit<ActionMappingsProps, 'view' | 'touchOnly' | 'onClearTouch'> & 
 export function GameProfilesPage(props: Props) {
   const {profile, status, device, blocked, capture, onUpdate, tab, onTab, layerMode} = props;
   const [touchOnly, setTouchOnly] = useState(false);
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [searchHint,setSearchHint]=useState<string|null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const navigationRef = useRef<HTMLDivElement>(null);
@@ -70,7 +68,10 @@ export function GameProfilesPage(props: Props) {
         const field=candidates.find(el=>section?.contains(el)&&el.dataset.settingPath===request.path)
           ??candidates.find(el=>section?.contains(el))
           ??candidates.find(el=>el.dataset.settingPath===request.path)??candidates[0];
-        const fallback=tab==='motion'?'motion-main':tab==='sticks'?'stick-deadzone':tab==='triggers'?'trigger-stages':tab==='compensation'?'game-linear-compensation':'touch-general';
+        const fallback = ({
+          motion:'motion-main', sticks:'stick-deadzone', triggers:'trigger-stages', compensation:'game-linear-compensation',
+          touch:'touch-general', feedback:'feedback-general', actions:undefined, gameActions:undefined,
+        })[tab];
         const target=field??section??sections.find(el=>el.dataset.settingSection===fallback);
         if(!target)return;
         for(let parent:HTMLElement|null=target;parent&&parent!==page;parent=parent.parentElement){
@@ -125,26 +126,21 @@ export function GameProfilesPage(props: Props) {
           <StudioIcon name={item.icon} size={16}/><span>{item.label}</span>
         </button>)}
       </nav>
-      <section className={styles.profileHeader} aria-label="游戏配置与输出">
-          <div className={styles.gameOutput}>
-            <label htmlFor={outputModeId}>输出方式</label>
-            <select id={outputModeId} className={styles.outputSelect} value={profile.virtual_gamepad}
-              title={sensorsRequired?t('当前开启了传感器直通，只能切换到支持六轴传感器的虚拟手柄。'):undefined}
-              disabled={blocked || layerMode || !!capture || measuring}
-              onChange={event=>{
-                const target = event.currentTarget.value as GamepadTarget;
-                onUpdate(draft=>setGamepadTarget(draft,target));
-              }}>
-              <option value="none" disabled={sensorsRequired}>键盘与鼠标</option>
-              <option value="xbox_360" disabled={sensorsRequired}>虚拟 Xbox 360</option>
-              <option value="dualshock_4" disabled={sensorsRequired&&!props.vigemGamepad}>虚拟 DualShock 4（PS4）</option>
-              <option value="dualsense">虚拟 DualSense（PS5）</option>
-            </select>
-          </div>
-          <button type="button" className="secondary-btn" aria-haspopup="dialog"
-            disabled={settingsBlocked} onClick={()=>setFeedbackOpen(true)}>震动与灯光</button>
+      <section className={styles.gameOutput} aria-label="游戏配置与输出">
+        <label htmlFor={outputModeId}>输出方式</label>
+        <select id={outputModeId} className={styles.outputSelect} value={profile.virtual_gamepad}
+          title={sensorsRequired?t('当前开启了传感器直通，只能切换到支持六轴传感器的虚拟手柄。'):undefined}
+          disabled={blocked || layerMode || !!capture || measuring}
+          onChange={event=>{
+            const target = event.currentTarget.value as GamepadTarget;
+            onUpdate(draft=>setGamepadTarget(draft,target));
+          }}>
+          <option value="none" disabled={sensorsRequired}>键盘与鼠标</option>
+          <option value="xbox_360" disabled={sensorsRequired}>虚拟 Xbox 360</option>
+          <option value="dualshock_4" disabled={sensorsRequired&&!props.vigemGamepad}>虚拟 DualShock 4（PS4）</option>
+          <option value="dualsense">虚拟 DualSense（PS5）</option>
+        </select>
       </section>
-
     </div>
     {tab==='actions'&&<p className={styles.profileContext}>{virtual ? '点击手柄按键即可改键，也可以一键填入标准手柄布局。' : '把手柄按键映射成游戏里的键盘或鼠标操作。'}</p>}
     {searchHint&&<div className={settingStyles.shared}><p className={settingStyles.notice} role="status">{searchHint}</p>
@@ -152,12 +148,6 @@ export function GameProfilesPage(props: Props) {
     {measuring&&<div className={settingStyles.shared}><p className={settingStyles.notice}>正在游戏里测曲线，完成后再回来编辑。</p>
       <button type="button" className="secondary-btn" onClick={props.onOpenCalibration}>返回校准悬浮窗</button></div>}
     {conflicts && <div className={styles.warning}>体感或快速转向使用了虚拟右摇杆。请在上方选择虚拟手柄，或将对应的输出改为鼠标。</div>}
-    {feedbackOpen&&<Dialog title="游戏震动与灯光" onClose={()=>setFeedbackOpen(false)}
-      actions={<button type="button" className="primary-btn" onClick={()=>setFeedbackOpen(false)}>完成</button>}>
-      <fieldset disabled={blocked || !!capture || measuring} className="studio-content">
-      <FeedbackSettings profile={profile} device={device} status={status} layerMode={layerMode} update={onUpdate}/>
-      </fieldset>
-    </Dialog>}
     <div key={props.editingLayerKey} data-pad-zone="game-panel" className={styles.tabPanel}>
       {tab==='actions' || tab==='gameActions' ? <ActionMappings view={tab} profileId={props.profileId} profile={profile} baseProfile={props.baseProfile} layerId={props.editingLayerKey}
         onEditBase={props.onEditBase} onOverviewSetting={props.onTab} device={device} status={status} blocked={blocked}
@@ -172,6 +162,11 @@ export function GameProfilesPage(props: Props) {
             canMeasure={props.canMeasure} onOpenCalibration={props.onOpenCalibration}/>}
           {tab==='compensation' && <GameCurveCompensation profile={profile} update={onUpdate} onMeasureCurve={props.onMeasureCurve}/>}
           {tab==='triggers' && <TriggerSettings profile={profile} layerMode={layerMode} update={onUpdate} onEditBase={props.onEditBase}/>}
+          {tab==='feedback' && <section className="app-card" data-setting-section="feedback-general">
+            <h2>震动与灯光</h2>
+            <FeedbackSettings canProbe={props.canMeasure} profileId={props.profileId} profile={profile} device={device}
+              status={status} layerMode={layerMode} update={onUpdate}/>
+          </section>}
           {tab==='touch' && <section className="app-card">
             <h2>触控设置</h2>
             <TouchpadSettings profile={profile} device={device} status={status} update={onUpdate}/>

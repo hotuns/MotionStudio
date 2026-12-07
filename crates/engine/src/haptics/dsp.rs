@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // Rust port of OpenFlydigi waveform.py::StereoResampler, commit 9ab15b4b.
 // Studio adds bounded buffers and reset semantics in the session layer.
+use super::tuning::Filter;
 use std::f64::consts::PI;
 
 pub const RATE: usize = 1000;
@@ -18,11 +19,25 @@ pub struct StereoResampler<const OUTPUT_RATE: usize, const TAPS: usize> {
 }
 impl<const OUTPUT_RATE: usize, const TAPS: usize> Default for StereoResampler<OUTPUT_RATE, TAPS> {
     fn default() -> Self {
+        Self::for_mode(Filter::Legacy)
+    }
+}
+impl<const OUTPUT_RATE: usize, const TAPS: usize> StereoResampler<OUTPUT_RATE, TAPS> {
+    pub fn for_mode(mode: Filter) -> Self {
         let cutoff = OUTPUT_RATE as f64 * 0.35;
-        let span = (TAPS - 1) as f64;
+        let span = if mode == Filter::Balanced {
+            (TAPS - 1) / 2
+        } else {
+            TAPS - 1
+        } as f64;
         let mut taps = [0.; TAPS];
         for (i, tap) in taps.iter_mut().enumerate() {
-            let x = i as f64 - span / 2.;
+            let offset = (TAPS - 1 - i) as f64;
+            if offset > span {
+                continue;
+            }
+            let i = offset;
+            let x = i - span / 2.;
             let sinc = if x == 0. {
                 2. * cutoff / 48000.
             } else {
@@ -35,6 +50,19 @@ impl<const OUTPUT_RATE: usize, const TAPS: usize> Default for StereoResampler<OU
         let sum: f32 = taps.iter().sum();
         for t in &mut taps {
             *t /= sum;
+        }
+        if mode == Filter::MinimumPhase {
+            let coefs: &[f32] = if OUTPUT_RATE == 1000 {
+                &super::minimum::FIR_1000
+            } else {
+                &super::minimum::FIR_3000
+            };
+            for (t, h) in taps.iter_mut().rev().zip(coefs) {
+                *t = *h;
+            }
+        } else if mode == Filter::Direct && OUTPUT_RATE == 3000 {
+            taps.fill(0.);
+            taps[TAPS - 48000 / OUTPUT_RATE] = 1.;
         }
         Self {
             taps,

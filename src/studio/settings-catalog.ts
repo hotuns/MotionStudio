@@ -99,6 +99,11 @@ export const settingsCatalog: SettingTarget[] = [
     ['digital_triggers','使用数字扳机'], ['ltrig_digital_threshold','左扳机数字阈值'], ['rtrig_digital_threshold','右扳机数字阈值'], ['trig_hysteresis','扳机数字回差'], ['trig_debounce_ms','扳机松开防抖时间'],
   ]),
   ...group('touch','touch-general','touchpad.',[['passthrough','触摸板透传'], ['enabled','启用触摸板鼠标'], ['pointer_speed','触摸板指针速度'], ['scroll_speed','触摸板滚动速度'], ['natural_scroll','自然滚动']]),
+  ...group('feedback','feedback-general','feedback.',[
+    ['rumble_enabled','回传普通游戏震动'], ['rumble_gain','普通震动强度'], ['lightbar_enabled','回传游戏灯光'],
+    ['dualsense_bt_haptics','DualSense 原生反馈'], ['audio_haptics_enabled','APEX 6 Pro 音圈触觉（实验性）'],
+    ['audio_haptics_gain','音圈触觉强度'], ['preview','一键体验震动','自定义震动'],
+  ]),
 ];
 
 export const settingForLabel = (label: string) => settingsCatalog.find(setting=>setting.label === label);

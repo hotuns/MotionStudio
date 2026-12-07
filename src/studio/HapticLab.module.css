@@ -1,0 +1,30 @@
+.box{border:1px solid var(--panel-border);border-radius:var(--section-radius);padding:12px 16px;color:var(--text-strong);font-variant-numeric:tabular-nums}
+.box summary{cursor:pointer;font-weight:600}
+.box summary small{float:right;font-weight:400;color:var(--text-muted)}
+.box p,.box small{font-size:12px;line-height:1.65;color:var(--text-muted);margin:8px 0}
+.strength{padding:0;margin:0;min-width:0;border:0}
+:is(.box,.custom) fieldset{padding:0;margin:12px 0 0;border:0;display:grid;gap:10px;min-width:0}
+:is(.box,.custom) fieldset>label{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+:is(.box,.custom) select{color:var(--text-strong);background:var(--bg-input);border:1px solid var(--panel-border);border-radius:6px;padding:7px 10px;min-width:12em}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:16px;margin-top:12px;font-size:13px}
+.stats{display:grid;grid-template-columns:1fr auto 1fr auto;gap:6px 14px;font-size:12px}
+.stats dt{color:var(--text-muted)}
+.stats dd{margin:0;text-align:right}
+.meter{display:grid;grid-template-columns:12px 1fr 54px;align-items:center;gap:6px;font-size:12px}
+.meter meter{width:100%}
+.meter span:last-child{text-align:right}
+.preview{container-type:inline-size;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,365px),1fr));gap:14px;margin-top:16px}
+.panel{display:grid;align-content:start;min-width:0;gap:12px;padding:16px;background:var(--bg-2);border:1px solid var(--panel-border);border-radius:var(--section-radius);font-variant-numeric:tabular-nums}
+.panel>p,.actions>span{margin:0;color:var(--text-muted);font-size:12px;line-height:1.6}
+.panel>p[role=alert]{color:var(--danger,#df675e)}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.actions h3{font-size:14px;font-weight:650;margin:0 auto 0 0}
+.actions progress{accent-color:var(--accent);min-width:0;flex:1}
+.actions>span{flex:1}
+.actions h3+span{flex:initial}
+.selector{display:flex;gap:3px;border-radius:var(--control-radius);background:var(--bg-1);padding:3px}
+.selector button{border:0;background:transparent;color:var(--text-muted);padding:5px 10px;border-radius:var(--control-radius);cursor:pointer}
+.selector button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 12%,var(--bg-2));color:var(--accent);font-weight:600}
+.panel .custom{margin:0;padding-top:12px}
+.custom fieldset>button{justify-self:start}
+@media(max-width:700px){.stats{grid-template-columns:1fr auto}}

@@ -404,6 +404,15 @@ impl<K: ReportWriter> Devices<'_, K> {
         self.wait_until(self.next_scroll);
         self.next_scroll = next_output_deadline(self.next_scroll, Instant::now());
     }
+    fn finish_mouse(&self) -> Result<()> {
+        let start = Instant::now();
+        let result = self.shared.with_mouse(|writer| writer.finish());
+        let us = start.elapsed().as_micros() as u64;
+        let mut state = self.shared.lock();
+        state.stats.wait_total_us = state.stats.wait_total_us.saturating_add(us);
+        state.stats.wait_max_us = state.stats.wait_max_us.max(us);
+        result
+    }
     fn deliver(&mut self, generation: u64, report: Report) -> Result<()> {
         if !self.shared.current(generation) {
             return Ok(());
@@ -411,7 +420,10 @@ impl<K: ReportWriter> Devices<'_, K> {
         match report {
             Report::Keyboard(bytes) => {
                 // A modifier cannot overtake an older mouse/scroll frame.
-                self.shared.with_mouse(|writer| writer.finish())?;
+                self.finish_mouse()?;
+                if !self.shared.current(generation) {
+                    return Ok(());
+                }
                 self.keyboard(bytes, Delivery::Confirmed)
             }
             Report::Buttons(buttons) => {
@@ -422,9 +434,31 @@ impl<K: ReportWriter> Devices<'_, K> {
                 mut x,
                 mut y,
             } => loop {
-                self.shared.with_mouse(|writer| writer.finish())?;
-                if !self.shared.current(generation) {
-                    return Ok(());
+                self.finish_mouse()?;
+                {
+                    let mut s = self.shared.lock();
+                    if s.generation != generation || s.closing || s.error.is_some() {
+                        return Ok(());
+                    }
+                    // More motion may have arrived while waiting for the previous
+                    // ACK. Fold only an adjacent, compatible move into this slot.
+                    // Never look past a key, wheel, button or reset boundary.
+                    if let Some(Pending {
+                        report: Report::Motion { buttons: next, x: dx, y: dy },
+                        queued,
+                    }) = s.queue.front()
+                    {
+                        let age = queued.elapsed();
+                        let combined = [x + dx, y + dy];
+                        if buttons == *next && age <= MAX_QUEUE_AGE
+                            && combined.iter().all(|v| v.unsigned_abs() <= 32767)
+                        {
+                            [x, y] = combined;
+                            s.queue.pop_front();
+                            s.stats.coalesced_motion += 1;
+                            s.stats.queue_max_us = s.stats.queue_max_us.max(age.as_micros() as u64);
+                        }
+                    }
                 }
                 let dx = x.clamp(-32767, 32767) as i16;
                 let dy = y.clamp(-32767, 32767) as i16;

@@ -59,6 +59,7 @@ pub struct MotionRuntime {
     graph: GraphRunner,
     bus: SigMap,
     imu: ImuEstimator,
+    hold: Quat,
     pub reading: ImuReading,
     pub telemetry: MotionTelemetry,
     smoothing: AimSmoothing,
@@ -268,6 +269,9 @@ impl MotionRuntime {
             graph: GraphRunner::new(vec![src, gyro, sink]),
             bus: SigMap::default(),
             imu: ImuEstimator::default(),
+            hold: Quat::from_rotation_z(m.hold_angles[1].to_radians())
+                * Quat::from_rotation_y(m.hold_angles[0].to_radians())
+                * Quat::from_rotation_x(m.hold_angles[2].to_radians()),
             reading: ImuReading::default(),
             telemetry: MotionTelemetry::default(),
             smoothing: AimSmoothing::default(),
@@ -285,6 +289,22 @@ impl MotionRuntime {
         custom.reset_state();
         *self = Self::builtin(g);
         self.custom_filters = custom;
+    }
+    /// A timestamp gap invalidates integration history, not the compiled graph.
+    /// Only the measurement override changes graph parameters during a stream.
+    pub(crate) fn reset_stream(&mut self, g: &Gyro) {
+        self.reset_filters();
+        self.graph.state.clear();
+        self.graph.result.clear();
+        self.graph.result.same_input = false;
+        self.imu = ImuEstimator::default();
+        self.reading = ImuReading::default();
+        self.telemetry = MotionTelemetry::default();
+        if let Some(mode) = self.graph.graph.nodes[1].params.get_mut("edge_mode") {
+            if mode.as_str() == Some("off") && g.motion.edge.mode != crate::motion_config::EdgeMode::Off {
+                *mode = serde_json::to_value(g.motion.edge.mode).unwrap();
+            }
+        }
     }
     pub fn rebuild_builtin(&mut self, g: &Gyro) {
         let custom = std::mem::take(&mut self.custom_filters);
@@ -404,9 +424,7 @@ impl MotionRuntime {
         }
         let m = &g.motion;
         // Use the same neutral hold convention for bindable tilt/acceleration.
-        let hold = Quat::from_rotation_z(m.hold_angles[1].to_radians())
-            * Quat::from_rotation_y(m.hold_angles[0].to_radians())
-            * Quat::from_rotation_x(m.hold_angles[2].to_radians());
+        let hold = self.hold;
         let held_accel = accel.map(|a| {
             let v = hold * Vec3::new(a.x, -a.y, -a.z);
             Vec3::new(v.x, -v.y, -v.z)

@@ -26,6 +26,9 @@ struct Output {
     handle: *mut hidapi::SDL_hid_device,
     counter: u8,
     playing: bool,
+    pending: Option<([u8; 64], [[i16; 2]; 512], std::time::Instant)>,
+    double: bool,
+    slots: u8,
     encoder: Option<opus::Encoder>,
     grips: bool,
 }
@@ -34,6 +37,8 @@ impl Output {
         &mut self,
         samples: [[f32; 2]; FRAME],
         front: Option<&[[i16; 2]; 512]>,
+        double: bool,
+        reset: bool,
     ) -> Result<bool> {
         let mut bytes = [0; 64];
         if self.grips {
@@ -41,14 +46,52 @@ impl Output {
                 *dst = (sample * 128.).round().clamp(-128., 127.) as i8 as u8;
             }
         }
+        let double = double && self.encoder.is_some();
+        if reset || double != self.double {
+            self.pending = None;
+            if let Some(enc) = &mut self.encoder {
+                if self.playing || double != self.double {
+                    enc.reset_state()?;
+                }
+            }
+            self.double = double;
+        }
         let playing = bytes.iter().any(|&byte| byte != 0)
             || front.is_some_and(|pcm| pcm.iter().any(|pair| *pair != [0, 0]));
-        if !playing && !self.playing {
+        if !playing && !self.playing && self.pending.is_none() {
             return Ok(false);
         }
+        let paired;
+        let mut playing = playing;
         let combined;
         let haptic;
-        let frame: &[u8] = if let Some(encoder) = &mut self.encoder {
+        let frame: &[u8] = if double {
+            let second = front.context("Missing speaker PCM")?;
+            let first = if reset {
+                None
+            } else {
+                self.pending
+                    .take()
+                    .filter(|p| p.2.elapsed() < super::MAX_AGE)
+            };
+            if first.is_none() && (!reset || playing) {
+                self.pending = Some((bytes, *second, std::time::Instant::now()));
+                return Ok(false);
+            }
+            let (first_grip, first_audio, _) =
+                first.unwrap_or(([0; 64], [[0; 2]; 512], std::time::Instant::now()));
+            playing |=
+                first_grip.iter().any(|&b| b != 0) || first_audio.iter().any(|&p| p != [0; 2]);
+            self.slots = self.slots.wrapping_add(2);
+            paired = double_report(
+                self.encoder.as_mut().unwrap(),
+                self.counter,
+                self.slots,
+                [&first_grip, &bytes],
+                [&first_audio, second],
+            )?;
+            &paired
+        } else if let Some(encoder) = &mut self.encoder {
             combined = speaker_report(
                 encoder,
                 self.counter,
@@ -77,7 +120,7 @@ impl Output {
 }
 impl Drop for Output {
     fn drop(&mut self) {
-        let _ = self.send([[0.; 2]; FRAME], Some(&[[0; 2]; 512]));
+        let _ = self.send([[0.; 2]; FRAME], Some(&[[0; 2]; 512]), self.double, true);
         unsafe { hidapi::SDL_hid_close(self.handle) };
     }
 }
@@ -108,6 +151,51 @@ fn speaker_report(
     ]);
     frame[13..77].copy_from_slice(grips);
     frame[77..79].copy_from_slice(&[0x93, 200]);
+    encode_speaker(encoder, front, &mut frame[79..279])?;
+    let crc = dualsense_bt_crc32(&frame[..394]);
+    frame[394..].copy_from_slice(&crc.to_le_bytes());
+    Ok(frame)
+}
+
+// Dual-slot wire format from sqlCRT/ds5dongle-bl618-opensource f7e36e1,
+// src/audio.c. Independent HID sequence and two-slot playback counter.
+fn double_report(
+    encoder: &mut opus::Encoder,
+    seq: u8,
+    slots: u8,
+    grips: [&[u8; 64]; 2],
+    front: [&[[i16; 2]; 512]; 2],
+) -> Result<[u8; 547]> {
+    let mut frame = [0; 547];
+    frame[..12].copy_from_slice(&[
+        0x39,
+        seq << 4,
+        0x91,
+        6,
+        0x7e,
+        48,
+        48,
+        48,
+        48,
+        slots,
+        0xd2,
+        64,
+    ]);
+    frame[140..142].copy_from_slice(&[0xd3, 200]);
+    for i in 0..2 {
+        frame[12 + i * 64..76 + i * 64].copy_from_slice(grips[i]);
+        encode_speaker(encoder, front[i], &mut frame[142 + i * 200..342 + i * 200])?;
+    }
+    let crc = dualsense_bt_crc32(&frame[..543]);
+    frame[543..].copy_from_slice(&crc.to_le_bytes());
+    Ok(frame)
+}
+
+fn encode_speaker(
+    encoder: &mut opus::Encoder,
+    front: &[[i16; 2]; 512],
+    dest: &mut [u8],
+) -> Result<()> {
     // Match the controller's speaker clock: 512 source frames become 480.
     let mut pcm = [0i16; 960];
     for (i, pair) in pcm.chunks_exact_mut(2).enumerate() {
@@ -121,12 +209,10 @@ fn speaker_report(
         }
     }
     ensure!(
-        encoder.encode(&pcm, &mut frame[79..279])? == 200,
+        encoder.encode(&pcm, dest)? == 200,
         "Unexpected DualSense Opus packet size"
     );
-    let crc = dualsense_bt_crc32(&frame[..394]);
-    frame[394..].copy_from_slice(&crc.to_le_bytes());
-    Ok(frame)
+    Ok(())
 }
 
 pub(crate) fn start(path: &str, speaker: bool, grips: bool) -> Result<Session> {
@@ -165,6 +251,9 @@ pub(crate) fn start(path: &str, speaker: bool, grips: bool) -> Result<Session> {
                     handle,
                     counter: 0,
                     playing: false,
+                    pending: None,
+                    double: false,
+                    slots: 0,
                     encoder,
                     grips,
                 };
@@ -173,7 +262,7 @@ pub(crate) fn start(path: &str, speaker: bool, grips: bool) -> Result<Session> {
                     &cancelled,
                     PERIOD,
                     speaker,
-                    |packet, front| output.send(packet, front),
+                    |packet, front, double, reset| output.send(packet, front, double, reset),
                 )
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));

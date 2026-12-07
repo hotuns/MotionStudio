@@ -69,6 +69,7 @@ pub fn start(state: AppState) {
             let running = matches!(snapshot.status.state.as_str(), "running" | "observing")
                 && !snapshot.status.ui_navigation
                 && !snapshot.status.binding_capture
+                && !snapshot.status.haptic_probe.as_ref().is_some_and(|s| s.running)
                 && !state.game_calibration.is_open()
                 && snapshot.status.motion.measuring.is_none();
             let capture = state
@@ -213,6 +214,7 @@ pub fn start(state: AppState) {
             }
             if !matches!(latest_status.state.as_str(), "running" | "observing")
                 || latest_status.binding_capture
+                || latest_status.haptic_probe.as_ref().is_some_and(|s| s.running)
                 || latest_status.ui_navigation
                 || state.game_calibration.is_open()
                 || latest_status.motion.measuring.is_some()

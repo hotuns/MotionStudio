@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { buttonNames, labels, type Device, type Snapshot, type Status } from '../types';
 import { DeviceMonitor } from './DeviceMonitor';
+import { SignalMonitor } from './SignalMonitor';
 import { StudioIcon } from './StudioIcon';
 import styles from './DevicePage.module.css';
 import motionStyles from './MotionControls.module.css';
@@ -100,6 +101,8 @@ export default function DevicePage({ snapshot, devicePath, device, active, busy,
         <p className={latest.state === 'faulted' ? styles.connectionError : styles.connectionHint} role={latest.state === 'faulted' ? 'alert' : 'status'}>{latest.message}</p>}
     </section>
     {device && <DeviceMonitor key={device.path + ':' + restartCount} device={device} status={status} />}
+    {device && <SignalMonitor key={device.path + ':' + restartCount}
+      gyro={device.gyro} status={status} />}
     {calibration && <details className={styles.details} ref={calibrationDetails}>
       <summary className={styles.foldHeading}><strong>设备校准</strong><span>静止校准 · 六面校准 · 设备方向与噪声</span></summary>
       {calibration}
@@ -125,6 +128,17 @@ export default function DevicePage({ snapshot, devicePath, device, active, busy,
           {stats?.sdl_poll_max_us != null && <div><dt>SDL 轮询耗时峰值</dt><dd>{stats.sdl_poll_max_us} μs</dd></div>}
           {status?.output_gamepad && stats?.feedback_tick_max_us != null && <div><dt>反馈处理耗时峰值</dt><dd>{stats.feedback_tick_max_us} μs</dd></div>}
           {stats?.input_full_batches != null && <div><dt>达到单轮事件上限次数</dt><dd>{stats.input_full_batches}</dd></div>}
+          {status?.emitting && stats?.output_intervals != null && <>
+            <div><dt>输入分批让出次数</dt><dd>{stats.input_budget_yields ?? 0}</dd></div>
+            <div><dt>输出间隔超出目标 P99</dt><dd>{stats.output_intervals ? ((stats.output_overrun_p99_us ?? 0) >= 4096 ? '≥ 4096' : stats.output_overrun_p99_us ?? 0) + ' μs' : '—'}</dd></div>
+            <div><dt>输出间隔峰值</dt><dd>{stats.output_interval_max_us ?? 0} μs</dd></div>
+            <div><dt>间隔达两倍周期 / 总次数</dt><dd>{stats.output_long_intervals ?? 0} / {stats.output_intervals}</dd></div>
+            <div><dt>输出提交耗时峰值</dt><dd>{stats.output_flush_max_us ?? 0} μs</dd></div>
+            {status.output_backend === 'hid_maestro' && stats.output && <>
+              <div><dt>键鼠写入与确认耗时峰值</dt><dd>{stats.output.wait_max_us} μs</dd></div>
+              <div><dt>键鼠排队耗时峰值</dt><dd>{stats.output.queue_max_us} μs</dd></div>
+            </>}
+          </>}
           {status?.output_gamepad && stats?.output?.pad_submit_max_us != null && <div><dt>手柄提交耗时峰值</dt><dd>{stats.output.pad_submit_max_us} μs</dd></div>}
           {status?.output_gamepad && stats?.output?.usb_queue && <>
             <div><dt>USB 排队数 / 峰值</dt><dd>{stats.output.usb_queue.depth} / {stats.output.usb_queue.peak_depth}</dd></div>

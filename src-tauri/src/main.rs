@@ -604,6 +604,31 @@ async fn set_binding_capture(state: State<'_, AppState>, active: bool) -> Result
     .await
 }
 #[tauri::command]
+async fn haptic_probe(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    expected_revision: u64,
+    session: u64,
+    preview: Option<motion_core::haptics::probe::Effect>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Main window required".into());
+    }
+    let state = state.inner().clone();
+    background(move || {
+        let _lock = state.operations.lock().map_err(text)?;
+        if preview.is_some() && (!window.is_visible().map_err(text)? || window.is_minimized().map_err(text)?) {
+            return Err("请先显示主窗口。".into());
+        }
+        state.client.request(Command::HapticProbe {
+            expected_revision,
+            session,
+            preview,
+        })
+    })
+    .await
+}
+#[tauri::command]
 async fn engine_action(state: State<'_, AppState>, action: String) -> Result<(), String> {
     let state = state.inner().clone();
     background(move || {
@@ -619,6 +644,7 @@ async fn engine_action(state: State<'_, AppState>, action: String) -> Result<(),
                 drop(snapshot);
                 state.client.request(Command::Stop)
             }
+            "watch_signals" => state.client.request(Command::WatchSignals),
             "scan" => state.client.request(Command::Scan),
             "calibrate" => state.client.request(Command::Calibrate),
             "recover" => state.client.restart(),
@@ -1000,6 +1026,17 @@ fn main() {
                 // Never leave the user with an invisible app if tray creation failed.
                 if window.try_state::<tray::TrayMenu>().is_some() && window.hide().is_ok() {
                     api.prevent_close();
+                    // WebView visibility events can be delayed until the window reopens.
+                    let state = window.state::<AppState>().inner().clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let Ok(_lock) = state.operations.lock() else { return };
+                        let probe = state.client.snapshot.lock().unwrap().status.haptic_probe.clone();
+                        if let Some(p) = probe.filter(|p| p.running) {
+                            if let Err(error) = state.client.request(Command::HapticProbe {
+                                expected_revision: p.revision, session: p.session, preview: None,
+                            }) { state.client.log(error); }
+                        }
+                    });
                 }
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
@@ -1011,6 +1048,8 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            tray::sync_tray,
+            tray::restore_main,
             set_binding_capture,
             binding_window::open_binding_window,
             binding_window::binding_window_state,
@@ -1053,6 +1092,7 @@ fn main() {
             hide_controller_groups,
             start_mapping,
             activate_profile,
+            haptic_probe,
             engine_action,
             set_shortcut_capture,
             motion_action,

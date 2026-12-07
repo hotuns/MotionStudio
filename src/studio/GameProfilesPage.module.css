@@ -26,7 +26,6 @@
   backdrop-filter: blur(8px);
   box-shadow: 0 4px 12px color-mix(in srgb, #000 10%, transparent);
 }
-.profileHeader { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .profileContext { margin: 0; color: var(--text-muted); font-size: 12px; }
 .configTabs {
   display: flex;
@@ -60,7 +59,7 @@
 .hint, .panel p { color: var(--text-muted); font-size: 12px; line-height: 1.7; }
 .notice, .warning { padding: 10px 12px; margin: 0; border: 1px solid var(--panel-border); border-left: 3px solid var(--accent); border-radius: var(--section-radius); background: var(--bg-1); line-height: 1.6; }
 .warning { border-left-color: var(--warn-accent); background: var(--warn-bg); color: var(--warn-text); }
-.gameOutput { display: flex; align-items: center; gap: 6px 8px; min-width: 0; color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.gameOutput { display: flex; align-items: center; gap: 8px; min-width: 0; margin-inline-start: auto; color: var(--text-muted); font-size: 12px; white-space: nowrap; }
 .gameOutput .outputSelect { width: 184px; max-width: 100%; min-height: 32px; padding: 6px 9px; border-radius: var(--control-radius); }
 .progress { margin-left: auto; display: grid; gap: 5px; text-align: right; } .progress strong { font-size: 24px; } .progress small, .progress span { color: var(--text-muted); font-size: 12px; font-weight: 400; }
 .empty { padding: 22px; max-width: 780px; } .empty h2 { margin-top: 10px; } .empty p { max-width: 620px; line-height: 1.6; }

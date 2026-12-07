@@ -68,8 +68,11 @@ export type Gyro = {
 };
 export type StickDirections = 'axis_threshold'|'eight_way';
 export type ControllerInputConfig={deadzone_left?:number;deadzone_right?:number;lstick_directions?:StickDirections;rstick_directions?:StickDirections;lstick_overlap_degrees?:number|null;rstick_overlap_degrees?:number|null;lstick_center:number[];rstick_center:number[];lstick_radial:number[];rstick_radial:number[];ltrig_min:number;ltrig_max:number;rtrig_min:number;rtrig_max:number;digital_triggers:boolean;ltrig_digital_threshold:number;rtrig_digital_threshold:number;trig_hysteresis:number;trig_debounce_ms:number};
-export type FeedbackConfig={rumble_enabled:boolean;rumble_gain:number;lightbar_enabled:boolean;audio_haptics_enabled?:boolean;audio_haptics_gain?:number;dualsense_triggers?:boolean;dualsense_bt_haptics?:boolean;dualsense_speaker?:boolean};
-export type HapticStatus={state:string;received_frames:number;sent_packets:number;dropped_frames:number;underrun_samples:number;clipped_samples:number;queued_ms:number;error:string|null};
+export type HapticFilter='balanced'|'legacy'|'minimum_phase'|'direct';
+export type HapticTuning={ds_filter:HapticFilter;ds_double:boolean;apex_filter:HapticFilter;ducking:boolean};
+export type HapticProbe={session:number;revision:number;running:boolean;complete:boolean;step:number;total:number};
+export type FeedbackConfig={haptic_tuning?:HapticTuning;rumble_enabled:boolean;rumble_gain:number;lightbar_enabled:boolean;audio_haptics_enabled?:boolean;audio_haptics_gain?:number;dualsense_triggers?:boolean;dualsense_bt_haptics?:boolean;dualsense_speaker?:boolean};
+export type HapticStatus={route:string;input_peak:number[];output_peak:number[];limited_samples:number;ducked_samples:number;missed_deadlines:number;callback_drops:number;max_write_us:number;max_interval_us:number;clock_corrections:number;buffer_target_ms:number;mode_flags:number[];state:string;received_frames:number;sent_packets:number;dropped_frames:number;underrun_samples:number;clipped_samples:number;queued_ms:number;error:string|null};
 export type TouchpadConfig={enabled:boolean;passthrough?:boolean;pointer_speed:number;scroll_speed:number;natural_scroll:boolean};
 export type TouchContact={active:boolean;x:number;y:number};
 export type JsmFile = {name:string;text:string};
@@ -101,13 +104,23 @@ export type Settings = {onboarding_pending?:boolean;games?:LibraryGame[];control
 export type Device = {touchpads?:number;rumble?:boolean;lightbar?:boolean;id:number;name:string;vendor:number;product:number;path:string;origin:'physical'|'virtual'|'unknown';gyro:boolean;gamepad:boolean;accelerometer:boolean;buttons:string[];open_error?:string};
 export type NavCommand='up'|'down'|'left'|'right'|'confirm'|'back'|'edit'|'save'|'sidebar'|'menu'|'previous_zone'|'next_zone';
 export type MappingStatus={name:string;input:string;output:string;trigger:NonNullable<TriggerSettings['trigger']>;active:boolean;latched:boolean;reason:string};
+export type GyroQuality = {
+  window:number; elapsed_us:number; received:number; invalid:number; repeated:number; linear:number;
+  moving:number; shared_host:number; sensor_advanced:number; integrated:number;
+};
+export type SignalPreview = {
+  time_ms:number;
+  gyro:[number,number,number,number,number,number][];
+  rumble:[number,number,number][];
+};
 export type Status = {
+  signal_preview?:SignalPreview;
   curve_probe?: {session_id:string;percent:number;phase:{phase:'waiting_for_mark'|'timing'|'finished'|'interrupted';seconds?:number}} | null;
   mapping?:MappingStatus[];
   mouse_display_sync?:{live:boolean;frame_hz:number;reports_per_frame:number;vrr?:boolean;fallback_hz?:number};
   output_preview?: OutputPreviewStatus | null;
   pad_outer_capture?: {serial: number; chord: string[]};
-  state:string;message:string;profile_id:string|null;profile_name:string|null;device:Device|null;emitting:boolean;binding_capture?:boolean;active_layers?:string[];visibility?:{requested:boolean;active:boolean;hidden_paths:string[];error:string|null};output_backend?:OutputBackend|null;output_gamepad?:GamepadStatus|null;feedback?:{active:boolean;awaiting_new_command:boolean;rumble:number[];lightbar:number[]|null;forwarded:number;haptics?:HapticStatus|null};touches?:TouchContact[][];revision:number;reconnects:number;reload_error:string|null;buttons:boolean[];axes:number[];processed_axes?:number[];gyro:number[];calibration_progress:number;motion:MotionTelemetry;input_serial:number;stick_regions?:('center'|'inner'|'outer')[];pad_region_capture?:{serial:number;chord:string[]};pad_shortcuts?:{input:string;target:string}[];pad_shortcut_events?:{serial:number;index:number}[];pad_shortcut_serial?:number;pad_shortcut_baseline?:number;last_input:string|null;input_chord?:string[];ui_navigation?:boolean;navigation_serial?:number;navigation_events?:{serial:number;command:NavCommand}[];navigation_held?:NavCommand[];stats:{gyro_events:number;gyro_hz:number;stale_events:number;invalid_timestamps:number;gaps:number;process_p99_us:number;queue_p99_us:number;queue_max_us?:number;gyro_host_gap_max_us?:number;sdl_poll_max_us?:number;feedback_tick_max_us?:number;input_full_batches?:number;mouse_counts:number[];output?:{pad_submit_max_us?:number;pad_reports?:number;usb_queue?:{depth:number;peak_depth:number;peak_wait_us:number};queued:number;coalesced_motion:number;mouse_reports:number;keyboard_reports:number;wait_total_us:number;wait_max_us:number;queue_max_us:number}};
+  state:string;message:string;profile_id:string|null;profile_name:string|null;device:Device|null;emitting:boolean;binding_capture?:boolean;active_layers?:string[];visibility?:{requested:boolean;active:boolean;hidden_paths:string[];error:string|null};output_backend?:OutputBackend|null;output_gamepad?:GamepadStatus|null;haptic_probe?:HapticProbe|null;feedback?:{active:boolean;awaiting_new_command:boolean;rumble:number[];lightbar:number[]|null;forwarded:number;haptics?:HapticStatus|null};touches?:TouchContact[][];revision:number;reconnects:number;reload_error:string|null;buttons:boolean[];axes:number[];processed_axes?:number[];gyro:number[];calibration_progress:number;motion:MotionTelemetry;input_serial:number;stick_regions?:('center'|'inner'|'outer')[];pad_region_capture?:{serial:number;chord:string[]};pad_shortcuts?:{input:string;target:string}[];pad_shortcut_events?:{serial:number;index:number}[];pad_shortcut_serial?:number;pad_shortcut_baseline?:number;last_input:string|null;input_chord?:string[];ui_navigation?:boolean;navigation_serial?:number;navigation_events?:{serial:number;command:NavCommand}[];navigation_held?:NavCommand[];stats:{gyro_quality?:GyroQuality;gyro_events:number;gyro_hz:number;stale_events:number;invalid_timestamps:number;gaps:number;process_p99_us:number;queue_p99_us:number;queue_max_us?:number;gyro_host_gap_max_us?:number;sdl_poll_max_us?:number;feedback_tick_max_us?:number;input_full_batches?:number;input_budget_yields?:number;output_intervals?:number;output_long_intervals?:number;output_interval_max_us?:number;output_flush_max_us?:number;output_overrun_p99_us?:number;mouse_counts:number[];output?:{pad_submit_max_us?:number;pad_reports?:number;usb_queue?:{depth:number;peak_depth:number;peak_wait_us:number};queued:number;coalesced_motion:number;mouse_reports:number;keyboard_reports:number;wait_total_us:number;wait_max_us:number;queue_max_us:number}};
 };
 export type JsmReport={profile:Profile;lines:{file:string;line:number;source:string;status:'converted'|'approximate'|'skipped'|'ignored'|'overridden'|'included';message:string}[];warnings:string[];converted:number;approximate:number;skipped:number};
 export type Snapshot = {status:Status;devices:Device[];restart_count:number;engine_ready:boolean;policy_error:string|null;logs:string[]};

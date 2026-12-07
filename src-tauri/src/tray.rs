@@ -1,8 +1,8 @@
 use motion_core::storage::Language;
 use tauri::{
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, Wry,
+    AppHandle, Emitter, Manager, Wry,
 };
 
 pub struct TrayMenu {
@@ -24,6 +24,118 @@ pub fn update_language(app: &AppHandle, language: Language) {
         let _ = menu.open.set_text(open);
         let _ = menu.quit.set_text(quit);
     }
+}
+
+#[derive(serde::Deserialize)]
+pub struct ProfileItem {
+    id: String,
+    name: String,
+    game: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct MenuState {
+    language: Language,
+    action: String,
+    enabled: bool,
+    switchable: bool,
+    current: Option<String>,
+    profiles: Vec<ProfileItem>,
+}
+
+fn caption(name: &str) -> String {
+    name.replace('&', "&&").replace(['\r', '\n', '\t'], " ")
+}
+
+#[tauri::command]
+pub fn sync_tray(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    model: MenuState,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Ok(());
+    }
+    let Some(items) = app.try_state::<TrayMenu>() else {
+        return Ok(());
+    };
+    let Some(icon) = app.tray_by_id("studio") else {
+        return Ok(());
+    };
+    let en = model.language == Language::En;
+    let label = match (model.action.as_str(), en) {
+        ("start", false) => "启动映射",
+        ("start", true) => "Start mapping",
+        ("waiting", false) => "取消等待",
+        ("waiting", true) => "Cancel waiting",
+        ("preparing", false) => "取消启动",
+        ("preparing", true) => "Cancel startup",
+        (_, false) => "停止映射",
+        (_, true) => "Stop mapping",
+    };
+    let action = MenuItem::with_id(
+        &app,
+        if model.action == "start" {
+            "studio-start"
+        } else {
+            "studio-stop"
+        },
+        label,
+        model.enabled,
+        None::<&str>,
+    )
+    .map_err(crate::text)?;
+    let profiles = Submenu::new(
+        &app,
+        if en {
+            "Quick switch"
+        } else {
+            "快速切换配置"
+        },
+        model.switchable && !model.profiles.is_empty(),
+    )
+    .map_err(crate::text)?;
+    let mut groups = std::collections::HashMap::new();
+    for entry in model.profiles {
+        let parent = if let Some(game) = entry.game {
+            if !groups.contains_key(&game) {
+                let group = Submenu::new(&app, caption(&game), true).map_err(crate::text)?;
+                profiles.append(&group).map_err(crate::text)?;
+                groups.insert(game.clone(), group);
+            }
+            &groups[&game]
+        } else {
+            &profiles
+        };
+        let selected = model.current.as_ref() == Some(&entry.id);
+        let name = format!(
+            "{}{}",
+            if selected { "✓  " } else { "     " },
+            caption(&entry.name)
+        );
+        let item = MenuItem::with_id(
+            &app,
+            format!("studio-profile:{}", entry.id),
+            name,
+            true,
+            None::<&str>,
+        )
+        .map_err(crate::text)?;
+        parent.append(&item).map_err(crate::text)?;
+    }
+    let sep = PredefinedMenuItem::separator(&app).map_err(crate::text)?;
+    let end = PredefinedMenuItem::separator(&app).map_err(crate::text)?;
+    let menu = Menu::with_items(
+        &app,
+        &[&items.open, &sep, &action, &profiles, &end, &items.quit],
+    )
+    .map_err(crate::text)?;
+    icon.set_menu(Some(menu)).map_err(crate::text)
+}
+
+#[tauri::command]
+pub fn restore_main(app: AppHandle) {
+    restore(&app);
 }
 
 fn restore(app: &AppHandle) {
@@ -53,6 +165,13 @@ pub fn install(app: &AppHandle, language: Language) -> anyhow::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "studio-open" => restore(app),
             "studio-quit" => app.exit(0),
+            id if matches!(id, "studio-start" | "studio-stop")
+                || id.starts_with("studio-profile:") =>
+            {
+                if app.emit_to("main", "studio-tray", id).is_err() {
+                    restore(app);
+                }
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

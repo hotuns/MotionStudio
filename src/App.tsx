@@ -1171,7 +1171,7 @@ export default function App() {
   function stop() {
     startupHandled.current=true;
     void run(async () => {
-      const offerSupport = !['settings','components','output','overlay'].includes(page) && !dirty && !measuring && !captureActive &&
+      const offerSupport = document.visibilityState==='visible' && !['settings','components','output','overlay'].includes(page) && !dirty && !measuring && !captureActive &&
         !document.querySelector('dialog[open]') && support.eligibleAfterSession();
       await invoke('engine_action', { action: 'stop' });
       const stopped = await syncEngineSnapshot();
@@ -1221,6 +1221,66 @@ export default function App() {
   const profileOptions = useMemo(() => entries.map(entry => ({
     id: entry.id, name: entry.id === profileId ? profileName ?? entry.profile.name : entry.profile.name,
   })), [entries, profileId, profileName]);
+  const trayAction = status?.state==='preparing_output' ? 'preparing' : waiting ? 'waiting' : status?.emitting ? 'stop' : 'start';
+  const trayBlocked = calibrating || measuring || !!status?.haptic_probe?.running || captureActive || !!batch || !!bindingWindowId;
+  const trayReady = !!snapshot?.engine_ready && !trayBlocked;
+  const trayHandler = useRef<(id:string)=>void>(()=>{});
+  useLayoutEffect(()=>{
+    trayHandler.current = id => {
+      if (inFlight.current || !workspace || !trayReady) return;
+      if (id==='studio-stop') {
+        if (trayAction!=='start') stop();
+        return;
+      }
+      void run(async()=>{
+        try {
+          if (wizardOpen || editor || creating || deleting || confirmDiscard) {
+            await invoke('restore_main');
+            return;
+          }
+          if (dirty) throw new Error('请先保存或撤销当前配置的修改。');
+          if (id==='studio-start') {
+            if (trayAction!=='start') return;
+            const latest = await syncEngineSnapshot();
+            if (latest.status.emitting || ['waiting','preparing_output'].includes(latest.status.state)) return;
+            if (!await startMapping(true)) await invoke('restore_main');
+            return;
+          }
+          if (!id.startsWith('studio-profile:')) return;
+          const target = entries.find(item=>item.id===id.slice('studio-profile:'.length));
+          if (!target) return;
+          if (hasUnboundActions(target.profile)) throw new Error('请先给待绑定的动作设置手柄输入。');
+          await invoke('activate_profile',{id:target.id,alreadyApplied:true});
+          manualProfileSelection.current=true;
+          setFailedApplyId(null);
+          await refresh(target.id);
+        } catch(error) {
+          await invoke('restore_main');
+          throw error;
+        }
+      });
+    };
+  });
+  useEffect(()=>{
+    if (!native) return;
+    let disposed=false;
+    const listener=listen<string>('studio-tray',({payload})=>{if(!disposed)trayHandler.current(payload);});
+    return ()=>{disposed=true;void listener.then(unlisten=>unlisten());};
+  },[native]);
+  const trayLanguage=workspace?.settings.language??getLanguage();
+  const trayProfiles=useMemo(()=>entries.map(({id,profile})=>({
+    id,name:profile.name,game:gameOf(games,id)?.name??null,
+  })),[entries,games]);
+  const trayCurrent=trayAction==='start' ? profileId : runningProfile;
+  const trayEnabled=trayReady && (trayAction!=='start'||!!profileId);
+  useEffect(()=>{
+    if(!native || !workspace)return;
+    void invoke('sync_tray',{model:{
+      language:trayLanguage,action:trayAction,enabled:trayEnabled,switchable:trayReady,
+      current:trayCurrent??null,profiles:trayProfiles,
+    }}).catch(error=>console.warn('Tray menu',error));
+  },[native,!!workspace,trayLanguage,trayAction,trayEnabled,trayReady,trayCurrent,trayProfiles]);
+
   const openCalibration = useCallback((curveMode?: boolean, flickMode?: boolean) => {
     if (profileId) void run(() => invoke('open_calibration_window', {
       profileId, curveMode, flickMode, theme:document.documentElement.dataset.theme==='light'?'light':'dark',

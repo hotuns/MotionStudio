@@ -5,7 +5,6 @@ use super::*;
 struct Press {
     index: usize,
     inputs: Vec<String>,
-    output: String,
     threshold: f32,
     active: bool,
 }
@@ -33,13 +32,8 @@ impl PressHandoff {
                         .any(|input| input.starts_with("touch_swipe_"))
             })
             .filter_map(|(index, (action, _))| {
-                let outputs = crate::bindings::action_outputs(&action.output);
-                if !outputs.is_some_and(|parts| {
-                        parts
-                            .iter()
-                            .any(|output| crate::bindings::wheel_delta(output).is_none())
-                    })
-                {
+                let pins = &engine.action_pins[index];
+                if pins.pad.is_empty() && pins.keys.is_empty() {
                     return None;
                 }
                 Some(Press {
@@ -48,7 +42,6 @@ impl PressHandoff {
                         .into_iter()
                         .map(String::from)
                         .collect(),
-                    output: action.output.clone(),
                     threshold: action.threshold,
                     active: true,
                 })
@@ -76,7 +69,7 @@ impl PressHandoff {
                 .controls
                 .result
                 .sink_outputs
-                .get_pin(ACTIONS, &format!("raw:{}", press.index))
+                .get_pin(ACTIONS, &self.engine.action_pins[press.index].raw)
                 .is_some_and(|value| value.as_bool());
         }
         self.presses.retain(|press| {
@@ -114,7 +107,7 @@ impl PressHandoff {
     }
     pub fn merge(&self, frame: &mut Frame) {
         for press in self.presses.iter().filter(|press| press.active) {
-            hold_action_outputs(&press.output, &mut frame.pad, &mut frame.held);
+            self.engine.action_pins[press.index].hold(&mut frame.pad, &mut frame.held);
         }
     }
 }

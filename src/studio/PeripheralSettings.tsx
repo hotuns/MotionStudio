@@ -1,12 +1,13 @@
 import type {Device,Profile,Status,FeedbackConfig,TouchpadConfig} from '../types';
+import {HapticLab} from './HapticLab';
 import {Range,Toggle} from './Controls';
 import {settingStyles} from './SettingLayout';
 import styles from './MotionControls.module.css';
 export const feedbackConfig=(profile:Profile)=>({rumble_enabled:true,rumble_gain:1,lightbar_enabled:true,...profile.feedback,audio_haptics_enabled:profile.feedback?.audio_haptics_enabled??false,audio_haptics_gain:profile.feedback?.audio_haptics_gain??1});
 export const touchpadConfig=(profile:Profile):TouchpadConfig=>({enabled:false,pointer_speed:1,scroll_speed:1,natural_scroll:true,...profile.touchpad});
-type Props={profile:Profile;device?:Device|null;status?:Status;layerMode?:boolean;update:(change:(profile:Profile)=>void)=>void};
+type Props={canProbe?:boolean;profileId?:string;profile:Profile;device?:Device|null;status?:Status;layerMode?:boolean;update:(change:(profile:Profile)=>void)=>void};
 
-export function FeedbackSettings({profile,device,status,layerMode,update}:Props){
+export function FeedbackSettings({canProbe,profileId,profile,device,status,layerMode,update}:Props){
  const config=feedbackConfig(profile),runtime=status?.feedback;
  const native=profile.virtual_gamepad==='dualsense'&&!!(config.dualsense_bt_haptics||config.dualsense_triggers||config.dualsense_speaker);
  const set=<K extends keyof FeedbackConfig>(key:K,value:FeedbackConfig[K])=>update(p=>{const next={...feedbackConfig(p),[key]:value};
@@ -41,7 +42,7 @@ export function FeedbackSettings({profile,device,status,layerMode,update}:Props)
   <div className={settingStyles.fieldGrid}>
    {profile.virtual_gamepad==='dualsense'&&<div>
     <Toggle label="DualSense 原生反馈" settingPath="feedback.dualsense_bt_haptics" disabled={layerMode} value={native} onChange={setNative}/>
-    <p className={styles.hint}>蓝牙直连也能获得插线级体验：自动适配游戏震动与触觉反馈，同时完整回传自适应扳机和手柄扬声器音效。</p>
+    <p className={styles.hint}>同时转发游戏的震动指令、触觉波形、自适应扳机和扬声器音效。实际播放效果取决于游戏和手柄固件。</p>
     {native&&<Range label="音圈触觉强度" settingPath="feedback.audio_haptics_gain" value={config.audio_haptics_gain} min={0} max={2} step={0.05} unit="×" onChange={v=>set('audio_haptics_gain',v)}/>}
    </div>}
    {!native&&<div>
@@ -56,7 +57,7 @@ export function FeedbackSettings({profile,device,status,layerMode,update}:Props)
    <p className={styles.hint}>把游戏原生 DualSense 触觉震动转给飞智八爪鱼 6 Pro 握把（支持有线和无线接收器）。</p>
    {config.audio_haptics_enabled && /APEX command 0xa1 timed out/i.test(runtime?.haptics?.error || (status?.state==='faulted' && status.message) || '') &&
     <p role="alert">读取八爪鱼配置槽超时。请关闭飞智空间站网页并退出 xHaptics Engine，再启动映射。若仍超时，请退出 Motion Studio，将手柄关机再开机，然后只打开 Motion Studio 重试。</p>}
-   <p className={styles.hint}>需先在「设置与组件」安装 usbip-win2 驱动；游戏音频输出仍选你原来的耳机或音箱即可。</p>
+   <p className={styles.hint}>请先在「组件管理」安装 usbip-win2 驱动。游戏音频仍可输出到耳机或音箱。</p>
    {config.audio_haptics_enabled&&<Range label="音圈触觉强度" settingPath="feedback.audio_haptics_gain" value={config.audio_haptics_gain} min={0} max={2} step={0.05} unit="×" onChange={v=>set('audio_haptics_gain',v)}/>}
    {runtime?.haptics&&<div role="status">
     <p>{runtime.haptics.error?'音圈输出异常':runtime.haptics.state==='streaming'?'音圈输出已建立':runtime.haptics.state==='starting'?'正在检查音圈接口':runtime.haptics.state==='paused'?'音圈输出已暂停':'音圈输出已停止'}</p>
@@ -64,8 +65,12 @@ export function FeedbackSettings({profile,device,status,layerMode,update}:Props)
     <p>接收音频帧：<span translate="no">{runtime.haptics.received_frames}</span> · 发送波形包：<span translate="no">{runtime.haptics.sent_packets}</span> · 缓冲：<span translate="no">{runtime.haptics.queued_ms} ms</span></p>
    </div>}
   </>}
+  {!layerMode&&profile.virtual_gamepad!=='none'&&<HapticLab key={profile.virtual_gamepad+'/'+native+'/'+config.audio_haptics_enabled}
+    canProbe={canProbe} profileId={profileId} status={status} device={device} native={native}
+    apex={profile.virtual_gamepad==='dualsense'&&config.audio_haptics_enabled} rumble={!native&&config.rumble_enabled}
+    value={config.haptic_tuning} onChange={v=>set('haptic_tuning',v)}/>}
   {device&&<p className={styles.hint}>所选接口：{device.rumble?'支持震动':'未报告震动支持'} · {device.lightbar?'支持灯光':'未报告灯光支持'}</p>}
-  {profile.virtual_gamepad==='none'?<p className={styles.hint}>选择虚拟手柄输出后，游戏反馈回传才会运行。</p>:runtime?.active?<p role="status">{runtime.awaiting_new_command?'等待新的游戏反馈':'正在回传游戏反馈'} · <span translate="no">{Math.round(runtime.rumble[0]*100)}% / {Math.round(runtime.rumble[1]*100)}%</span></p>:null}
+  {profile.virtual_gamepad==='none'?<p className={styles.hint}>选择虚拟手柄输出后，游戏反馈回传才会运行。</p>:runtime?.active&&!status?.haptic_probe?.running?<p role="status">{runtime.awaiting_new_command?'等待新的游戏反馈':'正在回传游戏反馈'} · <span translate="no">{Math.round(runtime.rumble[0]*100)}% / {Math.round(runtime.rumble[1]*100)}%</span></p>:null}
   <p className={styles.hint}>停止映射、断连或录键时会自动停震，防止手柄一直震不停。</p>
  </div>;
 }

@@ -6,8 +6,8 @@ use std::{
     path::PathBuf,
 };
 
-// v35 accepts multi-input gyro activation and pause expressions on Start/Apply.
-pub const PROTOCOL_VERSION: u32 = 35;
+// v37 adds raw sample diagnostics and a short-lived signal preview subscription.
+pub const PROTOCOL_VERSION: u32 = 38;
 pub const MAX_MESSAGE: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -48,8 +48,14 @@ pub struct Request {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
+    WatchSignals,
     Start {
         config: Box<RunConfig>,
+    },
+    HapticProbe {
+        expected_revision: u64,
+        session: u64,
+        preview: Option<crate::haptics::probe::Effect>,
     },
     Navigate {
         device_path: String,
@@ -115,7 +121,32 @@ pub enum Command {
     Shutdown,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GyroQuality {
+    pub window: u64,
+    pub elapsed_us: u64,
+    pub received: u64,
+    pub invalid: u64,
+    pub repeated: u64,
+    pub linear: u64,
+    pub moving: u64,
+    pub shared_host: u64,
+    pub sensor_advanced: u64,
+    pub integrated: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SignalPreview {
+    pub time_ms: u64,
+    // XYZ in millidegrees/s, host and sensor intervals in µs (-1 unavailable), class.
+    pub gyro: Vec<[i32; 6]>,
+    // Time in ms, strong and weak intensity in permille.
+    pub rumble: Vec<[u32; 3]>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Stats {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gyro_quality: Option<GyroQuality>,
     pub gyro_events: u64,
     pub gyro_hz: f64,
     pub stale_events: u64,
@@ -129,6 +160,18 @@ pub struct Stats {
     pub gyro_host_gap_max_us: u64,
     #[serde(default)]
     pub input_full_batches: u64,
+    #[serde(default)]
+    pub input_budget_yields: u64,
+    #[serde(default)]
+    pub output_intervals: u64,
+    #[serde(default)]
+    pub output_long_intervals: u64,
+    #[serde(default)]
+    pub output_interval_max_us: u64,
+    #[serde(default)]
+    pub output_flush_max_us: u64,
+    #[serde(default)]
+    pub output_overrun_p99_us: u64,
     #[serde(default)]
     pub sdl_poll_max_us: u64,
     #[serde(default)]
@@ -183,6 +226,10 @@ pub struct Status {
     pub output_preview: Option<crate::output::OutputPreview>,
     #[serde(default)]
     pub feedback: crate::feedback::FeedbackStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal_preview: Option<SignalPreview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub haptic_probe: Option<crate::haptics::probe::Report>,
     pub revision: u64,
     pub reconnects: u64,
     pub reload_error: Option<String>,
@@ -244,6 +291,8 @@ impl Default for Status {
             mouse_display_sync: None,
             output_preview: None,
             feedback: Default::default(),
+            signal_preview: None,
+            haptic_probe: None,
             revision: 0,
             reconnects: 0,
             reload_error: None,

@@ -1,5 +1,6 @@
 use crate::{calibration::Calibration, guardian::Guard, io_clock::IoClock};
 mod curve_probe;
+mod signals;
 use curve_probe::CurveProbe;
 use anyhow::{bail, Context, Result};
 use motion_core::{
@@ -125,9 +126,9 @@ impl Publisher {
             .try_send(event)
             .map_err(|_| anyhow::anyhow!("界面通信队列不可用，已停止输出"))
     }
-    pub fn status(&self, status: &Status) {
+    pub fn status(&self, status: Status) {
         let _ = self.0.try_send(Event::Status {
-            status: Box::new(status.clone()),
+            status: Box::new(status),
         });
     }
 }
@@ -179,11 +180,17 @@ pub struct Runtime {
     next_discovery: Instant,
     last_status: Instant,
     last_advance: Instant,
+    // A sliced drain resumes immediately without advancing the input clock.
+    input_watermark: Option<u64>,
+    deferred_event: Option<InputEvent>,
+    last_output_flush: Option<Instant>,
+    output_overrun: Histogram,
     press_handoffs: Vec<motion_core::engine::PressHandoff>,
     io_clock: IoClock,
     last_stats: Instant,
     last_samples: u64,
     last_gyro_host_ns: Option<u64>,
+    signals: signals::Signals,
     navigation: motion_core::navigation::Navigation,
     processing: Histogram,
     queue: Histogram,
@@ -205,6 +212,9 @@ pub struct Runtime {
     haptics: Option<motion_core::haptics::Session>,
     haptic_identity: Option<(String, Vec<u8>)>,
     last_feedback: Instant,
+    probe_port: motion_core::haptics::probe::Port,
+    grip_playback: Option<motion_core::haptics::probe::Playback>,
+    apex_mode: Option<[u8; 2]>,
 }
 impl Runtime {
     fn gamepad_output_configured(&self) -> bool {
@@ -218,7 +228,12 @@ impl Runtime {
         status.curve_probe = self.curve_probe.map(|probe| probe.status);
         status.mouse_display_sync = self.io_clock.status();
         status.feedback = self.feedback.status.clone();
+        if self.engine.is_some() && status.device.is_some() {
+            status.signal_preview = self.signals.preview();
+        }
+        if let Some(scan)=&self.grip_playback {status.haptic_probe=Some(scan.report.clone());}
         if let Some(relay) = &self.sony_relay {
+            if let Some(usb)=relay.usb_status(){status.feedback.haptics=Some(usb);}
             status.feedback.rumble = relay.rumble_levels();
             status.feedback.active = status.emitting && !self.output_paused() && !status.ui_navigation;
         }
@@ -234,6 +249,9 @@ impl Runtime {
                 status.mapping = self.engine.as_ref().map(Engine::mapping_status).unwrap_or_default();
             }
         }
+        if let Some(engine) = &self.engine {
+            status.motion = engine.motion.telemetry.clone();
+        }
         status.motion.filters = self
             .engine
             .as_ref()
@@ -242,7 +260,7 @@ impl Runtime {
         status
     }
     fn publish_status(&self) {
-        self.publisher.status(&self.status_snapshot());
+        self.publisher.status(self.status_snapshot());
     }
     pub fn new(dll: PathBuf, publisher: Publisher, watch: Arc<Mutex<Option<PathBuf>>>) -> Self {
         let now = Instant::now();
@@ -261,11 +279,16 @@ impl Runtime {
             next_discovery: Instant::now(),
             last_status: Instant::now(),
             last_advance: now,
+            input_watermark: None,
+            deferred_event: None,
+            last_output_flush: None,
+            output_overrun: Histogram::default(),
             press_handoffs: vec![],
             io_clock: IoClock::new(now),
             last_stats: Instant::now(),
             last_samples: 0,
             last_gyro_host_ns: None,
+            signals: Default::default(),
             navigation: Default::default(),
             processing: Histogram::default(),
             queue: Histogram::default(),
@@ -287,6 +310,9 @@ impl Runtime {
             haptics: None,
             haptic_identity: None,
             last_feedback: Instant::now(),
+            probe_port: Default::default(),
+            grip_playback: None,
+            apex_mode: None,
         }
     }
     fn clear_outputs(&mut self) -> Result<()> {
@@ -311,6 +337,9 @@ impl Runtime {
         Ok(())
     }
     fn reset_feedback(&mut self) -> Result<()> {
+        self.end_grip_playback();
+        self.signals.motors([0.; 2]);
+        self.apex_mode=None;
         if let Some(grip) = &self.grip_rumble { grip.levels(false); }
         if let Some(session) = &self.haptics {
             session.bus.suspend();
@@ -342,36 +371,143 @@ impl Runtime {
         if let Some(relay) = &mut self.sony_relay { relay.update(false, [None; 2], &[], None, None, 0.)?; }
         Ok(())
     }
+    fn end_grip_playback(&mut self) {
+        if let Some(mut scan) = self.grip_playback.take() {
+            // Discard accumulated actions, including gyro motion caused by the preview.
+            if let Some(engine) = &mut self.engine {
+                engine.reset();
+                if let Some(sdl) = self.sdl.as_ref().filter(|s| s.is_connected()) {
+                    for event in sdl.snapshot() {
+                        engine.process_snapshot(&event);
+                    }
+                }
+            }
+            scan.report.running = false;
+            self.status.haptic_probe = Some(scan.report);
+            self.probe_port.gate(false);
+            self.track_pad_shortcut(true);
+        }
+    }
+
+    fn haptic_probe(
+        &mut self,
+        revision: u64,
+        session: u64,
+        preview: Option<motion_core::haptics::probe::Effect>,
+    ) -> Result<()> {
+        use motion_core::haptics::probe::{Playback, Route};
+        let Some(effect) = preview else {
+            if self.grip_playback.as_ref().is_some_and(|scan| {
+                scan.report.revision == revision && scan.report.session == session
+            }) {
+                self.clear_outputs_or_fault()?;
+            }
+            return Ok(());
+        };
+        anyhow::ensure!(effect.valid(), "震动体验参数超出范围。");
+        let available = self.engine.as_ref().is_some_and(|engine| {
+            let cfg = &engine.profile.feedback;
+            match effect.route {
+                Route::Apex => cfg.audio_haptics_enabled && self.probe_port.ready()
+                    && self.haptics.as_ref().is_some_and(|h| h.bus.identity().is_some()),
+                Route::DualSense => cfg.dualsense_native() && self.probe_port.ready()
+                    && self.sony_relay.is_some(),
+                Route::Rumble => cfg.rumble_enabled && self.sony_relay.is_none()
+                    && (self.haptics.as_ref().is_some_and(|h| h.bus.identity().is_some())
+                        || self.status.device.as_ref().is_some_and(|d| d.rumble)),
+            }
+        });
+        anyhow::ensure!(
+            available && self.gamepad_output_configured()
+                && self.status.emitting && !self.status.ui_navigation
+                && self.status.state == "running" && self.status.revision == revision
+                && !self.output_paused() && self.active_layers.is_empty()
+                && self.engine.as_ref().is_some_and(|engine| !engine.is_measuring()),
+            "请应用对应的震动设置，启动映射并回到基础层。"
+        );
+        let feedback = &self.engine.as_ref().context("No active profile")?.profile.feedback;
+        let gain = if effect.route == Route::Rumble { feedback.rumble_gain } else { feedback.audio_haptics_gain };
+        anyhow::ensure!(gain > 0., "当前通道的震动强度为零，请调高并应用后再体验。");
+        self.clear_outputs_or_fault()?;
+        self.probe_port.gate(true);
+        self.status.haptic_probe = None;
+        self.grip_playback = Some(Playback::new(revision, session, effect));
+        Ok(())
+    }
     fn output_paused(&self) -> bool {
-        self.calibration.is_some()
+        self.grip_playback.is_some()
+            || self.calibration.is_some()
             || self.status.binding_capture
             || self.resync_input
             || self.measurement_input_interrupted
             || self.active_curve_probe().is_some()
     }
     fn update_feedback(&mut self) {
+        let probing = self.grip_playback.is_some();
         let active = self.status.emitting
             && self.gamepad_output_configured()
-            && !self.output_paused()
+            && (probing || !self.output_paused())
             && !self.status.ui_navigation;
-        if let Some(frame) = self.output.as_mut().and_then(|output| output.feedback()) {
+        if let Some(mut frame) = self.output.as_mut().and_then(|output| output.feedback()) {
             let mut cfg = self
                 .engine
                 .as_ref()
                 .map(|engine| engine.profile.feedback.clone())
                 .unwrap_or_default();
+            if probing {
+                // Drain the game during playback. Use the applied gains and transport.
+                frame = Default::default();
+                cfg.lightbar_enabled = false;
+            }
+            if self.haptics.is_some() {
+                if let Some(command) = frame.grip_updates.last() {
+                    self.apex_mode = Some([command[0], command[1]]);
+                }
+                if self
+                    .apex_mode
+                    .is_some_and(|[mode, improved]| mode & 1 == 0 && improved == 0)
+                {
+                    frame.rumble = [0.; 2];
+                }
+            }
             let now = self.sdl.as_ref().map_or(0, |sdl| sdl.now_ns() / 1_000_000);
-            if self.sony_relay.is_some() { cfg.rumble_enabled = false; }
-            let grips = self.grip_rumble.as_ref().map_or([0.; 2], |bus| bus.levels(active && cfg.rumble_enabled));
+            if self.sony_relay.is_some() {
+                cfg.rumble_enabled = false;
+            }
+            let grips = if let Some(playback) = &self.grip_playback {
+                // Use the router's independent level input. Never latch a synthetic
+                // ping in the virtual device or reuse a game's last rumble command.
+                playback.rumble().unwrap_or_default()
+            } else {
+                self.grip_rumble.as_ref()
+                    .map_or([0.; 2], |bus| bus.levels(active && cfg.rumble_enabled))
+            };
             let mut plan = self.feedback.tick(&frame, &cfg, active, now, grips);
             if let Some(relay) = &mut self.sony_relay {
-                if let Err(error) = relay.update(active, frame.trigger_updates, &frame.grip_updates, plan.lightbar, frame.speaker_test, cfg.audio_haptics_gain) {
+                if let Err(error) = relay.update(
+                    active,
+                    frame.trigger_updates,
+                    &frame.grip_updates,
+                    plan.lightbar,
+                    frame.speaker_test,
+                    cfg.audio_haptics_gain,
+                ) {
                     self.fault(error.to_string());
                     return;
                 }
             }
-            if let Some((grips, gain)) = self.sony_relay.as_ref().and_then(|relay|
-                relay.bluetooth_audio.as_ref().map(|session| (session, relay.waveform_gain(cfg.audio_haptics_gain)))) {
+            let levels = self.sony_relay.as_ref().map_or(self.feedback.status.rumble, |r| r.rumble_levels());
+            self.signals.motors(if active { levels } else { [0.; 2] });
+            if let Some((grips, gain)) = self.sony_relay.as_ref().and_then(|relay| {
+                relay
+                    .bluetooth_audio
+                    .as_ref()
+                    .map(|session| (session, cfg.audio_haptics_gain))
+            }) {
+                grips.bus.configure(
+                    cfg.haptic_tuning,
+                    frame.grip_updates.last().map(|v| [v[0], v[1]]),
+                );
                 grips.bus.update(active, gain, [0.; 2]);
                 let status = grips.bus.status();
                 self.feedback.status.haptics = Some(status.clone());
@@ -381,6 +517,7 @@ impl Runtime {
                 }
             }
             if let Some(session) = &self.haptics {
+                session.bus.configure(cfg.haptic_tuning, self.apex_mode);
                 session.bus.update(
                     active && cfg.audio_haptics_enabled,
                     cfg.audio_haptics_gain,
@@ -397,6 +534,11 @@ impl Runtime {
             }
             if let Some(sdl) = self.sdl.as_mut().filter(|_| self.sony_relay.is_none()) {
                 sdl.feedback(&plan);
+            }
+        }
+        if let Some(scan) = &mut self.grip_playback {
+            if !active || !scan.pump(&mut self.probe_port) {
+                let _ = self.clear_outputs_or_fault();
             }
         }
     }
@@ -429,6 +571,8 @@ impl Runtime {
         result
     }
     fn stop_haptics(&mut self) -> Result<()> {
+        self.end_grip_playback();
+        self.probe_port = Default::default();
         self.grip_rumble.take();
         if let Some(mut relay) = self.sony_relay.take() {
             if let Some(mut grips) = relay.bluetooth_audio.take() {
@@ -454,6 +598,8 @@ impl Runtime {
             .filter(|_| self.sdl.as_ref().is_some_and(Sdl::is_connected))
     }
     fn close_input(&mut self) {
+        self.input_watermark = None;
+        self.deferred_event = None;
         self.sdl.take();
         self.calibration_controls = None;
         self.curve_probe = None;
@@ -481,6 +627,9 @@ impl Runtime {
         result
     }
     fn finish_session(&mut self, message: &str, keep_input: bool) -> Result<()> {
+        self.input_watermark = None;
+        self.deferred_event = None;
+        self.last_output_flush = None;
         self.calibration_controls = None;
         self.curve_probe = None;
         let mut result = self.close_output();
@@ -554,13 +703,35 @@ impl Runtime {
         for handoff in &self.press_handoffs {
             handoff.merge(&mut frame);
         }
-        if let Some(guard) = &mut self.guard {
+        Self::apply_frame(&mut self.guard, &mut self.output, &frame)
+    }
+    fn dispatch_current(&mut self, between_slots: bool) -> Result<()> {
+        let Some(engine) = &self.engine else { return Ok(()) };
+        if !self.press_handoffs.is_empty() {
+            return self.dispatch(engine.frame.clone());
+        }
+        let frame = &engine.frame;
+        if between_slots {
+            if let Some(output) = &mut self.output {
+                if output.stage_continuous(frame)? {
+                    return Ok(());
+                }
+            }
+        }
+        Self::apply_frame(&mut self.guard, &mut self.output, frame)
+    }
+    fn apply_frame(
+        guard: &mut Option<Guard>,
+        output: &mut Option<Dispatcher<Box<dyn Sink>>>,
+        frame: &Frame,
+    ) -> Result<()> {
+        if let Some(guard) = guard.as_mut() {
             guard.before(&frame.held)?;
         }
-        if let Some(output) = &mut self.output {
-            output.apply(&frame)?;
+        if let Some(output) = output {
+            output.apply(frame)?;
         }
-        if let Some(guard) = &mut self.guard {
+        if let Some(guard) = guard {
             guard.after(&frame.held)?;
         }
         Ok(())
@@ -643,7 +814,7 @@ impl Runtime {
             .as_ref()
             .context("Missing configuration")?
             .clone();
-        let mut engine = Engine::new(motion_core::layers::resolve(&config.profile, &[])?)?;
+        let mut engine = Engine::from_base_profile(&config.profile)?;
         self.layer_activation = Default::default();
         self.active_layers.clear();
         self.status.active_layers.clear();
@@ -660,7 +831,13 @@ impl Runtime {
         );
         self.engine = Some(engine);
         self.last_samples = 0;
+        self.input_watermark = None;
+        self.deferred_event = None;
+        self.last_output_flush = None;
+        self.output_overrun = Histogram::default();
         self.last_gyro_host_ns = None;
+        self.signals.reset();
+        self.status.stats.gyro_quality = None;
         self.processing = Histogram::default();
         self.queue = Histogram::default();
         self.last_stats = Instant::now();
@@ -704,9 +881,13 @@ impl Runtime {
                         )?);
                     }
                     let pcm = if let Some(apex) = &self.haptics {
-                        Some(apex.bus.pcm_sink())
+                        Some(self.probe_port.connect(apex.bus.pcm_sink(), apex.bus.pcm_sink()))
                     } else if feedback.dualsense_native() {
-                        self.sony_relay.as_ref().and_then(|relay| relay.pcm_sink())
+                        self.sony_relay.as_ref().and_then(|relay| {
+                            let game = relay.pcm_sink()?;
+                            let probe = relay.pcm_sink()?;
+                            Some(self.probe_port.connect(game, probe))
+                        })
                     } else {
                         if self.status.device.as_ref().is_some_and(|d| d.gamepad && d.origin != InputOrigin::Virtual
                             && d.vendor == 0x054c && matches!(d.product, 0x0ce6 | 0x0df2)) {
@@ -958,6 +1139,7 @@ impl Runtime {
         path: PathBuf,
         preserve_press: bool,
     ) -> Result<()> {
+        if self.grip_playback.is_some() { bail!("请先停止震动体验，再应用配置。"); }
         if self.status.binding_capture {
             bail!("请先结束映射录入并松开手柄，再应用配置");
         }
@@ -1084,7 +1266,7 @@ impl Runtime {
         profile: Profile,
         path: PathBuf,
     ) -> Result<()> {
-        let mut next = Engine::new(motion_core::layers::resolve(&profile, &[])?)?;
+        let mut next = Engine::from_base_profile(&profile)?;
         // Reuse the connected SDL session and its FIFO. Do not drain or reseed
         // from a newer snapshot: a queued release belongs to the old press.
         if let Some(sdl) = &mut self.sdl {
@@ -1155,6 +1337,7 @@ impl Runtime {
                 }
             }
             Control::Request(request) => {
+                let watching = matches!(request.command, Command::WatchSignals);
                 let shutdown = matches!(request.command, Command::Shutdown);
                 let shortcut_update = matches!(&request.command, Command::SetPadShortcuts { .. });
                 let status_before_reply = shortcut_update
@@ -1167,6 +1350,7 @@ impl Runtime {
                             | Command::Stop
                             | Command::RecoverVisibility
                             | Command::TrialTurn { .. }
+                            | Command::HapticProbe { .. }
                             | Command::StartCurveProbe { .. }
                             | Command::MarkCurveProbe { .. }
                             | Command::CancelCurveProbe { .. }
@@ -1175,14 +1359,23 @@ impl Runtime {
                     );
                 let mut measurement = None;
                 let result = (|| -> Result<()> {
-                    if self.active_curve_probe().is_some() && matches!(request.command,
+                    let changes_input = matches!(request.command,
                         Command::Navigate { .. } | Command::Calibrate | Command::CalibrateFace { .. }
                         | Command::SetSensorCalibration { .. } | Command::BeginMeasure { .. }
                         | Command::TrialTurn { .. } | Command::EndMeasure { .. } | Command::ResetPose
-                    ) {
+                    );
+                    if self.grip_playback.is_some() && (changes_input || matches!(request.command,
+                        Command::StartCurveProbe { .. } | Command::SetBindingCapture { active:true }
+                    )) { bail!("请先停止震动体验。"); }
+                    if self.active_curve_probe().is_some() && changes_input {
                         bail!("请先结束当前曲线测量。");
                     }
                     match request.command {
+                        Command::WatchSignals => {
+                            self.signals.watch();
+                            Ok(())
+                        }
+                        Command::HapticProbe{expected_revision,session,preview}=>self.haptic_probe(expected_revision,session,preview),
                         Command::Start { config } => self.start(*config),
                         Command::Navigate { device_path } => {
                             if self.calibration.is_some()
@@ -1432,7 +1625,7 @@ impl Runtime {
                         }
                     }
                 })();
-                if !shortcut_update {
+                if !shortcut_update && !watching {
                     self.track_pad_shortcut(true);
                 }
                 if status_before_reply {
@@ -1448,7 +1641,7 @@ impl Runtime {
                     error: result.err().map(|e| format!("{e:#}")),
                     measurement,
                 })?;
-                if !status_before_reply {
+                if !status_before_reply && !watching {
                     self.publish_status();
                 }
                 if shutdown {
@@ -1459,6 +1652,9 @@ impl Runtime {
         Ok(true)
     }
     fn lost_device(&mut self) -> Result<()> {
+        self.input_watermark = None;
+        self.deferred_event = None;
+        self.last_output_flush = None;
         if self.config.is_none() {
             self.stop("手柄已断开")?;
             self.next_discovery = Instant::now();
@@ -1762,26 +1958,29 @@ impl Runtime {
             }
             return Ok(());
         }
-        let probing = self.active_curve_probe().is_some();
+        let probing = self.active_curve_probe().is_some() || self.grip_playback.is_some();
         if let Some(engine) = &mut self.engine {
+            let integrated = engine.clock.stats.integrated;
             if from_snapshot || probing {
                 engine.process_snapshot(&event)
             } else {
                 engine.process(&event)
             };
-            self.status.motion = engine.motion.telemetry.clone();
-            self.status.processed_axes = engine.processed_axes();
+            if matches!(event, InputEvent::Gyro { .. }) && engine.clock.stats.integrated > integrated {
+                self.signals.integrated();
+            }
+            if controls_event {
+                self.status.processed_axes = engine.processed_axes();
+            }
         }
-        if controls_event {
+        if controls_event && self.grip_playback.is_none() {
             self.track_pad_shortcut(from_snapshot);
         }
         if controls_event && !from_snapshot && !probing {
             self.sync_layers()?;
         }
         if !self.output_paused() && !self.seeding {
-            if let Some(engine) = &self.engine {
-                self.dispatch(engine.frame.clone())?;
-            }
+            self.dispatch_current(true)?;
         }
         Ok(())
     }
@@ -1856,6 +2055,12 @@ impl Runtime {
     fn track_pad_shortcut(&mut self, baseline: bool) {
         let [left, right] = self.base_stick_positions();
         self.status.stick_regions = [left.region, right.region];
+        if baseline {
+            self.reset_pad_shortcut_events();
+        }
+        if self.status.pad_shortcuts.is_empty() {
+            return;
+        }
         let [touch1, touch2] = self.shortcut_touch_inputs();
         let [lt_soft, lt_full, rt_soft, rt_full] = self
             .engine
@@ -1871,12 +2076,6 @@ impl Runtime {
             && !self.output_paused()
             && !self.seeding
             && !self.engine.as_ref().is_some_and(Engine::is_measuring);
-        if baseline {
-            self.reset_pad_shortcut_events();
-        }
-        if self.status.pad_shortcuts.is_empty() {
-            return;
-        }
         let pressed = pressed_inputs(&self.status.buttons, &self.status.processed_axes, 0.6);
         let retained = pressed_inputs(&self.status.buttons, &self.status.processed_axes, 0.5);
         let mut matched = None;
@@ -1948,6 +2147,9 @@ impl Runtime {
         let Some(config) = self.config.as_ref() else {
             return Ok(());
         };
+        if config.profile.layers.is_empty() && self.active_layers.is_empty() {
+            return Ok(());
+        }
         if self.engine.is_none() || self.engine.as_ref().is_some_and(Engine::is_measuring) {
             return Ok(());
         }
@@ -2056,6 +2258,9 @@ impl Runtime {
             .saturating_duration_since(self.last_advance)
             .as_secs_f32();
         self.last_advance = advance_at;
+        if !self.status.emitting || self.output_paused() || self.engine.is_none() {
+            self.last_output_flush = None;
+        }
         if let Some(probe) = self.active_curve_probe() {
             self.io_clock.begin_flush(pass);
             return self.emit_curve_frame(probe.status.percent);
@@ -2073,13 +2278,22 @@ impl Runtime {
         };
         let now_ns = self.sdl.as_ref().map(Sdl::now_ns).unwrap_or(0);
         engine.advance_output(dt, now_ns);
-        self.status.motion = engine.motion.telemetry.clone();
-        if let Some(engine) = &self.engine {
-            self.dispatch(engine.frame.clone())?;
-        }
+        self.dispatch_current(false)?;
         self.io_clock.begin_flush(pass);
         if let Some(output) = &mut self.output {
+            let start = Instant::now();
             output.flush_output()?;
+            if self.status.emitting {
+                let stats = &mut self.status.stats;
+                stats.output_flush_max_us = stats.output_flush_max_us.max(start.elapsed().as_micros() as u64);
+                if let Some(previous) = self.last_output_flush.replace(start) {
+                    let interval = start.saturating_duration_since(previous);
+                    stats.output_intervals += 1;
+                    stats.output_long_intervals += u64::from(interval >= pass.output_interval * 2);
+                    stats.output_interval_max_us = stats.output_interval_max_us.max(interval.as_micros() as u64);
+                    self.output_overrun.add(interval.saturating_sub(pass.output_interval).as_nanos() as u64);
+                }
+            }
         }
         Ok(())
     }
@@ -2118,21 +2332,34 @@ impl Runtime {
         }
         Ok(())
     }
-    fn poll_inputs(&mut self) -> Result<()> {
+    fn poll_inputs(&mut self, pass: IoPass) -> Result<()> {
+        let resume = self.input_watermark.take();
         let Some(sdl) = &mut self.sdl else {
             return Ok(());
         };
         // Decide timeouts only through input known to have been polled. A
         // faster output tick could otherwise overtake a queued release.
-        let watermark = sdl.now_ns();
-        let poll_start = Instant::now();
-        sdl.poll_events()?;
-        self.status.stats.sdl_poll_max_us = self.status.stats.sdl_poll_max_us
-            .max(poll_start.elapsed().as_micros() as u64);
+        let watermark = if pass.input_due {
+            let at = sdl.now_ns();
+            let poll_start = Instant::now();
+            sdl.poll_events()?;
+            self.status.stats.sdl_poll_max_us = self.status.stats.sdl_poll_max_us
+                .max(poll_start.elapsed().as_micros() as u64);
+            at
+        } else if let Some(at) = resume {
+            at
+        } else {
+            return Ok(());
+        };
         let mut drained = false;
+        let mut finish_pair = None;
         for index in 0..256 {
             let Some(sdl) = &self.sdl else { break };
-            let Some(event) = sdl.take_event()? else {
+            let next = match self.deferred_event.take() {
+                Some(event) => Some(event),
+                None => sdl.take_event()?,
+            };
+            let Some(event) = next else {
                 drained = true;
                 break;
             };
@@ -2141,13 +2368,31 @@ impl Runtime {
                 break;
             }
             let host_ns = event.time().host_ns;
+            // SDL emits one event per axis. Allow one adjacent companion with
+            // the same timestamp, keeping any other event first in the FIFO.
+            if let Some((stamp, other)) = finish_pair {
+                if !matches!(event, InputEvent::Axis { index, .. } if index == other && stamp == host_ns) {
+                    self.deferred_event = Some(event);
+                    break;
+                }
+            }
+            let pair = match event {
+                InputEvent::Axis { index: axis @ 0..=3, .. } => Some((host_ns, axis ^ 1)),
+                _ => None,
+            };
+            if index == 255 && self.status.emitting && pair.is_some() && finish_pair.is_none() {
+                self.deferred_event = Some(event);
+                self.status.stats.input_full_batches += 1;
+                break;
+            }
             let age = sdl.now_ns().saturating_sub(host_ns);
             let stats = &mut self.status.stats;
             stats.queue_max_us = stats.queue_max_us.max(age / 1000);
             if index == 255 {
                 stats.input_full_batches += 1;
             }
-            if matches!(event, InputEvent::Gyro { .. }) {
+            if let InputEvent::Gyro { time, value } = event {
+                self.signals.gyro(time, value);
                 if let Some(last) = self.last_gyro_host_ns.replace(host_ns) {
                     stats.gyro_host_gap_max_us = stats.gyro_host_gap_max_us
                         .max(host_ns.saturating_sub(last) / 1000);
@@ -2180,6 +2425,22 @@ impl Runtime {
                 self.config.is_none() || self.measurement_input_interrupted,
             )?;
             self.processing.add(start.elapsed().as_nanos() as u64);
+            if finish_pair.is_some() {
+                break;
+            }
+            if self.status.emitting && self.io_clock.yield_input(pass, Instant::now()) {
+                self.status.stats.input_budget_yields += 1;
+                if pair.is_none() {
+                    break;
+                }
+                finish_pair = pair;
+            } else if index == 254 && self.status.emitting {
+                // Reserve the last slot for a companion axis at the batch cap.
+                finish_pair = pair;
+            }
+        }
+        if !drained && self.sdl.is_some() && self.status.device.is_some() {
+            self.input_watermark = Some(watermark);
         }
         if self.status.device.is_some() && self.connected_input().is_none() {
             self.lost_device()?;
@@ -2206,9 +2467,7 @@ impl Runtime {
                     self.sync_layers()?;
                 }
                 if changed || trigger_changed {
-                    if let Some(engine) = &self.engine {
-                        self.dispatch(engine.frame.clone())?;
-                    }
+                    self.dispatch_current(true)?;
                 }
             }
         }
@@ -2287,17 +2546,26 @@ impl Runtime {
             }
         }
         let pass = self.io_clock.begin(Instant::now());
-        if !pass.input_due && !pass.output_due {
+        if !pass.input_due && !pass.output_due && self.input_watermark.is_none() {
             self.io_clock.wait_until(pass.wake);
             return Ok(());
         }
-        if pass.input_due {
-            self.poll_inputs()?;
+        if pass.input_due || (!pass.output_due && self.input_watermark.is_some()) {
+            self.poll_inputs(pass)?;
+            if !pass.output_due && self.input_watermark.is_some() && self.status.emitting {
+                // Recheck the output deadline before feedback or UI publication.
+                self.io_clock.finish(pass, true);
+                return Ok(());
+            }
         }
         if pass.output_due {
             self.output_pass(pass)?;
         }
         if self.last_stats.elapsed() >= Duration::from_secs(1) {
+            let window = self.signals.finish_window(self.last_stats.elapsed());
+            self.status.stats.gyro_quality = self.status.device.as_ref()
+                .filter(|device| device.gyro && self.engine.is_some())
+                .map(|_| window);
             if let Some(engine) = &self.engine {
                 let count = engine.gyro_events;
                 self.status.stats.gyro_hz = count.saturating_sub(self.last_samples) as f64
@@ -2311,6 +2579,8 @@ impl Runtime {
             }
             self.status.stats.process_p99_us = self.processing.summary().p99_us;
             self.status.stats.queue_p99_us = self.queue.summary().p99_us;
+            self.status.stats.output_overrun_p99_us = self.output_overrun.summary().p99_us;
+            self.output_overrun = Histogram::default();
             if let Some(output) = &self.output {
                 self.status.stats.mouse_counts = output.mouse_counts;
                 self.status.stats.output = output.stats();
@@ -2319,7 +2589,9 @@ impl Runtime {
             self.processing = Histogram::default();
             self.queue = Histogram::default();
         }
-        if self.last_feedback.elapsed() >= Duration::from_millis(8) {
+        // Supply a continuous test stream in smaller chunks than either physical packet.
+        let feedback_ms = if self.grip_playback.is_some() { 4 } else { 8 };
+        if self.last_feedback.elapsed() >= Duration::from_millis(feedback_ms) {
             let start = Instant::now();
             self.update_feedback();
             self.last_feedback = Instant::now();
@@ -2332,7 +2604,7 @@ impl Runtime {
             self.publish_status();
             self.last_status = Instant::now();
         }
-        self.io_clock.finish(pass);
+        self.io_clock.finish(pass, self.input_watermark.is_some());
         Ok(())
     }
 }
@@ -2390,7 +2662,7 @@ pub fn run(dll: &Path) -> Result<()> {
         Err(error) => {
             runtime.status.visibility.error = Some(format!("上次隐藏恢复未完成：{error:#}"));
             runtime.status.state = "faulted".into();
-            runtime.publisher.status(&runtime.status);
+            runtime.publish_status();
         }
     }
     if let Err(error) = runtime.scan() {

@@ -78,8 +78,11 @@ impl IoClock {
 
     pub fn begin(&mut self, now: Instant) -> IoPass {
         let interval = Duration::from_nanos(1_000_000_000 / u64::from(self.output_hz()));
+        self.begin_at(now, interval, self.display_tick(interval))
+    }
+
+    fn begin_at(&mut self, now: Instant, interval: Duration, tick: Option<Instant>) -> IoPass {
         let poll_interval = Duration::from_nanos(1_000_000_000 / u64::from(self.rates.polling_hz));
-        let tick = self.display_tick(interval);
         #[cfg(windows)]
         let margin = self.precise.margin();
         #[cfg(not(windows))]
@@ -103,10 +106,26 @@ impl IoClock {
         self.schedule.flushed(Instant::now());
     }
 
-    pub fn finish(&mut self, pass: IoPass) {
+    /// Keep the native scheduling deadlines. Only bound how much FIFO work we
+    /// do before checking them again. A simultaneous poll still has a chance
+    /// to supply fresh input to this slot, even after a long SDL pump.
+    pub fn yield_input(&mut self, pass: IoPass, now: Instant) -> bool {
+        if pass.output_due {
+            let budget = (pass.output_interval / 2).min(Duration::from_micros(750));
+            let limit = pass.started + budget;
+            return now >= pass.display_tick.map_or(limit, |t| t.min(limit));
+        }
+        // Reuse this pass's display prediction. The native clock accounts for
+        // lead time and slack without taking the display lock for every event.
+        self.begin_at(now, pass.output_interval, pass.display_tick).output_due
+    }
+
+    pub fn finish(&mut self, pass: IoPass, backlog: bool) {
         let tick = self.display_tick(pass.output_interval);
         let wake = self.schedule.finish(pass, Instant::now(), tick);
-        self.wait_until(wake);
+        if !backlog {
+            self.wait_until(wake);
+        }
     }
 
     pub fn status(&self) -> Option<DisplaySyncStatus> {

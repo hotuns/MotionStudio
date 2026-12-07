@@ -350,12 +350,19 @@ impl NativeInput {
         self.trigger_stages = JsmTriggerStages::default();
         self.trigger_blocked = [false; 2];
     }
+    pub fn invalidate_input(&mut self) {
+        self.runner.result.same_input = false;
+    }
     pub fn tick(&mut self, raw: &SigMap, dt: f32, snapshot: bool) {
         if snapshot {
             self.runner.state.clear();
+            self.invalidate_input();
         }
         self.runner.eval(raw, dt);
-        self.signals.clear();
+        // A timer-only tick can reuse source preprocessing. FlexInput still
+        // advances stateful triggers and rebound, and all graph nodes run.
+        self.runner.result.same_input = true;
+        flexinput_core::recycle_keys(&mut self.signals);
         for (pin, value) in self.runner.result.sink_outputs.pins_of(PROCESSED) {
             self.signals.set_pin(SOURCE, pin, *value);
         }
@@ -388,12 +395,10 @@ impl NativeInput {
         }
         // Both forms come from the native calibrated Vec2. Every Studio reader
         // sees its radial correction, rather than mixing raw scalar axes in.
-        for stick in ["left_stick", "right_stick"] {
+        for (i, stick) in ["left_stick", "right_stick"].into_iter().enumerate() {
             let value = self.stick(stick);
-            self.signals
-                .set_pin(SOURCE, &format!("{stick}_x"), Signal::Float(value.x));
-            self.signals
-                .set_pin(SOURCE, &format!("{stick}_y"), Signal::Float(value.y));
+            self.signals.set_pin(SOURCE, AXES[2 * i], Signal::Float(value.x));
+            self.signals.set_pin(SOURCE, AXES[2 * i + 1], Signal::Float(value.y));
         }
     }
     pub fn stick(&self, pin: &str) -> Vec2 {

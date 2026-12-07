@@ -337,20 +337,50 @@ fn button_condition(
     condition.expect("validated chord")
 }
 
-fn hold_action_outputs(output: &str, pad: &mut Option<PadState>, held: &mut BTreeSet<String>) {
-    for part in crate::bindings::action_outputs(output).expect("validated action outputs") {
-        if let Some(pin) = crate::bindings::pad_output_pin(part) {
-            if let Some(pad) = pad {
+// Parse the validated outputs once per profile or layer, including handoffs.
+// Trigger recognition and chord timing still run on every control event.
+struct ActionPins {
+    condition: String,
+    raw: String,
+    pad: Vec<String>,
+    keys: Vec<String>,
+    wheel: Option<[i32; 2]>,
+}
+
+impl ActionPins {
+    fn compile(actions: &[Action]) -> Vec<Self> {
+        actions.iter().enumerate().map(|(i, action)| {
+            let mut pins = Self {
+                condition: i.to_string(),
+                raw: format!("raw:{i}"),
+                pad: Vec::new(),
+                keys: Vec::new(),
+                wheel: None,
+            };
+            for part in crate::bindings::action_outputs(&action.output).expect("validated action outputs") {
+                if let Some(pin) = crate::bindings::pad_output_pin(part) {
+                    pins.pad.push(pin.into());
+                } else if let Some(delta) = crate::bindings::wheel_delta(part) {
+                    pins.wheel = Some(delta);
+                } else {
+                    pins.keys.push(part.into());
+                }
+            }
+            pins
+        }).collect()
+    }
+    fn hold(&self, pad: &mut Option<PadState>, held: &mut BTreeSet<String>) {
+        if let Some(pad) = pad {
+            for pin in &self.pad {
                 pad.set(pin, Signal::Bool(true));
-                match pin {
+                match pin.as_str() {
                     "left_trigger" => pad.left_trigger_pressed = true,
                     "right_trigger" => pad.right_trigger_pressed = true,
                     _ => {}
                 }
             }
-        } else if crate::bindings::wheel_delta(part).is_none() {
-            held.insert(part.into());
         }
+        held.extend(self.keys.iter().cloned());
     }
 }
 
@@ -610,7 +640,8 @@ pub struct Engine {
     signals: SigMap,
     raw_signals: SigMap,
     input: NativeInput,
-    base_input: NativeInput,
+    base_input: Option<NativeInput>,
+    action_pins: Vec<ActionPins>,
     stick_mouse_graph: GraphRunner,
     source_has_mic_button: bool,
     touchpad: crate::touchpad::NativeTouchpad,
@@ -733,7 +764,23 @@ impl Engine {
             })
             .collect()
     }
-    pub fn new(mut profile: Profile) -> Result<Self> {
+    fn needs_base_input(profile: &Profile) -> bool {
+        profile.layers.iter().any(|layer| {
+            ["input", "stick_deadzone", "stick_rebound_ms"]
+                .iter()
+                .any(|key| layer.settings.contains_key(*key))
+        })
+    }
+    pub fn new(profile: Profile) -> Result<Self> {
+        let separate = Self::needs_base_input(&profile);
+        Self::build(profile, separate)
+    }
+    pub fn from_base_profile(base: &Profile) -> Result<Self> {
+        // Layer resolution strips the layer definitions. Inspect the original
+        // profile so both filter histories are seeded before the first edge.
+        Self::build(crate::layers::resolve(base, &[])?, Self::needs_base_input(base))
+    }
+    fn build(mut profile: Profile, separate: bool) -> Result<Self> {
         profile.materialize_gamepad_bindings();
         profile.validate()?;
         let mut signals = SigMap::default();
@@ -751,7 +798,8 @@ impl Engine {
         let (controls, competitions) = controls(&profile, &mapped_actions);
         let mut this = Self {
             input: NativeInput::new(&profile),
-            base_input: NativeInput::new(&profile),
+            base_input: separate.then(|| NativeInput::new(&profile)),
+            action_pins: ActionPins::compile(&mapped_actions),
             stick_mouse_graph: stick_mouse_graph(&profile),
             source_has_mic_button: false,
             touchpad: crate::touchpad::NativeTouchpad::new(profile.touchpad.clone()),
@@ -839,9 +887,16 @@ impl Engine {
             self.touchpad.configure(profile.touchpad.clone());
         }
         let input_changed =
-            profile.input.parameters(&profile) != self.profile.input.parameters(&self.profile);
+            profile.input.parameters(&profile) != self.profile.input.parameters(&self.profile)
+                || profile.trigger_stages != self.profile.trigger_stages;
         if input_changed {
-            self.input.configure(&profile);
+            if self.base_input.is_some() {
+                self.input.configure(&profile);
+            } else {
+                // Ad-hoc layer outside the original profile. Preserve the
+                // existing physical history for base activation thresholds.
+                self.base_input = Some(std::mem::replace(&mut self.input, NativeInput::new(&profile)));
+            }
         }
         if serde_json::to_value(&profile.stick_mouse)?
             != serde_json::to_value(&self.profile.stick_mouse)?
@@ -936,6 +991,7 @@ impl Engine {
                 .map(|_| Default::default())
                 .collect();
             self.controls = controls;
+            self.action_pins = ActionPins::compile(&actions);
             self.mapped_actions = actions;
         }
         let gyro_clock_changed = std::mem::discriminant(&profile.gyro.timestamp_source)
@@ -1056,6 +1112,14 @@ impl Engine {
         self.profile.virtual_gamepad == GamepadTarget::DualSense && self.profile.touchpad.passthrough
     }
 
+    fn set_raw_input(&mut self, pin: &str, value: Signal) {
+        self.raw_signals.set_pin(SOURCE, pin, value);
+        self.input.invalidate_input();
+        if let Some(base) = &mut self.base_input {
+            base.invalidate_input();
+        }
+    }
+
     fn refresh_sticks(&mut self, time: f64, filter: bool) {
         let time = self.stick_time.max(time);
         let dt = (time - self.stick_time).clamp(0., 0.05) as f32;
@@ -1065,22 +1129,29 @@ impl Engine {
                 .get_pin(SOURCE, pin)
                 .is_some_and(|s| s.as_bool())
         });
-        for (i, prefix) in ["left", "right"].into_iter().enumerate() {
-            self.raw_signals.set_pin(
-                SOURCE,
-                &format!("{prefix}_stick"),
-                Signal::Vec2(self.raw_sticks[i]),
-            );
+        const STICKS: [&str; 2] = ["left_stick", "right_stick"];
+        for (i, pin) in STICKS.into_iter().enumerate() {
+            self.raw_signals
+                .set_pin(SOURCE, pin, Signal::Vec2(self.raw_sticks[i]));
         }
         self.input.tick(&self.raw_signals, dt, !filter);
-        self.base_input.tick(&self.raw_signals, dt, !filter);
-        self.signals.clone_from(&self.input.signals);
+        if let Some(base) = &mut self.base_input {
+            base.tick(&self.raw_signals, dt, !filter);
+        }
+        // Borrow the same processed values for layer activation and shortcuts.
+        // Keep the editable control bus separate from the physical input bus.
+        flexinput_core::recycle_keys(&mut self.signals);
+        for ((source, pin), &value) in &self.input.signals {
+            self.signals.set_pin(source, pin, value);
+        }
         // Evaluate native swipe gestures before actions/layers on every FIFO
         // control edge and drained input tick, independently of mouse routing.
-        let swipes = if self.passes_touch() {
+        let passthrough = self.passes_touch();
+        let base = self.base_input.as_mut().unwrap_or(&mut self.input);
+        let swipes = if passthrough {
             for pin in ["btn_touchpad", "touch1_active", "touch2_active"] {
                 self.signals.set_pin(SOURCE, pin, Signal::Bool(false));
-                self.base_input.signals.set_pin(SOURCE, pin, Signal::Bool(false));
+                base.signals.set_pin(SOURCE, pin, Signal::Bool(false));
             }
             [false; 4]
         } else {
@@ -1088,26 +1159,22 @@ impl Engine {
         };
         for (pin, down) in crate::touchpad::SWIPE_PINS.into_iter().zip(swipes) {
             self.signals.set_pin(SOURCE, pin, Signal::Bool(down));
-            self.base_input
-                .signals
-                .set_pin(SOURCE, pin, Signal::Bool(down));
+            base.signals.set_pin(SOURCE, pin, Signal::Bool(down));
         }
-        for (i, (prefix, stick)) in [("left", Stick::Left), ("right", Stick::Right)]
-            .into_iter().enumerate()
-        {
-            let pin = format!("{prefix}_stick");
+        for (i, stick) in [Stick::Left, Stick::Right].into_iter().enumerate() {
+            let pin = STICKS[i];
             // Studio's controls and gyro run in separate graphs. Keep the
             // original processed vector on the input bus for the RWS sweep.
             let value = if self.measuring.is_some() && stick == self.profile.gyro.motion.flick.stick
             {
-                self.signals.set_pin(SOURCE, &pin, Signal::Vec2(Vec2::ZERO));
+                self.signals.set_pin(SOURCE, pin, Signal::Vec2(Vec2::ZERO));
                 self.signals
-                    .set_pin(SOURCE, &format!("{pin}_x"), Signal::Float(0.));
+                    .set_pin(SOURCE, AXES[2 * i], Signal::Float(0.));
                 self.signals
-                    .set_pin(SOURCE, &format!("{pin}_y"), Signal::Float(0.));
+                    .set_pin(SOURCE, AXES[2 * i + 1], Signal::Float(0.));
                 Vec2::ZERO
             } else {
-                self.input.stick(&pin)
+                self.input.stick(pin)
             };
             let directions = [
                 self.profile.input.lstick_directions,
@@ -1117,13 +1184,13 @@ impl Engine {
                 self.profile.input.lstick_overlap_degrees,
                 self.profile.input.rstick_overlap_degrees,
             ][i];
-            for (direction, value) in ["left", "right", "up", "down"]
-                .into_iter()
+            for (&direction, value) in DIRECTIONS[i * 4..i * 4 + 4]
+                .iter()
                 .zip(directions.values(value, overlap))
             {
                 self.signals.set_pin(
                     SOURCE,
-                    &format!("{prefix}_stick_{direction}"),
+                    direction,
                     Signal::Float(value),
                 );
             }
@@ -1132,7 +1199,7 @@ impl Engine {
             for zone in STICK_ZONE_PINS[i] {
                 self.signals.set_pin(SOURCE, zone, Signal::Bool(position.pressed(i, zone)));
             }
-            let base_value = self.base_input.stick(&pin);
+            let base_value = self.base_source().stick(pin);
             let base_boundary = self.base_zone_settings
                 .boundary(i, self.base_positions[i].region == StickRegion::Outer);
             self.base_positions[i] = if base_value == value && base_boundary == boundary {
@@ -1154,11 +1221,12 @@ impl Engine {
         axes
     }
 
+    fn base_source(&self) -> &NativeInput {
+        self.base_input.as_ref().unwrap_or(&self.input)
+    }
     pub fn base_trigger_inputs(&self) -> [Option<&'static str>; 4] {
         TRIGGER_STAGE_PINS.map(|pin| {
-            self.base_input
-                .signals
-                .get_pin(SOURCE, pin)
+            self.base_source().signals.get_pin(SOURCE, pin)
                 .is_some_and(|v| v.as_bool())
                 .then_some(pin)
         })
@@ -1174,7 +1242,9 @@ impl Engine {
         self.stick_time = 0.;
         self.action_time_ns = 0;
         self.input.reset();
-        self.base_input.reset();
+        if let Some(base) = &mut self.base_input {
+            base.reset();
+        }
         self.stick_mouse_graph.state.clear();
         self.raw_sticks = [Vec2::ZERO; 2];
         for value in self.raw_signals.values_mut() {
@@ -1290,6 +1360,12 @@ impl Engine {
             pad.right_x = axis_to_i16(base_x + self.turn_stick);
             pad
         });
+        if self.motion_held.is_empty() && self.touchpad.held.is_empty() {
+            if self.frame.held != self.controls_held {
+                self.frame.held.clone_from(&self.controls_held);
+            }
+            return;
+        }
         self.frame.held = self
             .controls_held
             .union(&self.motion_held)
@@ -1307,7 +1383,7 @@ impl Engine {
             .measuring
             .as_ref()
             .map(|_| self.motion.telemetry.clone());
-        self.motion.reset(&self.profile.gyro);
+        self.motion.reset_stream(&self.profile.gyro);
         if let Some(t) = measurement {
             self.motion.measurement_mode();
             self.motion.telemetry.measuring = self.measuring.clone();
@@ -1433,7 +1509,7 @@ impl Engine {
         }
         let base_value = || {
             input_pin(input)
-                .and_then(|pin| self.base_input.signals.get_pin(SOURCE, pin))
+                .and_then(|pin| self.base_source().signals.get_pin(SOURCE, pin))
                 .map_or(0., |v| v.as_float())
         };
         let (index, part) = if let Some(part) = input.strip_prefix("left_stick_") {
@@ -1446,7 +1522,7 @@ impl Engine {
         if STICK_ZONE_PINS[index].contains(&input) {
             return f32::from(self.base_positions[index].pressed(index, input));
         }
-        let value = self.base_input.stick(if index == 0 {
+        let value = self.base_source().stick(if index == 0 {
             "left_stick"
         } else {
             "right_stick"
@@ -1580,8 +1656,9 @@ impl Engine {
                     .is_some_and(|v| v.as_bool())
             };
             let disposition = self.chord_wait.action(i);
-            let condition = get(&i.to_string()) && !disposition.rejected;
-            let raw = get(&format!("raw:{i}"));
+            let pins = &self.action_pins[i];
+            let condition = get(&pins.condition) && !disposition.rejected;
+            let raw = get(&pins.raw);
             if disposition.consumed {
                 state.gate = Default::default();
                 state.hold_back = Default::default();
@@ -1660,19 +1737,14 @@ impl Engine {
                     .unwrap_or("idle")
             };
             if active {
-                hold_action_outputs(&action.output, &mut self.physical_pad, &mut self.controls_held);
+                pins.hold(&mut self.physical_pad, &mut self.controls_held);
             }
             let rising = !state.active;
             if active && rising && allow_toggle {
-                for output in crate::bindings::action_outputs(&action.output)
-                    .into_iter()
-                    .flatten()
-                {
-                    if let Some(delta) = crate::bindings::wheel_delta(output) {
-                        for (i, d) in delta.into_iter().enumerate() {
-                            self.frame.scroll[i] += d;
-                            state.pending_scroll[i] += d;
-                        }
+                if let Some(delta) = pins.wheel {
+                    for (i, d) in delta.into_iter().enumerate() {
+                        self.frame.scroll[i] += d;
+                        state.pending_scroll[i] += d;
                     }
                 }
                 state.repeat_armed = action.repeat_ms.is_some();
@@ -1789,7 +1861,7 @@ impl Engine {
         match *event {
             InputEvent::Button { index, down, .. } => {
                 if let Some(pin) = BUTTON_PINS.get(index as usize) {
-                    self.raw_signals.set_pin(SOURCE, pin, Signal::Bool(down));
+                    self.set_raw_input(pin, Signal::Bool(down));
                     self.refresh_sticks(now_ns as f64 / 1e9, allow_toggle);
                     self.eval_controls(allow_toggle, now_ns);
                 }
@@ -1806,7 +1878,7 @@ impl Engine {
                     if index >= 4 {
                         v = v.max(0.0);
                     }
-                    self.raw_signals.set_pin(SOURCE, pin, Signal::Float(v));
+                    self.set_raw_input(pin, Signal::Float(v));
                     if index < 4 {
                         self.raw_sticks[index as usize / 2][index as usize % 2] = v;
                     }
@@ -1893,8 +1965,7 @@ impl Engine {
             .iter()
             .zip(self.touchpad.fields())
         {
-            self.raw_signals
-                .set_pin(SOURCE, pin, Signal::Bool(contact.active));
+            self.set_raw_input(pin, Signal::Bool(contact.active));
         }
     }
     pub fn touch_contacts(&self) -> crate::touchpad::Contacts {
@@ -2531,7 +2602,12 @@ impl Engine {
             self.update_pad();
             return &self.frame;
         }
-        for (action, state) in self.mapped_actions.iter().zip(&mut self.action_states) {
+        for ((action, pins), state) in self
+            .mapped_actions
+            .iter()
+            .zip(&self.action_pins)
+            .zip(&mut self.action_states)
+        {
             if !state.active || !state.repeat_armed {
                 continue;
             }
@@ -2541,12 +2617,10 @@ impl Engine {
                 if state.elapsed >= period {
                     let count = (state.elapsed / period).floor() as i32;
                     state.elapsed %= period;
-                    for output in crate::bindings::action_outputs(&action.output).unwrap() {
-                        if let Some(delta) = crate::bindings::wheel_delta(output) {
-                            for (i, d) in delta.into_iter().enumerate() {
-                                self.frame.scroll[i] += d * count;
-                                state.pending_scroll[i] += d * count;
-                            }
+                    if let Some(delta) = pins.wheel {
+                        for (i, d) in delta.into_iter().enumerate() {
+                            self.frame.scroll[i] += d * count;
+                            state.pending_scroll[i] += d * count;
                         }
                     }
                 }

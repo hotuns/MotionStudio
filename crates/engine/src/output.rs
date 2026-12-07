@@ -283,6 +283,33 @@ impl<S: Sink> Dispatcher<S> {
         self.scheduled = true;
         self
     }
+    // Between scheduled flushes, only relative motion and the newest analog
+    // values can be staged. All edges, IMU samples and retries use apply().
+    pub fn stage_continuous(&mut self, frame: &Frame) -> Result<bool> {
+        if !self.scheduled
+            || self.pad_uncertain
+            || self.imu != frame.imu
+            || frame.scroll != [0; 2]
+            || self.held != frame.held
+            || has_pad_edge(self.pad, frame.pad)
+        {
+            return Ok(false);
+        }
+        self.accumulate_motion(frame.mouse_delta)?;
+        self.pending_pad = frame.pad;
+        Ok(true)
+    }
+    fn accumulate_motion(&mut self, delta: [f64; 2]) -> Result<()> {
+        let mut pending = self.mouse_pending;
+        for (value, step) in pending.iter_mut().zip(delta) {
+            *value += step;
+            if !value.is_finite() || value.abs() > 1_000_000.0 {
+                bail!("Invalid/oversized mouse displacement; stopping output");
+            }
+        }
+        self.mouse_pending = pending;
+        Ok(())
+    }
     pub fn apply(&mut self, frame: &Frame) -> Result<()> {
         self.sink.poll()?;
         if frame.scroll.iter().any(|v| v.unsigned_abs() > 1024) {
@@ -293,34 +320,28 @@ impl<S: Sink> Dispatcher<S> {
         if self.scheduled && (self.held != frame.held || frame.scroll != [0; 2]) {
             self.mouse_pending = self.send_mouse(self.mouse_pending)?;
         }
-        let released = self.held.difference(&frame.held).cloned().collect();
-        for key in crate::bindings::button_order(&released, false) {
-            self.sink.button(&key, false)?;
-            self.held.remove(&key);
-            self.button_edges += 1;
-        }
-        let pressed = frame.held.difference(&self.held).cloned().collect();
-        for key in crate::bindings::button_order(&pressed, true) {
-            // Track before calling the OS so an error still triggers a cleanup attempt.
-            self.held.insert(key.clone());
-            self.sink.button(&key, true)?;
-            self.button_edges += 1;
+        if self.held != frame.held {
+            let released = self.held.difference(&frame.held).cloned().collect();
+            for key in crate::bindings::button_order(&released, false) {
+                self.sink.button(&key, false)?;
+                self.held.remove(&key);
+                self.button_edges += 1;
+            }
+            let pressed = frame.held.difference(&self.held).cloned().collect();
+            for key in crate::bindings::button_order(&pressed, true) {
+                // Track before calling the OS so an error still triggers a cleanup attempt.
+                self.held.insert(key.clone());
+                self.sink.button(&key, true)?;
+                self.button_edges += 1;
+            }
         }
         if frame.scroll != [0; 2] {
             self.sink.scroll(frame.scroll[0], frame.scroll[1])?;
         }
-        let mut pending = self.mouse_pending;
-        for (value, delta) in pending.iter_mut().zip(frame.mouse_delta) {
-            *value += delta;
-            if !value.is_finite() || value.abs() > 1_000_000.0 {
-                bail!("Invalid/oversized mouse displacement; stopping output");
-            }
+        self.accumulate_motion(frame.mouse_delta)?;
+        if !self.scheduled {
+            self.mouse_pending = self.send_mouse(self.mouse_pending)?;
         }
-        self.mouse_pending = if self.scheduled {
-            pending
-        } else {
-            self.send_mouse(pending)?
-        };
         self.pending_pad = frame.pad;
         // Sensor reports are tied to individual gyro events. Do not replace
         // them with the latest sample at a scheduled analog output slot.
