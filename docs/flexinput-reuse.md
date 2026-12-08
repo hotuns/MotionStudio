@@ -709,6 +709,14 @@ Pinned FlexInput revision `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`. No vendor 
 - A referenced base action gets a stable optional ID. A layer's `input` accepts physical pins and `action:<id>` terms joined by `+` (all) or `|` (any). Existing single inputs and chords retain their meaning. Only referenced actions are observed, with their base competition and threshold settings, before layer overrides. This avoids a cycle when a layer disables or replaces its own trigger. Observers emit no keys or virtual reports.
 - `crates/host/src/runtime.rs` advances these gates on FIFO control events and drained input timestamps for delayed presses and expiry. Configuration changes and capture, disconnect and stop paths discard observer state. Gyro sample processing and output delivery clocks are unchanged. IPC 44 distinguishes hosts that understand the extended profile.
 
+## Controller discovery before selection and during reconnect
+
+Pinned FlexInput revision `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`. No vendor changes.
+
+- FlexInput separates `crates/devices/src/sdl_backend.rs::DeviceBackend::poll` from slow enumeration. The headless equivalents in `crates/devices/src/sdl_raw.rs` are `SdlBackend::update_events` and `event_devices`. In SDL `e21b424c76b3c27cf07b420cfd565292c876d554`, [joystick updates process pending device changes](https://github.com/libsdl-org/SDL/blob/e21b424c76b3c27cf07b420cfd565292c876d554/src/joystick/SDL_joystick.c#L1298-L1357) while [enumeration reads the published list](https://github.com/libsdl-org/SDL/blob/e21b424c76b3c27cf07b420cfd565292c876d554/src/joystick/SDL_joystick.c#L1874-L1904).
+- Before selection, Studio's `crates/host/src/runtime/capture.rs` wakes the same SDL owner every 50 ms for `update_events`. `crates/engine/src/sdl.rs` also updates before an unbound enumeration. This keeps late GameInput arrivals visible after startup. No idle polls reach the mapping queue. An already selected device retains its original pause, FIFO, sensor clocks and live schedule.
+- `crates/host/src/runtime.rs` publishes the list every two seconds while idle. An explicit scan preserves a newly arrived usable pad. Reconnect waits for the original path across two scan intervals before a fresh takeover handshake. Raw collections, virtual outputs and failed opens remain ineligible.
+
 ## Live XInput, mapping and physical I/O scheduling
 
 Pinned FlexInput revision `c69f53ad3bca4ed34ef5f2d63509addaa7c767be` (MIT). The live scheduler below supersedes the two-clock mapping/output arrangement described under “Independent SDL capture and scheduled mapping/output”. Observation and mock sinks retain the local dispatcher.

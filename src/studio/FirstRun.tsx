@@ -19,12 +19,12 @@ const choices=[
 ] as const;
 
 type Props={
-  step:number;devices:Device[];device?:Device|null;profile?:Entry;profiles:Entry[];
+  step:number;devices:Device[];connectionHint:string;device?:Device|null;profile?:Entry;profiles:Entry[];
   recommended:string;busy:boolean;error?:string;ready:boolean;manual?:boolean;
   onDevice:(path:string)=>void;onProfile:(entry:Entry)=>void;onBack:()=>void;
   onNext:()=>void;onSkip:()=>void;onScan:()=>void;
 };
-export function FirstRun({step,devices,device,profile,profiles,recommended,busy,error,ready,manual,
+export function FirstRun({step,devices,connectionHint,device,profile,profiles,recommended,busy,error,ready,manual,
   onDevice,onProfile,onBack,onNext,onSkip,onScan}:Props) {
   const connected=!!device&&devices.some(item=>item.path===device.path);
   const incompatible=profile?.profile.gyro.enabled&&!device?.gyro;
@@ -39,7 +39,7 @@ export function FirstRun({step,devices,device,profile,profiles,recommended,busy,
     <FirstRunSteps step={step}/>
     <div className={styles.content}>
       {step===0?<><h3>连接手柄</h3>
-        <p>{devices.length?'选择要使用的实体手柄。':'请通过 USB、蓝牙或无线接收器连接手柄。'}</p>
+        <p>{devices.length?'选择要使用的实体手柄。':connectionHint}</p>
         {devices.map(item=><button type="button" key={item.path} className={styles.choice} disabled={busy}
           aria-pressed={item.path===device?.path} onClick={()=>onDevice(item.path)}>
           <StudioIcon name="games"/><strong translate="no">{item.name}</strong>

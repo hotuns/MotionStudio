@@ -27,8 +27,29 @@ const MAX_EVENTS: usize = 4096;
 const MAX_POLLS: usize = 512;
 // Only discovery and explicit setup wait for a device reply.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
+// Device callbacks and delayed hotplug checks still need SDL updates while
+// the user is waiting for a controller. No mapping polls are published here.
+const DISCOVERY_INTERVAL: Duration = Duration::from_millis(50);
 pub(super) type Samples = SmallVec<[InputEvent; 8]>;
 type Job = Box<dyn FnOnce(&mut Worker) -> Result<()> + Send>;
+
+fn wait_while_idle<T>(
+    jobs: &mpsc::Receiver<T>,
+    discovery_interval: Option<Duration>,
+    mut update: impl FnMut() -> Result<()>,
+) -> Result<Option<T>> {
+    let Some(interval) = discovery_interval else {
+        // An already selected device was paused for setup or teardown.
+        return Ok(jobs.recv().ok());
+    };
+    loop {
+        match jobs.recv_timeout(interval) {
+            Ok(job) => return Ok(Some(job)),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(mpsc::RecvTimeoutError::Timeout) => update()?,
+        }
+    }
+}
 
 pub(super) struct Batch {
     pub native: super::native_xinput::Read,
@@ -284,7 +305,10 @@ impl Worker {
         let mut served = 0;
         while !self.shared.stopping.load(Ordering::Acquire) {
             if self.interval.is_none() {
-                let Ok(job) = jobs.recv() else { break };
+                let discovery = (!self.sdl.has_selection()).then_some(DISCOVERY_INTERVAL);
+                let Some(job) = wait_while_idle(&jobs, discovery, || self.sdl.poll_events())? else {
+                    break;
+                };
                 job(self)?;
                 continue;
             }
@@ -618,6 +642,33 @@ impl Capture {
 mod tests {
     use super::*;
     use motion_core::timing::SampleTime;
+
+    #[test]
+    fn idle_discovery_processes_late_arrivals_without_a_mapping_clock() {
+        let (send, jobs) = mpsc::channel();
+        let mut updates = 0;
+        let next = wait_while_idle(&jobs, Some(Duration::ZERO), || {
+            updates += 1;
+            if updates == 3 {
+                send.send("select").unwrap();
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(next, Some("select"));
+        assert_eq!(updates, 3);
+
+        send.send("resume").unwrap();
+        assert_eq!(
+            wait_while_idle(&jobs, None, || panic!("paused input")).unwrap(),
+            Some("resume")
+        );
+        drop(send);
+        assert_eq!(
+            wait_while_idle(&jobs, Some(Duration::ZERO), || panic!("closed")).unwrap(),
+            None
+        );
+    }
 
     fn batch(watermark: u64, events: Samples) -> Batch {
         Batch {

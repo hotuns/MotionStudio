@@ -1,6 +1,7 @@
 import {useEffect, useId, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {t} from '../i18n';
+import {controllerConnectionHint, hasPhysicalRawInput} from '../controller-discovery';
 import type {Snapshot} from '../types';
 import {Dialog} from './Controls';
 import {StudioIcon} from './StudioIcon';
@@ -37,7 +38,7 @@ export function CurrentController({snapshot,devicePath,blocked,canSelect,canScan
   const current = live ?? devices.find(d => d.path === devicePath);
   const connected = ready && !waiting && !!current && !current.open_error;
   const state = !ready ? '引擎未就绪' : reconnecting ? '等待重连' : waiting ? '等待连接' : current?.open_error ? '无法读取'
-    : connected ? '已连接' : devices.length ? '未选择手柄' : '未连接';
+    : connected ? '已连接' : devices.length ? '未选择手柄' : hasPhysicalRawInput(snapshot?.devices) ? '未识别手柄' : '未连接';
   const name = (reconnecting && last.current?.name) || current?.name || t(!ready ? '当前手柄' : devices.length ? '选择手柄' : '检测手柄');
   const close = () => setOpen(false);
 
@@ -68,7 +69,7 @@ export function CurrentController({snapshot,devicePath,blocked,canSelect,canScan
       {!ready ? <p>引擎未就绪</p> : <>
         {!canSelect && !blocked && <p>{waiting ? '取消等待后可切换手柄。' : '停止映射后可切换手柄或重新检测。'}</p>}
         {waiting && <p>等待手柄连接</p>}
-        {!devices.length && !live && <p>请通过 USB、蓝牙或无线接收器连接手柄。</p>}
+        {!devices.length && !live && <p>{controllerConnectionHint(snapshot?.devices)}</p>}
         <div className={styles.list}>
           {(live ? [live,...devices.filter(d => d.path !== live.path)] : devices).map(item => {
             const selected = item.path === current?.path;

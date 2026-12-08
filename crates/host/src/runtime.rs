@@ -42,6 +42,34 @@ use std::{
 
 const PAD_SHORTCUT_EVENT_LIMIT: usize = 64;
 const IMU_REQUIRES_SENSORS: &str = "传感器直通需要同时支持陀螺仪和加速度计的手柄接口";
+const DEVICE_SCAN_INTERVAL: Duration = Duration::from_secs(2);
+
+fn usable_input(device: &Device) -> bool {
+    device.gamepad
+        && !device.path.is_empty()
+        && device.origin != InputOrigin::Virtual
+        && device.open_error.is_none()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ScanSummary {
+    usable: usize,
+    physical_raw: usize,
+    open_errors: usize,
+}
+
+impl ScanSummary {
+    fn from_devices(devices: &[Device]) -> Self {
+        Self {
+            usable: devices.iter().filter(|d| usable_input(d)).count(),
+            physical_raw: devices
+                .iter()
+                .filter(|d| !d.gamepad && d.origin == InputOrigin::Physical)
+                .count(),
+            open_errors: devices.iter().filter(|d| d.open_error.is_some()).count(),
+        }
+    }
+}
 
 struct CalibrationControls {
     session_id: CalibrationSessionId,
@@ -165,6 +193,8 @@ pub struct Runtime {
     publisher: Publisher,
     watch: Arc<Mutex<Option<PathBuf>>>,
     next_discovery: Instant,
+    last_scan: Option<ScanSummary>,
+    missing_since: Option<Instant>,
     last_status: Instant,
     status_build_started: Option<Instant>,
     output_watch: Option<Instant>,
@@ -272,6 +302,8 @@ impl Runtime {
             pending_reload: None,
             status: Status::default(),
             next_discovery: Instant::now(),
+            last_scan: None,
+            missing_since: None,
             last_status: Instant::now(),
             status_build_started: None,
             output_watch: None,
@@ -629,6 +661,8 @@ impl Runtime {
         self.input_watermark = None;
         self.deferred_event = None;
         self.sdl.take();
+        self.last_scan = None;
+        self.missing_since = None;
         self.calibration_controls = None;
         self.curve_probe = None;
         self.consumed_calibration_buttons.clear();
@@ -766,19 +800,37 @@ impl Runtime {
         if self.config.is_some() {
             bail!("请先停止映射或观察，再重新检测设备；自动重连仍在后台工作");
         }
-        // Explicit retry performs a fresh takeover handshake. A background
-        // list refresh alone cannot recover a missed device status response.
+        // The user may click Scan between an arrival and the next list
+        // publication. Keep a newly ready interface instead of resetting it.
+        if self.last_scan.is_some_and(|scan| scan.usable == 0) && self.status.device.is_none() {
+            let updated = self.sdl.as_ref().and_then(|sdl| sdl.devices().ok());
+            if let Some(devices) = updated.filter(|list| list.iter().any(usable_input)) {
+                self.next_discovery = Instant::now() + DEVICE_SCAN_INTERVAL;
+                return self.publish_devices(devices);
+            }
+        }
+        // Retain a fresh takeover handshake for missed status responses.
         self.close_input();
         self.refresh_devices()
     }
+    fn publish_devices(&mut self, devices: Vec<Device>) -> Result<()> {
+        let scan = ScanSummary::from_devices(&devices);
+        if self.last_scan != Some(scan) {
+            eprintln!(
+                "[sdl] discovery usable={} physical_raw={} open_errors={}",
+                scan.usable, scan.physical_raw, scan.open_errors
+            );
+            self.last_scan = Some(scan);
+        }
+        self.publisher.reliable(Event::Devices { devices })
+    }
     fn refresh_devices(&mut self) -> Result<()> {
-        self.next_discovery = Instant::now() + Duration::from_secs(2);
+        self.next_discovery = Instant::now() + DEVICE_SCAN_INTERVAL;
         if self.sdl.is_none() {
             self.sdl = Some(Capture::load(&self.dll, self.io_clock.input_ready.clone())?);
         }
         let devices = self.sdl.as_mut().context("SDL unavailable")?.devices()?;
-        self.publisher.reliable(Event::Devices { devices })?;
-        Ok(())
+        self.publish_devices(devices)
     }
     fn start(&mut self, config: RunConfig) -> Result<()> {
         config.io_rates.validate()?;
@@ -1079,24 +1131,27 @@ impl Runtime {
             let devices = self.sdl.as_mut().unwrap().devices()?;
             let device = devices
                 .iter()
-                .find(|d| {
-                    d.path.eq_ignore_ascii_case(&path)
-                        && d.gamepad
-                        && d.origin != InputOrigin::Virtual
-                        && d.open_error.is_none()
-                })
+                .find(|d| d.path.eq_ignore_ascii_case(&path) && usable_input(d))
                 .cloned();
-            self.publisher.reliable(Event::Devices { devices })?;
+            self.publish_devices(devices)?;
             device
         };
         let Some(device) = device else {
-            // Retry a failed takeover with a fresh SDL session.
-            self.close_input();
+            // Keep delayed GameInput callbacks and SDL's 2 s hotplug retry
+            // alive across scans. A missed takeover still gets a cold retry.
+            let now = Instant::now();
+            let since = *self.missing_since.get_or_insert(now);
+            if now.duration_since(since) >= DEVICE_SCAN_INTERVAL * 2 {
+                self.close_input();
+                self.next_discovery = now;
+            } else {
+                self.next_discovery = now + DEVICE_SCAN_INTERVAL;
+            }
             self.status.state = "waiting".into();
             self.status.message = "等待所选手柄重新连接；不会切换到其他接口".into();
-            self.next_discovery = Instant::now() + Duration::from_secs(2);
             return Ok(());
         };
+        self.missing_since = None;
         if passthrough && (!device.gyro || !device.accelerometer) {
             self.fault(IMU_REQUIRES_SENSORS.into());
             return Ok(());
@@ -3005,6 +3060,43 @@ mod tests {
     use motion_core::timing::io_schedule;
     use motion_core::{engine::PadState, output::GamepadStatus, timing::SampleTime};
     use std::{cell::RefCell, rc::Rc};
+
+    #[test]
+    fn raw_receiver_collections_do_not_mask_a_late_standard_gamepad() {
+        let raw = |id: u32, path: &str| Device {
+            id,
+            name: "Controller (XBOX 360 For Windows)".into(),
+            vendor: 0x4131,
+            product: 0x3519,
+            path: path.into(),
+            gameinput_container: None,
+            origin: InputOrigin::Physical,
+            gamepad: false,
+            gyro: false,
+            accelerometer: false,
+            touchpads: 0,
+            rumble: false,
+            lightbar: false,
+            buttons: vec![],
+            open_error: None,
+        };
+        let mut devices = vec![raw(5, "HID#MI_02&COL02"), raw(6, "HID#MI_04")];
+        let scan = ScanSummary::from_devices(&devices);
+        assert_eq!((scan.usable, scan.physical_raw, scan.open_errors), (0, 2, 0));
+        devices.push(Device {
+            gamepad: true,
+            origin: InputOrigin::Unknown,
+            buttons: vec!["south".into()],
+            ..raw(7, &"a".repeat(64))
+        });
+        assert_eq!(ScanSummary::from_devices(&devices).usable, 1);
+        devices[2].open_error = Some("busy".into());
+        let scan = ScanSummary::from_devices(&devices);
+        assert_eq!((scan.usable, scan.open_errors), (0, 1));
+        devices[2].open_error = None;
+        devices[2].origin = InputOrigin::Virtual;
+        assert_eq!(ScanSummary::from_devices(&devices).usable, 0);
+    }
 
     #[test]
     fn finishing_angle_measurement_returns_the_final_sample_and_checks_the_revision() {

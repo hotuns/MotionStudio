@@ -28,6 +28,7 @@ import { allGamesValue, gameOf, importDestination, newGameValue, noGames } from 
 import type {ComponentKind,ComponentRemoval,GameEdit} from './types';
 import { Dialog } from './studio/Controls';
 import {gamepadControlLabel,maxGamepadBindings,virtualGamepadControls} from './studio/GamepadBindingEditor';
+import {controllerConnectionHint} from './controller-discovery';
 import {controllerModel} from './studio/controller-layout';
 import {ActionEditor} from './studio/ActionEditor';
 import {modifierOutputs} from './keyboard';
@@ -1495,6 +1496,7 @@ export default function App() {
     </StudioShell>
 
     {wizardOpen&&setupStep!==2&&<FirstRun key={setupStep} step={setupStep} devices={setupDevices} device={setupDevice}
+      connectionHint={controllerConnectionHint(snapshot?.devices)}
       profiles={entries} profile={setupEntry??undefined} recommended={recommended} busy={busy} manual={guideOpen}
       error={setupError} ready={wizardPlan.checked&&!wizardPlan.blocking.length&&!wizardReboot&&!checkingComponents}
       onDevice={chooseSetupDevice} onProfile={entry=>{setSetupError('');if(guideOpen)setGuideProfile(entry.id);else selectProfile(entry);}}

@@ -300,7 +300,16 @@ impl Sdl {
             open_error: raw.open_error,
         }
     }
+    pub fn has_selection(&self) -> bool {
+        self.selected.is_some()
+    }
     pub fn devices(&mut self) -> Result<Vec<Device>> {
+        // SDL_GetJoysticks lists published devices. Process pending arrivals
+        // before reading that list, even if a scan raced the idle timer.
+        // Once selected, only the capture clock may advance the input FIFO.
+        if !self.has_selection() {
+            self.poll_events()?;
+        }
         Ok(self
             .backend
             .event_devices()

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { controllerConnectionHint } from '../controller-discovery';
 import { buttonNames, labels, type Device, type Snapshot, type Status } from '../types';
 import { DeviceMonitor } from './DeviceMonitor';
 import { SignalMonitor } from './SignalMonitor';
@@ -90,7 +91,7 @@ export default function DevicePage({ snapshot, devicePath, device, active, busy,
           </button>
         </div>
       </div>
-      {!physical.length && <p className={styles.connectionHint}>连接手柄后，点击重新检测。</p>}
+      {!physical.length && !status?.device && <p className={styles.connectionHint}>{controllerConnectionHint(devices)}</p>}
       {device && <p className={styles.connectionHint}>
         <span translate="no">{device.name}</span> · {device.gyro ? '体感可用' : '无体感'}
       </p>}
