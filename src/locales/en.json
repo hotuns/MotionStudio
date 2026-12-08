@@ -4091,5 +4091,6 @@
   "虚拟手柄未连接": "Virtual controller disconnected",
   "请在测量结束后导出本次采样。": "Finish this measurement before exporting the samples.",
   "回读次数少于提交位置数。部分位置没有单独回读，不能据此判定驱动丢点。": "Some submitted positions were skipped by the reader. This alone does not show that the driver dropped them.",
-  "实体输入是当前输入后端交给 MS 的坐标。用第三方工具对照时，请保持推杆速度一致，并留意工具自己的采样频率。": "Physical input shows positions received by Motion Studio from the active input backend. When comparing with a third-party tool, keep the stick speed consistent and check the tool’s sampling rate."
+  "实体输入是当前输入后端交给 MS 的坐标。用第三方工具对照时，请保持推杆速度一致，并留意工具自己的采样频率。": "Physical input shows positions received by Motion Studio from the active input backend. When comparing with a third-party tool, keep the stick speed consistent and check the tool’s sampling rate.",
+  "输出已暂停：": "Output paused: "
 }
