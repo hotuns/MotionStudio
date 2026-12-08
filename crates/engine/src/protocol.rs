@@ -219,6 +219,8 @@ pub struct CaptureStats {
     pub queue_peak_events: usize,
     pub handoff_max_us: u64,
     pub stale_resyncs: u64,
+    pub output_stalls: u64,
+    pub output_stall_max_us: u64,
     pub poll_timeouts: u64,
     /// Components of the single slowest completed SDL poll.
     pub slowest_update_us: u64,

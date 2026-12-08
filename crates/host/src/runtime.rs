@@ -2817,6 +2817,15 @@ impl Runtime {
             self.stop_mapping("F12 紧急停止：输出已释放")?;
             self.publish_status();
         }
+        if let Some(Output::Live(writer)) = &self.output {
+            let stalled_us = writer.stalled_us();
+            if stalled_us > 0 {
+                let stats = &mut self.status.stats.capture;
+                stats.output_stalls += 1;
+                stats.output_stall_max_us = stats.output_stall_max_us.max(stalled_us);
+                self.begin_input_resync()?;
+            }
+        }
         self.expire_curve_probe()?;
         // The helpers have 400 ms and longer heartbeat periods. Avoid two
         // process-handle checks and two manager locks on every gyro wake.

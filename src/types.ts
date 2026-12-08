@@ -105,6 +105,7 @@ export type IoRates = {
 };
 export type CaptureStats = {
   handoff_max_us:number; queue_peak_events:number; poll_timeouts:number; stale_resyncs:number;
+  output_stalls?:number; output_stall_max_us?:number;
   xinput_slot?:number|null; xinput_packets?:number; xinput_fallbacks?:number; xinput_read_max_us?:number;
   stick_pairs?:number; mapping_hz?:number; mapping_ticks?:number; mapping_skipped_ticks?:number;
   output_wait_misses?:number; output_wait_skips?:number; output_wait_max_us?:number;

@@ -1,3 +1,5 @@
 {
-  "输出已暂停：": "Output paused: "
+  "输出已暂停：": "Output paused: ",
+  "输出停滞次数": "Output stalls",
+  "输出停滞峰值": "Peak output stall"
 }

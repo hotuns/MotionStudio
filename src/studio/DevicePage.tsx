@@ -151,6 +151,8 @@ export default function DevicePage({ snapshot, devicePath, device, active, busy,
             <div><dt>待映射事件数峰值</dt><dd>{stats.capture.queue_peak_events}</dd></div>
             <div><dt>采集超时次数</dt><dd>{stats.capture.poll_timeouts}</dd></div>
             <div><dt>输入重新同步次数</dt><dd>{stats.capture.stale_resyncs}</dd></div>
+            <div><dt>输出停滞次数</dt><dd>{stats.capture.output_stalls ?? 0}</dd></div>
+            <div><dt>输出停滞峰值</dt><dd>{((stats.capture.output_stall_max_us ?? 0) / 1000).toFixed(1)} ms</dd></div>
           </>}
           {status?.output_gamepad && stats?.feedback_tick_max_us != null && <div><dt>反馈处理耗时峰值</dt><dd>{stats.feedback_tick_max_us} μs</dd></div>}
           {stats?.input_full_batches != null && <div><dt>达到单轮事件上限次数</dt><dd>{stats.input_full_batches}</dd></div>}

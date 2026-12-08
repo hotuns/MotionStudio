@@ -147,6 +147,8 @@ struct Shared {
     flushes: mpsc::SyncSender<Flush>,
     stopping: AtomicBool,
     emergency: AtomicBool,
+    // Nonzero latches neutral output until the mapper clears both queues.
+    stalled_us: AtomicU64,
     failed: Mutex<Option<String>>,
 }
 
@@ -220,6 +222,10 @@ impl Writer {
     pub fn emergency(&self) -> bool {
         self.shared.emergency.load(Ordering::Acquire)
     }
+
+    pub fn stalled_us(&self) -> u64 {
+        self.shared.stalled_us.load(Ordering::Acquire)
+    }
 }
 impl Drop for Writer {
     fn drop(&mut self) {
@@ -252,6 +258,7 @@ impl Output {
                     flushes,
                     stopping: AtomicBool::new(false),
                     emergency: AtomicBool::new(false),
+                    stalled_us: AtomicU64::new(0),
                     failed: Mutex::default(),
                 });
                 if ready.send(shared.clone()).is_err() {
@@ -444,6 +451,9 @@ fn run(
                     *shared.bus.lock().unwrap() = Bus::default();
                     last_publish = None;
                     let result = output.reset();
+                    if result.is_ok() {
+                        shared.stalled_us.store(0, Ordering::Release);
+                    }
                     *shared.snapshot.lock().unwrap() = Arc::new(Snapshot::take(output));
                     shared.feedback.lock().unwrap().take();
                     result
@@ -500,7 +510,9 @@ fn run(
             if emergency_stop() {
                 shared.emergency.store(true, Ordering::Release);
             }
-            if shared.emergency.load(Ordering::Acquire) {
+            if shared.emergency.load(Ordering::Acquire)
+                || shared.stalled_us.load(Ordering::Acquire) != 0
+            {
                 if last_publish.take().is_some() {
                     output.reset()?;
                 }
@@ -510,10 +522,17 @@ fn run(
                     last_publish = publication;
                 }
                 let max_age = Duration::from_nanos(MAX_EVENT_AGE_NS);
-                ensure!(
-                    last_publish.is_none_or(|at: Instant| at.elapsed() <= max_age),
-                    "Mapping output stalled for over 100 ms"
-                );
+                if let Some(age) = last_publish.map(|at: Instant| at.elapsed()).filter(|age| *age > max_age) {
+                    // Never replay stale clicks or motion. Keep polling so a
+                    // fresh physical baseline can resume the same session.
+                    local.items.clear();
+                    last_publish = None;
+                    output.reset()?;
+                    shared.stalled_us.store(age.as_micros() as u64, Ordering::Release);
+                    sync.input_published();
+                    clock.finish_live(pass);
+                    continue;
+                }
                 clock.begin_flush(pass);
                 let start = Instant::now();
                 output.set_pad_trace(shared.pad_trace.load(Ordering::Relaxed));
