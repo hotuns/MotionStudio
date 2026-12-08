@@ -78,36 +78,52 @@ export function ControllerInputChoices({value, combo, split = false, layout = 'x
   </>;
 }
 
-export const triggerNames={down:'按住',short:'短按',long:'长按',double:'双击',on_press:'按下时触发',on_release:'松开时触发'};
-const triggerHints={down:'按住期间持续输出。',short:'在短按最长时间内松开后触发，输出持续时间与本次按压相同。',long:'达到长按时间后触发，可保持到松开或只触发一次。',double:'在时间窗内再次按下时触发，第二次按住期间持续输出。',on_press:'按下时输出一次，持续时间由下方设置决定。',on_release:'松开时输出一次，持续时间由下方设置决定。'};
-export function ActionTriggerFields({action,onChange,peers=[]}:{action:TriggerBinding;onChange:(patch:Partial<TriggerSettings>)=>void;peers?:TriggerBinding[]}){
+export const triggerNames={down:'按住',short:'短按',long:'长按',double:'双击',on_press:'按下一次',on_release:'松开一次'};
+const triggerHints={
+  down:'按住按键期间一直输出，松手即停。',
+  short:'快速点按并松开时触发，按住过久则不触发。',
+  long:'按住达到设定时间后触发。',
+  double:'在间隔内连续按两下触发，第二次按住期间持续输出。',
+  on_press:'按下的瞬间点按输出一次。',
+  on_release:'松开的瞬间点按输出一次。',
+};
+export function ActionTriggerFields({action,onChange,peers=[],cycling=false}:{cycling?:boolean;action:TriggerBinding;onChange:(patch:Partial<TriggerSettings>)=>void;peers?:TriggerBinding[]}){
  const trigger=action.trigger??'down';
  const choose=(next:TriggerSettings['trigger'])=>{if(next!==trigger)onChange({trigger:next,trigger_ms:next==='on_press'||next==='on_release'?50:250});};
  const competition=triggerCompetition(action,peers);
  const ordinary=trigger==='down'||trigger==='on_press'||trigger==='on_release';
+ const isChord=chordParts(action.input).length>1;
+ const hasCompetition=!action.allow_simultaneous && (
+   (ordinary && (competition.long!==null || competition.short!==null || competition.double!==null)) ||
+   (trigger==='short' && competition.double!==null) ||
+   ((trigger==='long'||trigger==='double') && competition.long!==null && competition.double!==null)
+ );
  return <div className={styles.bindingFields}>
-   {chordParts(action.input).length>1&&<>
-     <Range label="组合等待时间" value={action.chord_wait_ms??80} min={0} max={500} step={10} unit=" ms" onChange={chord_wait_ms=>onChange({chord_wait_ms})}/>
-     <small>默认 80 ms。参与组合的单键暂缓输出；组合成立后取消单键，直到全部松开。设为 0 时不等待。</small>
-     <small>超过等待时间后按单键处理，本次按压不再触发组合。模拟扳机从开始扣动时计时。</small>
-   </>}
-   <div className={styles.triggerModes} role="group" aria-label="动作触发方式">{Object.entries(triggerNames).map(([value,label])=><button type="button" key={value} aria-pressed={trigger===value} onClick={()=>choose(value as Action['trigger'])}>{label}</button>)}</div>
-   {trigger!=='down'&&(!action.toggle||trigger==='short'||trigger==='long'||trigger==='double')&&<Range label={trigger==='long'?'长按时间':trigger==='double'?'双击时间窗':trigger==='short'?'短按最长时间':'触发持续时间'} value={action.trigger_ms??250} min={10} max={5000} step={10} unit=" ms" onChange={trigger_ms=>onChange({trigger_ms})}/>}
+   <div className={styles.triggerModes} role="group" aria-label="动作触发方式">
+     {Object.entries(triggerNames).map(([value,label])=><button type="button" key={value} aria-pressed={trigger===value} onClick={()=>choose(value as Action['trigger'])}>{label}</button>)}
+   </div>
+   <p className={editorStyles.triggerHintBox}>{action.toggle ? '每触发一次就在「保持按下 / 停止输出」之间切换。' : triggerHints[trigger]}</p>
+   {trigger!=='down'&&(!action.toggle||trigger==='short'||trigger==='long'||trigger==='double')&&<Range
+     label={trigger==='long'?'长按时间':trigger==='double'?'双击间隔':trigger==='short'?'短按上限':'点按时长'}
+     value={action.trigger_ms??250} min={10} max={5000} step={10} unit=" ms"
+     onChange={trigger_ms=>onChange({trigger_ms})}/>}
    {trigger==='long'&&!action.toggle&&<Toggle label="长按触发后保持，直到松开" value={action.sustain!==false} onChange={sustain=>onChange({sustain})}/>}
-   <Toggle label="再次触发才停止输出" value={!!action.toggle} onChange={toggle=>onChange({toggle})}
-     help="按所选触发方式启动输出，松开手柄后仍保持；再次触发时停止。停止映射、断连或开始录入会清除保持状态。"/>
-   {action.toggle&&<small>支持键盘、鼠标按键和虚拟手柄按键。滚轮需开启连续滚动才会持续滚动；组合键优先触发时会取消对应单键的保持状态。</small>}
-   <Toggle label={action.toggle?'保持期间连发':'按住连发'} value={action.turbo_ms!=null} onChange={enabled=>onChange({turbo_ms:enabled?100:null})}/>
+   {!cycling&&<><Toggle label="按一下保持，再按停止" value={!!action.toggle} onChange={toggle=>onChange({toggle})}
+     help="开启后变成开关模式：触发一次持续输出，再次触发停止。"/>
+   <Toggle label={action.toggle?'保持期间连发':'按住连发'} value={action.turbo_ms!=null} onChange={enabled=>onChange({turbo_ms:enabled?100:null})}/></>}
    {action.turbo_ms!=null&&<Range label="连发周期" value={action.turbo_ms} min={20} max={2000} step={10} unit=" ms" onChange={turbo_ms=>onChange({turbo_ms})}/>}
-   <small>{action.toggle?'每次识别成功切换输出状态；松开手柄不会停止输出。':triggerHints[trigger]}</small>
-   <Toggle label="允许同时触发" value={!!action.allow_simultaneous} onChange={allow_simultaneous=>onChange({allow_simultaneous})}
-     help="开启后，这条映射独立判断触发方式，可与同一输入的其他动作一起输出。"/>
-   {!action.allow_simultaneous&&<>
-     {ordinary&&competition.long!==null&&<small>同一输入有长按：普通动作等待松开；达到长按时间后只触发长按。</small>}
-     {ordinary&&competition.short!==null&&<small>同一输入有短按：短按时间内松开只触发短按；超过该时间后由其余触发方式决定输出。</small>}
-     {(ordinary||trigger==='short')&&competition.double!==null&&<small role="status">{t('同一输入有双击：单次按压需等待双击时间窗（{0} ms）结束；识别为双击后取消单次动作。').replace('{0}',String(competition.double))}</small>}
-     {(trigger==='long'||trigger==='double')&&competition.long!==null&&competition.double!==null&&<small>长按与双击共用输入时，先识别成功的触发方式生效，直到本次松开。</small>}
+   {isChord&&<>
+     <Range label="组合等待时间" value={action.chord_wait_ms??80} min={0} max={500} step={10} unit=" ms" onChange={chord_wait_ms=>onChange({chord_wait_ms})}/>
+     <small>默认 80 ms。先按下其中一个键时会短暂等待另一个键；超时则按单键处理，设为 0 不等待。</small>
    </>}
+   <Toggle label="与同键其他功能叠加生效" value={!!action.allow_simultaneous} onChange={allow_simultaneous=>onChange({allow_simultaneous})}
+     help="同一个按键绑了多个功能（如按住开镜 + 长按屏息）时，默认只会触发其中一个。开启后，这个功能会立刻生效，不会等长按或双击，也不会被它们取消。"/>
+   {hasCompetition && <div className={editorStyles.triggerHintBox}>
+     {ordinary&&competition.long!==null&&<small>同键已有长按：普通动作会在松手时触发；按够长按时间后只触发长按。</small>}
+     {ordinary&&competition.short!==null&&<small>同键已有短按：短按时间内松手只触发短按。</small>}
+     {(ordinary||trigger==='short')&&competition.double!==null&&<small role="status">{t('同键已有双击：单次按压会等待双击间隔（{0} ms）；双击成功则取消单次动作。').replace('{0}',String(competition.double))}</small>}
+     {(trigger==='long'||trigger==='double')&&competition.long!==null&&competition.double!==null&&<small>长按与双击共用按键时，先识别成功的触发方式生效。</small>}
+   </div>}
  </div>;
 }
 export function InputChordFields({value,onChange,allowed=inputs,showHint=true,split=false,listen=true}: {

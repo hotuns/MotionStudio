@@ -9,7 +9,7 @@ import {FilterAxisChoice, MotionControlSettings, MotionBehavior, AccelerationSet
 import {CustomFilters} from './CustomFilters';
 import {gyroInputs} from '../types';
 import {GyroBindingInput} from './GyroBindingInput';
-import {SettingField, SettingLabel, SettingSection, settingStyles} from './SettingLayout';
+import {SettingField, SettingLabel, SettingSection, settingStyles, useSettingUiMode} from './SettingLayout';
 
 type Update=(update:(profile:Profile)=>void)=>void;
 
@@ -31,6 +31,7 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
   profile:Profile; profileId:string; update:Update; canMeasure:boolean; onOpenCalibration:()=>void;
 }) {
   useLanguage();
+  const pro = useSettingUiMode() === 'pro';
   const gyro=profile.gyro;
   const output=gyro.output;
   const passthrough=isSensorOutput(output);
@@ -50,13 +51,13 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
         <Toggle label="启用体感" value={gyro.enabled} disabled={bindingLocked} onChange={value=>setGyro('enabled',value)}
           help={passthrough?'开启后按所选方式，把校准后的体感数据直接传给虚拟手柄。':undefined}/>
       </div>
-      <MotionOutputChoice profile={profile} update={update} disabled={bindingLocked}/>
-      <button type="button" className="secondary-btn" onClick={passthrough?onOpenDevice:onPreviewOutput}>
+      {(profile.virtual_gamepad !== 'none' || gyro.output !== 'mouse') && <MotionOutputChoice profile={profile} update={update} disabled={bindingLocked}/>}
+      {(pro || passthrough) && <button type="button" className="secondary-btn" onClick={passthrough?onOpenDevice:onPreviewOutput}>
         {passthrough?'打开设备校准':'查看输出预览'}
-      </button>
+      </button>}
     </section>
     {gyro.enabled&&<>
-      {!passthrough&&<MotionControlSettings profile={profile} update={update}/>}
+      {pro && !passthrough && (profile.virtual_gamepad !== 'none' || gyro.motion.mode !== 'pointer') && <MotionControlSettings profile={profile} update={update}/>}
       <SettingSection id="motion-activation" title="开启和暂停" defaultOpen
         summary={activation==='always'?'始终开启':activation==='hold'?'按住开启':'按一下切换开关'}>
         <SettingField label="开启和暂停" path={['gyro.activation','gyro.activation_mode','gyro.pause_input']} disabled={bindingLocked}>
@@ -114,16 +115,16 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
         ?'把校准后的体感数据直接传给虚拟 DualSense，适合原生支持 DualSense 体感的游戏或 Steam 输入。'
         :'把校准后的体感数据直接传给虚拟 DualShock 4，适合原生支持 DS4 体感的游戏或 Steam 输入。'}</p>
       {missingImu&&<p className={settingStyles.notice}>传感器直通需要手柄同时提供陀螺仪和加速度计数据。</p>}
-      <SampleClock value={gyro.timestamp_source} onChange={value=>setGyro('timestamp_source',value)}/>
+      {pro && <SampleClock value={gyro.timestamp_source} onChange={value=>setGyro('timestamp_source',value)}/>}
     </SettingSection>}
     {gyro.enabled&&!passthrough&&<>
         {!steering&&<AccelerationSettings profile={profile} update={update}/>}
-        <StabilitySettings profile={profile} update={update} onOpenDevice={onOpenDevice} deviceNoise={deviceNoise}/>
-        <MotionBehavior profile={profile} update={update}/>
+        {pro && <StabilitySettings profile={profile} update={update} onOpenDevice={onOpenDevice} deviceNoise={deviceNoise}/>}
+        {pro && <MotionBehavior profile={profile} update={update}/>}
     </>}
     <MotionCalibrationSettings profile={profile} update={update}
       canMeasure={canMeasure} onOpenCalibration={onOpenCalibration}/>
-    {gyro.enabled&&<>
+    {pro && gyro.enabled&&<>
       <SettingSection key={passthrough?'ds4':'aim'} id={passthrough?'motion-ds4-filters':'motion-filters'}
         title={passthrough?'直通滤波':'采样与自定义滤波'} defaultOpen={passthrough} lazy={!passthrough}
         summary={!passthrough&&<>{gyro.motion.custom_filters?.filter(filter=>!steering||filter.stage==='raw_gyro').length??0} 个滤波器</>}>

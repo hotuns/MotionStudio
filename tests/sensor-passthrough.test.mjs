@@ -47,3 +47,14 @@ test('switching Sony targets preserves explicit and inherited layer outputs and 
   setGamepadTarget(p,'dualshock_4');
   assert.deepEqual(p,old);
 });
+
+test('switching from keyboard/mouse to virtual gamepad defaults unmapped controls to standard passthrough',()=>{
+  const p=profile('none','mouse');
+  p.actions=[{name:'Jump',input:'south',output:'key:SPACE',trigger:'down',threshold:0.5}];
+  p.gamepad_bindings=[];
+  setGamepadTarget(p,'xbox_360');
+  assert.equal(p.virtual_gamepad,'xbox_360');
+  assert.ok(p.gamepad_bindings.some(b=>b.input==='east'&&b.output==='east'));
+  assert.ok(p.gamepad_bindings.some(b=>b.input==='left_stick'&&b.output==='left_stick'));
+  assert.ok(p.gamepad_bindings.some(b=>b.input==='right_trigger'&&b.output==='right_trigger'));
+});

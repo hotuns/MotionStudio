@@ -25,7 +25,25 @@ pub struct Layer {
     pub actions: Vec<Action>,
     #[serde(default)]
     pub disabled_inputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<MappingPatch>,
 }
+/// Absence preserves the original whole-input replacement and fixed priority.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MappingPatch {
+    pub removed: Vec<String>,
+    pub removed_pad: Vec<String>,
+    pub pad: Vec<crate::gamepad_bindings::GamepadBinding>,
+}
+
+pub(crate) fn operation(token: &str) -> Option<(&str, &str)> {
+    let rest = token.strip_prefix("layer:")?;
+    if rest == "reset" { return Some(("reset", "")); }
+    let (kind, id) = rest.split_once(':')?;
+    (matches!(kind, "hold" | "toggle" | "on" | "off") && valid_action_id(id)).then_some((kind,id))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LayerMode {
@@ -45,11 +63,51 @@ struct LayerState {
 #[derive(Default)]
 pub struct LayerActivation {
     states: Vec<LayerState>,
+    stack: Vec<usize>,
+    latched: u8,
+    scoped: Vec<(usize, crate::engine::layer_actions::LayerActions)>,
+    prepared: Vec<(Vec<usize>, Profile)>,
     actions: crate::engine::layer_actions::LayerActions,
 }
 impl LayerActivation {
     pub fn has_action_conditions(&self) -> bool {
-        !self.actions.is_empty()
+        !self.actions.is_empty() || !self.scoped.is_empty()
+    }
+
+    pub fn prepare(&mut self, profile: &Profile) -> Result<()> {
+        *self = Self::default();
+        ensure!(profile.layers.len() <= 8, "每个游戏配置最多支持 8 个配置层");
+        self.states.resize_with(profile.layers.len(), Default::default);
+        self.actions = crate::engine::layer_actions::LayerActions::new(profile);
+        for (i, layer) in profile.layers.iter().enumerate() {
+            let mut resolved = resolve(profile, &[i])?;
+            resolved.materialize_gamepad_bindings();
+            resolved.validate()?;
+            if layer.actions.iter().any(|action| action.output.contains("layer:")) {
+                self.scoped.push((i, crate::engine::layer_actions::LayerActions::scoped(&resolved, profile, i)));
+            }
+            self.prepared.push((vec![i], resolved));
+        }
+        Ok(())
+    }
+
+    pub fn apply(&mut self, base: &Profile, active: &[usize], engine: &mut crate::engine::Engine) -> Result<bool> {
+        let profile = self.resolved(base, active)?;
+        let changed = engine.profile.feedback != profile.feedback;
+        engine.apply_prepared_layer(profile)?;
+        Ok(changed)
+    }
+
+    fn resolved(&mut self, base: &Profile, active: &[usize]) -> Result<Profile> {
+        if let Some((_, cached)) = self.prepared.iter().find(|(key, _)| key == active) {
+            return Ok(cached.clone());
+        }
+        let mut next = resolve(base, active)?;
+        next.materialize_gamepad_bindings();
+        next.validate()?;
+        if self.prepared.len() >= 24 { self.prepared.remove(base.layers.len()); }
+        self.prepared.push((active.to_vec(), next.clone()));
+        Ok(next)
     }
 
     pub fn sample(
@@ -68,20 +126,33 @@ impl LayerActivation {
         profile: &Profile,
         allow_edges: bool,
         now_ns: u64,
-        mut value: impl FnMut(&str, bool) -> f32,
+        value: impl FnMut(&str, bool) -> f32,
     ) -> Vec<usize> {
+        self.update_at(profile, allow_edges, now_ns, value).to_vec()
+    }
+
+    pub fn update_at(&mut self, profile: &Profile, allow_edges: bool, now_ns: u64,
+        mut value: impl FnMut(&str, bool) -> f32,
+    ) -> &[usize] {
         if self.states.len() != profile.layers.len() {
-            self.states.resize_with(profile.layers.len(), Default::default);
-            self.actions = crate::engine::layer_actions::LayerActions::new(profile);
+            if self.prepare(profile).is_err() { *self = Self::default(); return &self.stack; }
         }
-        if !self.actions.is_empty() {
-            self.actions.sample(now_ns, allow_edges, |input| value(input, false));
+        let mut commands = crate::engine::layer_actions::Commands::default();
+        self.actions.sample(now_ns, allow_edges, &mut value, &self.stack, None, &mut commands);
+        let mut children = [0u8; 8];
+        for (owner, actions) in &mut self.scoped {
+            let root_holds = std::mem::take(&mut commands.held);
+            actions.sample(now_ns, allow_edges, &mut value, &self.stack, Some(*owner), &mut commands);
+            children[*owner] = std::mem::replace(&mut commands.held, root_holds);
         }
-        let reset = profile.layer_reset_input.as_ref().is_some_and(|input| {
+        if !allow_edges { self.latched = 0; }
+        self.latched = ((self.latched | commands.on) ^ commands.toggle) & !commands.off;
+        let reset = commands.reset || profile.layer_reset_input.as_ref().is_some_and(|input| {
             crate::bindings::input_chord(input)
                 .is_some_and(|parts| parts.iter().all(|p| value(p, false) > 0.5))
         });
-        let mut active = Vec::new();
+        let mut cancelled = 0;
+        let mut active = 0u8;
         for (index, (layer, state)) in profile.layers.iter().zip(&mut self.states).enumerate() {
             // Update every term even when one already decides the result.
             // Each analog input has its own press/release band.
@@ -90,7 +161,7 @@ impl LayerActivation {
             let mut held = 0u8;
             let mut members = 0u8;
             let mut fresh = 0u8;
-            for (i, part) in layer.input.split(['+', '|']).map(str::trim)
+            for (i, part) in layer.input.split(['+', '|']).map(str::trim).filter(|p| !p.is_empty())
                 .take(crate::bindings::MAX_CHORD).enumerate()
             {
                 let bit = 1u8 << i;
@@ -106,11 +177,13 @@ impl LayerActivation {
                 if pulse { fresh |= bit; }
             }
             state.held = held;
-            let pressed = if any { held != 0 } else { held == members };
-            let exit = layer.exit_input.as_ref().is_some_and(|input| {
+            let pressed = !layer.input.is_empty() && if any { held != 0 } else { held == members };
+            let bit = 1u8 << index;
+            let exit = commands.off & bit != 0 || layer.exit_input.as_ref().is_some_and(|input| {
                 crate::bindings::input_chord(input)
                     .is_some_and(|parts| parts.iter().all(|p| value(p, false) > 0.5))
             });
+            if reset || exit { self.latched &= !bit; cancelled |= bit; }
             if reset || exit || (!allow_edges && layer.activation_mode == LayerMode::Toggle) {
                 state.latch = Default::default();
                 state.blocked = pressed;
@@ -131,11 +204,37 @@ impl LayerActivation {
                     }
                 }
             };
-            if on {
-                active.push(index);
+            if on || (!reset && !exit && (self.latched | commands.held) & bit != 0) {
+                active |= bit;
             }
         }
-        active
+        if cancelled != 0 {
+            self.actions.cancel_holds(cancelled);
+            for (_, actions) in &mut self.scoped { actions.cancel_holds(cancelled); }
+        }
+        // A cycle of scoped holds must not keep itself alive after the last
+        // independent owner releases. Follow only edges reachable from roots.
+        loop {
+            let before = active;
+            for (owner, _) in &self.scoped {
+                if active & (1 << *owner) != 0 { active |= children[*owner] & !cancelled; }
+            }
+            if before == active { break; }
+        }
+        for (owner, actions) in &mut self.scoped {
+            if active & (1 << *owner) == 0 { actions.cancel_holds(u8::MAX); }
+        }
+        self.stack.retain(|&i| active & (1 << i) != 0);
+        for i in 0..profile.layers.len() {
+            if active & (1 << i) == 0 || self.stack.contains(&i) { continue; }
+            if profile.layers[i].patch.is_some() {
+                self.stack.push(i);
+            } else {
+                let pos = self.stack.partition_point(|&j| profile.layers[j].patch.is_none() && j < i);
+                self.stack.insert(pos, i);
+            }
+        }
+        &self.stack
     }
 }
 pub(crate) fn valid_action_id(id: &str) -> bool {
@@ -143,6 +242,7 @@ pub(crate) fn valid_action_id(id: &str) -> bool {
 }
 
 fn validate_conditions(layer: &Layer, base: &Profile) -> Result<()> {
+    if layer.patch.is_some() && layer.input.is_empty() { return Ok(()); }
     let any = layer.input.contains('|');
     let parts = crate::bindings::unique_parts(&layer.input, if any { '|' } else { '+' })
         .context("配置层启用输入无效")?;
@@ -219,18 +319,44 @@ pub fn merge(target: &mut Value, patch: &Value) {
         *target = patch.clone();
     }
 }
-fn input_key(input: &str) -> String {
+pub(crate) fn input_key(input: &str) -> String {
     let mut parts: Vec<_> = input.split('+').map(str::trim).collect();
     parts.sort();
     parts.join("+")
 }
 pub fn resolve(base: &Profile, active: &[usize]) -> Result<Profile> {
-    let mut value = serde_json::to_value(base)?;
+    let mut root = base.clone();
+    root.layers.clear();
+    if active.is_empty() { return Ok(root); }
+    if active.iter().any(|&i| base.layers.get(i).is_some_and(|l| l.patch.is_some())) {
+        root.materialize_gamepad_bindings();
+    }
+    let mut value = serde_json::to_value(&root)?;
     value["layers"] = Value::Array(vec![]);
     let mut actions = base.actions.clone();
     for &index in active {
         let layer = base.layers.get(index).context("配置层不存在")?;
         merge(&mut value, &Value::Object(layer.settings.clone()));
+        if let Some(patch) = &layer.patch {
+            actions.retain(|a| {
+                !layer.disabled_inputs.iter().any(|input| input_key(input) == input_key(&a.input))
+                    && !a.id.as_ref().is_some_and(|id| patch.removed.contains(id)
+                        || layer.actions.iter().any(|new| new.id.as_ref() == Some(id)))
+            });
+            if let Some(pad) = value["gamepad_bindings"].as_array_mut() {
+                pad.retain(|item| {
+                    let input = item["input"].as_str().unwrap_or_default();
+                    let trigger = item["trigger"].as_str().unwrap_or("down");
+                    let output = item["output"].as_str().unwrap_or_default();
+                    let key = format!("{}:{}:{}", input_key(input), trigger, output);
+                    !patch.removed_pad.contains(&key)
+                        && !layer.disabled_inputs.iter().any(|disabled| input_key(disabled) == input_key(input))
+                });
+                pad.extend(patch.pad.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>()?);
+            }
+            actions.extend(layer.actions.clone());
+            continue;
+        }
         actions.retain(|a| {
             !layer
                 .disabled_inputs
@@ -245,6 +371,15 @@ pub fn resolve(base: &Profile, active: &[usize]) -> Result<Profile> {
 }
 pub fn validate(base: &Profile) -> Result<()> {
     ensure!(base.layer_reset_input.as_ref().is_none_or(|input| crate::bindings::input_chord(input).is_some()), "返回基础层输入无效");
+    if !base.layers.is_empty() {
+        for action in base.actions.iter().chain(base.layers.iter().flat_map(|l| &l.actions)) {
+            for (kind,id) in action.output.split('+').filter_map(|part| operation(part.trim())) {
+                ensure!(kind == "reset" || base.layers.iter().any(|layer| layer.id == id), "Unknown layer target: {id}");
+                ensure!(kind != "hold" || (action.trigger == crate::profile::Trigger::Down && !action.toggle),
+                    "Hold layer requires a held action");
+            }
+        }
+    }
     if base.layers.is_empty() {
         return Ok(());
     }
@@ -294,6 +429,7 @@ pub fn validate(base: &Profile) -> Result<()> {
                     | "touchpad"
                     | "stick_mouse"
                     | "stick_deadzone"
+                    | "trigger_stages"
                     | "stick_zones"
                     | "stick_curves"
                     | "stick_rebound_ms"

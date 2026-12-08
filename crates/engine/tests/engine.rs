@@ -166,6 +166,7 @@ fn axis(ms: u64, index: u8, value: i16) -> InputEvent {
 fn binding(input: &str, output: &str) -> Action {
     Action {
         id: None,
+        cycle: false,
         name: input.into(),
         input: input.into(),
         output: output.into(),

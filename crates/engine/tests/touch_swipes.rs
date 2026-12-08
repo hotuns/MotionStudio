@@ -14,6 +14,7 @@ fn profile() -> Profile {
     {
         profile.actions.push(Action {
             id: None,
+            cycle: false,
             name: input.into(),
             input: input.into(),
             output: output.into(),

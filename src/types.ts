@@ -2,7 +2,7 @@ import {t} from './i18n';
 import {keyboardKeys} from './keyboard';
 export {keyNames} from './keyboard';
 export type TriggerSettings = {toggle?:boolean;trigger?:'down'|'short'|'long'|'double'|'on_press'|'on_release';trigger_ms?:number;sustain?:boolean;turbo_ms?:number|null;allow_simultaneous?:boolean;chord_wait_ms?:number};
-export type Action = TriggerSettings & {id?:string;name:string;input:string;output:string;threshold:number;repeat_ms?:number|null};
+export type Action = TriggerSettings & {cycle?:boolean;id?:string;name:string;input:string;output:string;threshold:number;repeat_ms?:number|null};
 export type OutputBackend = 'hid_maestro';
 export type GamepadBackend = 'hid_maestro'|'usb_ip';
 export type GamepadStatus = {target:GamepadTarget;backend:GamepadBackend;connected:boolean;player_index:number|null;sensor_queue_drops?:number;protected_devices:string[]};
@@ -83,7 +83,8 @@ export type StickCurveMode = 'linear'|'slow'|'fast'|'s_curve'|'points'|'bezier';
 export type StickTuning = {sensitivity:number;vertical_ratio:number;preserve_max:boolean};
 export type StickCurve = {tuning?:StickTuning;mode:StickCurveMode;points?:ResponsePoint[];bezier?:ResponsePoint[]};
 export type Profile = {stick_curves?:Partial<Record<'left'|'right',StickCurve>>;trigger_stages?:TriggerStagesConfig;feedback?:FeedbackConfig;touchpad?:TouchpadConfig;input?:ControllerInputConfig;schema_version:number;name:string;virtual_gamepad:GamepadTarget;gamepad_bindings?:GamepadBinding[];stick_deadzone:number;gyro:Gyro;stick_mouse:{enabled:boolean;stick:string;speed:number;deadzone:number;exponent:number;response_points?:ResponsePoint[]|null;response_model?:CurveModel;response_bezier?:ResponsePoint[]};actions:Action[];stick_rebound_ms?:number|null;stick_zones?:{left_outer:number;right_outer:number;hysteresis:number};layer_reset_input?:string|null;layers?:ProfileLayer[]};
-export type ProfileLayer={id:string;name:string;input:string;activation_mode?:'hold'|'toggle';exit_input?:string|null;activation_threshold?:number;activation_hysteresis?:number;settings:Record<string,unknown>;actions:Action[];disabled_inputs:string[]};
+export type MappingPatch={removed:string[];removed_pad:string[];pad:GamepadBinding[]};
+export type ProfileLayer={patch?:MappingPatch;id:string;name:string;input:string;activation_mode?:'hold'|'toggle';exit_input?:string|null;activation_threshold?:number;activation_hysteresis?:number;settings:Record<string,unknown>;actions:Action[];disabled_inputs:string[]};
 export type Entry = {id:string;profile:Profile};
 export type Target = {kind:'none'|'restore'}|{kind:'profile';profile_id:string};
 export type Shortcut={key:string;ctrl:boolean;alt:boolean;shift:boolean};
@@ -172,9 +173,15 @@ export function gyroInputLabel(value: string, label = inputLabel) {
 export const mouseOutputs=['mouse:left','mouse:right','mouse:middle','mouse:x1','mouse:x2'];
 export const wheelOutputs=['wheel:up','wheel:down','wheel:left','wheel:right'];
 export function replaceKeyMouseOutput(current:string,recorded:string) {
-  const parts=[...chordParts(recorded),...chordParts(current).filter(part=>part.startsWith('pad:'))];
+  const parts=[...chordParts(recorded),...chordParts(current).filter(part=>part.startsWith('pad:')||part.startsWith('layer:'))];
   return parts.length<=4 ? parts.join('+') : null;
 }
-export const outputLabel = (value:string):string => chordParts(value).map(part=>part.startsWith('pad:') ? t('虚拟手柄')+' · '+t(labels[part.slice(4)]??part.slice(4)) : part.startsWith('key:') ? ({SPACE:'空格',ENTER:'回车',ESC:'Esc'}[part.slice(4)] || keyboardKeys.find(key=>key.name===part.slice(4))?.label || part.slice(4)) : ({'mouse:left':'鼠标左键','mouse:right':'鼠标右键','mouse:middle':'鼠标中键','mouse:x1':'鼠标侧键 1','mouse:x2':'鼠标侧键 2','wheel:up':'滚轮向上','wheel:down':'滚轮向下','wheel:left':'滚轮向左','wheel:right':'滚轮向右'}[part] || part)).map(t).join(' + ');
+export const layerOps={hold:'按住启用层',toggle:'切换层',on:'启用层',off:'退出层',reset:'返回基础层'};
+export function layerOutput(part:string,layers:ProfileLayer[]=[]){
+  const [,op,id]=part.split(':');
+  const name=layers.find(layer=>layer.id===id)?.name;
+  return t(layerOps[op as keyof typeof layerOps]??'配置层')+(name?' · '+name:'');
+}
+export const outputLabel = (value:string):string => chordParts(value).map(part=>part.startsWith('layer:')?layerOutput(part):part.startsWith('pad:') ? t('虚拟手柄')+' · '+t(labels[part.slice(4)]??part.slice(4)) : part.startsWith('key:') ? ({SPACE:'空格',ENTER:'回车',ESC:'Esc'}[part.slice(4)] || keyboardKeys.find(key=>key.name===part.slice(4))?.label || part.slice(4)) : ({'mouse:left':'鼠标左键','mouse:right':'鼠标右键','mouse:middle':'鼠标中键','mouse:x1':'鼠标侧键 1','mouse:x2':'鼠标侧键 2','wheel:up':'滚轮向上','wheel:down':'滚轮向下','wheel:left':'滚轮向左','wheel:right':'滚轮向右'}[part] || part)).map(t).join(' + ');
 export const targetValue = (t:Target) => t.kind === 'profile' ? t.profile_id : t.kind;
 export const targetFrom = (s:string):Target => s==='none'||s==='restore' ? {kind:s} : {kind:'profile',profile_id:s};

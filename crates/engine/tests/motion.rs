@@ -853,6 +853,7 @@ fn flick_source_block_applies_to_normal_mappings_and_keeps_physical_controls() {
     p.gyro.motion.flick.enable_input = Some("right_stick_right".into());
     let direction = Action {
         id: None,
+        cycle: false,
         name: "Right".into(),
         input: "right_stick_right".into(),
         output: "key:D".into(),

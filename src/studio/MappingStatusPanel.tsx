@@ -14,7 +14,7 @@ export function MappingStatusPanel({status,profileId}:{status?:Status;profileId?
   const running=!!status&&status.profile_id===profileId&&status.emitting&&!status.binding_capture&&!status.ui_navigation;
   const entries=running?(status.mapping??[]):[];
   const relevant=entries.filter(row=>row.reason!=='idle');
-  return <details open className={styles.panel} data-mapping-status>
+  return <details className={styles.panel} data-mapping-status>
     <summary>实时映射状态{running&&<span>{relevant.length}</span>}</summary>
     {!running?<p>当前未启动映射（或正在录键／手柄导航），启动映射后就能看到实时触发状态。</p>:<>
       <p>运行层：<span translate="no">{status.active_layers?.length?status.active_layers.join(' + '):t('基础层')}</span></p>

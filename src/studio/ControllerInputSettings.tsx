@@ -58,7 +58,7 @@ export function StickInputSettings({profile,update,axes}:Props & {axes?:number[]
               <Range label={i===0?'左摇杆垂直比例':'右摇杆垂直比例'} settingPath={path+'vertical_ratio'}
                 value={Math.round((tuning?.vertical_ratio??1)*100)} min={10} max={200} step={1} unit="%"
                 onChange={v=>set({vertical_ratio:v/100})}/>
-              <Toggle label="保留满杆输出" settingPath={path+'preserve_max'}
+              <Toggle label="推到底强制满速（100%）" settingPath={path+'preserve_max'}
                 value={tuning?.preserve_max??false} onChange={v=>set({preserve_max:v})}/>
             </div>
           </div>
@@ -66,7 +66,7 @@ export function StickInputSettings({profile,update,axes}:Props & {axes?:number[]
       })}
     </div>
     <p className={styles.hint}>绿色区域是输入死区，圆点表示摇杆原始位置。摇杆鼠标、快速转向、方向映射和虚拟摇杆共用这里的死区。</p>
-    <p className={styles.hint}>灵敏度同时调整两个轴，垂直比例只调整上下。保留满杆输出会让摇杆推到底时仍达到 100%。</p>
+    <p className={styles.hint}>灵敏度同时调整两个轴，垂直比例只调整上下。开启「推到底强制满速」后，摇杆推到底仍会达到 100%。</p>
     <p className={styles.hint}>应用于虚拟摇杆、摇杆鼠标和连续摇杆瞄准，不改变拨动角度和方向触发范围。</p>
   </SettingSection>;
 }
@@ -167,15 +167,15 @@ export function TriggerInputSettings({profile, update}: Props) {
   return <><SettingSection id="trigger-input" title="扳机行程" summary="最小与最大输入">
     <p className={styles.hint}>按当前配置修正左右扳机的最小和最大输入。全拉按修正后的最大行程识别。</p>
     <div className={settingStyles.fieldGrid}>
-      {number('ltrig_min','左扳机最小原始值')}{number('rtrig_min','右扳机最小原始值')}
-      {number('ltrig_max','左扳机最大原始值')}{number('rtrig_max','右扳机最大原始值')}
+      {number('ltrig_min','左扳机起始死区')}{number('rtrig_min','右扳机起始死区')}
+      {number('ltrig_max','左扳机满程位置')}{number('rtrig_max','右扳机满程位置')}
     </div>
     </SettingSection>
     <SettingSection id="trigger-digital" title="数字扳机" summary={c.digital_triggers?'已启用':'关闭'}>
       <Toggle label="使用数字扳机" value={c.digital_triggers} onChange={v=>set('digital_triggers',v)}/>
       {c.digital_triggers&&<div className={settingStyles.fieldGrid}>
         {number('ltrig_digital_threshold','左扳机数字阈值')}{number('rtrig_digital_threshold','右扳机数字阈值')}
-        {number('trig_hysteresis','扳机数字回差',0,0.5)}
+        {number('trig_hysteresis','松开防抖缓冲',0,0.5)}
         {number('trig_debounce_ms','扳机松开防抖时间',native.trigger_debounce_ms,5000,1)}
       </div>}
       <p className={styles.hint}>开启后，扳机一过阈值就直接输出满行程（类似微动扳机）。轻拉与全拉仍按实际按压深度区分。</p>

@@ -10,6 +10,7 @@ use std::{cell::RefCell, rc::Rc};
 fn action(input: &str, output: &str) -> Action {
     Action {
         id: None,
+        cycle: false,
         name: input.into(),
         input: input.into(),
         output: output.into(),

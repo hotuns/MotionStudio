@@ -1,3 +1,7 @@
+import type {PatchLayer} from './LayerConditions';
+import {useControllerLayout} from './ControllerLayoutPicker';
+import {controllerInputLabel} from './controller-layout';
+import {LayerChanges,changeRows} from './LayerChanges';
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {ActionMappings, type ActionMappingsProps} from './ActionMappings';
 import {isSensorOutput,profileUsesSensorOutput,setGamepadTarget} from '../sensor-passthrough';
@@ -10,7 +14,8 @@ import {StickInputSettings} from './ControllerInputSettings';
 import {StickSettings} from './StickSettings';
 import {FlickStickSettings,flickModeLabel} from './FlickStickSettings';
 import {TriggerSettings} from './TriggerSettings';
-import {gameTabs, type GameTab} from './game-tabs';
+import {type GameTab} from './game-tabs';
+import {isTabRelevantForProfile, profileProFeatures, visibleGameTabs} from './ui-mode';
 import styles from './GameProfilesPage.module.css';
 import {StudioIcon} from './StudioIcon';
 import {MotionSettings, type MotionSettingsInputs} from './MotionSettings';
@@ -75,6 +80,7 @@ type Props = Omit<ActionMappingsProps, 'view' | 'touchOnly' | 'onClearTouch'> & 
   motion: MotionSettingsInputs;
   editingLayer?: ProfileLayer;
   settingRequest?: SettingRequest;
+  onPatchLayer:PatchLayer;
   onRestoreSetting: (paths: string[]) => void;
   canMeasure: boolean;
   onOpenCalibration: () => void;
@@ -87,6 +93,9 @@ type Props = Omit<ActionMappingsProps, 'view' | 'touchOnly' | 'onClearTouch'> & 
 
 export function GameProfilesPage(props: Props) {
   const {profile, status, device, blocked, capture, onUpdate, tab, onTab, layerMode} = props;
+  const layout=useControllerLayout(device);
+  const [onlyChanges,setOnlyChanges]=useState(false);
+  useEffect(()=>setOnlyChanges(false),[props.editingLayerKey,tab,props.settingRequest]);
   const [touchOnly, setTouchOnly] = useState(false);
   const [searchHint,setSearchHint]=useState<string|null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -99,6 +108,12 @@ export function GameProfilesPage(props: Props) {
     || ((profile.gyro.enabled || flick.standalone) && (flick.enabled || flick.stick_aim) && flickOutput(profile.gyro)==='right_stick'));
   const base = props.baseProfile ?? profile;
   const sensorsRequired = profileUsesSensorOutput(base);
+  const shownTabs = visibleGameTabs(props.uiMode, profile);
+  const proFeatures = useMemo(() => (props.uiMode === 'simple' ? profileProFeatures(base) : []), [props.uiMode, base]);
+
+  useEffect(() => {
+    if (!isTabRelevantForProfile(tab, profile)) onTab('actions');
+  }, [tab, profile.virtual_gamepad, profile.gyro.output, onTab]);
 
   useEffect(()=>{
     setSearchHint(null);
@@ -180,13 +195,13 @@ export function GameProfilesPage(props: Props) {
 
   const settingsBlocked = blocked || !!capture || !!status?.binding_capture || measuring;
   const settingContext = useMemo(() => ({
-    layer: props.editingLayer, blocked: settingsBlocked, restore: props.onRestoreSetting, request: props.settingRequest,
-  }), [props.editingLayer, settingsBlocked, props.onRestoreSetting, props.settingRequest]);
+    base,layer: props.editingLayer, blocked: settingsBlocked, restore: props.onRestoreSetting, request: props.settingRequest, uiMode: props.uiMode,
+  }), [base,props.editingLayer, settingsBlocked, props.onRestoreSetting, props.settingRequest, props.uiMode]);
   return <SettingContext.Provider value={settingContext}>
   <div className={styles.page} data-layout={tab === 'actions' || tab === 'gameActions' ? 'mapping' : 'settings'} ref={pageRef}>
     <div className={styles.profileNavigation} ref={navigationRef}>
       <nav className={styles.configTabs} aria-label="游戏配置分类" data-pad-zone="game-tabs">
-        {gameTabs.map(item=><button key={item.id} type="button" aria-current={tab===item.id?'page':undefined}
+        {shownTabs.map(item=><button key={item.id} type="button" aria-current={tab===item.id?'page':undefined}
           disabled={blocked || (measuring && tab!==item.id)} data-cancel-capture
           onClick={()=>selectTab(item.id)}>
           <StudioIcon name={item.icon} size={16}/><span>{item.label}</span>
@@ -208,7 +223,11 @@ export function GameProfilesPage(props: Props) {
         </select>
       </section>
     </div>
-    {tab==='actions'&&<p className={styles.profileContext}>{virtual ? '点击手柄按键即可改键，也可以一键填入标准手柄布局。' : '把手柄按键映射成游戏里的键盘或鼠标操作。'}</p>}
+    {tab==='actions'&&props.uiMode==='pro'&&<p className={styles.profileContext}>{virtual ? '点击手柄按键即可改键，也可以一键填入标准手柄布局。' : '把手柄按键映射成游戏里的键盘或鼠标操作。'}</p>}
+    {tab==='actions'&&props.uiMode==='simple'&&proFeatures.length>0&&<div className={settingStyles.shared}>
+      <p className={settingStyles.notice}>{t('当前配置包含专业功能（{0}），切到专业模式可完整编辑。').replace('{0}',proFeatures.map(item=>t(item)).join('、'))}</p>
+      <button type="button" className="ghost-btn" disabled={blocked||!!capture} onClick={()=>props.onUiMode('pro')}>切换专业模式</button>
+    </div>}
     {searchHint&&<div className={settingStyles.shared}><p className={settingStyles.notice} role="status">{searchHint}</p>
       <button type="button" className="ghost-btn" onClick={()=>setSearchHint(null)}>关闭提示</button></div>}
     {measuring&&<div className={settingStyles.shared}>{status?.curve_probe?.phase==='returning'
@@ -217,10 +236,12 @@ export function GameProfilesPage(props: Props) {
         <button type="button" className="secondary-btn" onClick={props.onOpenCalibration}>返回校准悬浮窗</button></>}</div>}
     {conflicts && <div className={styles.warning}>体感或快速转向使用了虚拟右摇杆。请在上方选择虚拟手柄，或将对应的输出改为鼠标。</div>}
     <div key={props.editingLayerKey} data-pad-zone="game-panel" className={styles.tabPanel}>
-      {tab==='actions' || tab==='gameActions' ? <ActionMappings view={tab} profileId={props.profileId} profile={profile} baseProfile={props.baseProfile} layerId={props.editingLayerKey}
+      {props.editingLayer&&<label><input type="checkbox" checked={onlyChanges} onChange={e=>setOnlyChanges(e.target.checked)}/>仅显示本层修改</label>}
+      {props.editingLayer&&onlyChanges?<fieldset disabled={blocked||!!capture||measuring} className="studio-content"><LayerChanges patch={props.onPatchLayer} rows={changeRows(base,props.editingLayer,v=>v.split('+').map(k=>controllerInputLabel(k,layout,(device?.touchpads??0)>=2)).join(' + '))}/></fieldset>:tab==='actions' || tab==='gameActions' ? <ActionMappings view={tab} profileId={props.profileId} profile={profile} baseProfile={props.baseProfile} layerId={props.editingLayerKey}
         onEditBase={props.onEditBase} onOverviewSetting={props.onTab} device={device} status={status} blocked={blocked}
-        capture={capture} onCapture={props.onCapture} onCancelCapture={props.onCancelCapture} onAssignEscape={props.onAssignEscape}
-        onUpdate={onUpdate} onEdit={props.onEdit} onBatch={props.onBatch} touchOnly={touchOnly} onClearTouch={()=>setTouchOnly(false)}/> :
+        capture={capture} onCapture={props.onCapture} onCaptureOutput={props.onCaptureOutput} onCancelCapture={props.onCancelCapture} onAssignEscape={props.onAssignEscape}
+        onUpdate={onUpdate} onEdit={props.onEdit} onBatch={props.onBatch} touchOnly={touchOnly} onClearTouch={()=>setTouchOnly(false)}
+        uiMode={props.uiMode} onUiMode={props.onUiMode}/> :
         <fieldset className="studio-content" disabled={blocked || !!capture || measuring}>
           <RelatedSettings profile={profile} tab={tab} onTab={selectTab}/>
           {tab==='sticks' && <StickInputSettings profile={profile} update={onUpdate}
@@ -230,7 +251,7 @@ export function GameProfilesPage(props: Props) {
             axes={status?.device&&status.device.path===device?.path?status.axes:undefined}
             canMeasure={props.canMeasure} onFlickCalibration={props.onFlickCalibration}/>}
           {tab==='compensation' && <GameCurveCompensation profile={profile} update={onUpdate} onCalibrateCurve={props.onCalibrateCurve}/>}
-          {tab==='triggers' && <TriggerSettings profile={profile} layerMode={layerMode} update={onUpdate} onEditBase={props.onEditBase}/>}
+          {tab==='triggers' && <TriggerSettings profile={profile} layerMode={layerMode&&!props.editingLayer?.patch} update={onUpdate} onEditBase={props.onEditBase}/>}
           {tab==='feedback' && <section className="app-card" data-setting-section="feedback-general">
             <h2>震动与灯光</h2>
             <FeedbackSettings canProbe={props.canMeasure} profileId={props.profileId} profile={profile} device={device}

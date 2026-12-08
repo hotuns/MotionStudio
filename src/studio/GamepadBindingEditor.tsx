@@ -1,3 +1,4 @@
+import {layerOutput,type ProfileLayer} from '../types';
 import {dualShockLabels} from './controller-layout';
 import {t} from '../i18n';
 import {chordParts, outputLabel, type GamepadBinding, type GamepadTarget, type Profile} from '../types';
@@ -26,9 +27,9 @@ export function isAnalogGamepadOutput(control: string) {
   return layout.sticks.includes(control) || layout.triggers.includes(control);
 }
 
-export function actionOutputLabel(value:string,target?:GamepadTarget) {
-  return chordParts(value).map(part=>part.startsWith('pad:')
-    ? t('虚拟手柄')+' · '+gamepadControlLabel(part.slice(4),target) : outputLabel(part)).join(' + ');
+export function actionOutputLabel(value:string,target?:GamepadTarget,layers?:ProfileLayer[],cycle=false) {
+  return chordParts(value).map(part=>part.startsWith('layer:')?layerOutput(part,layers):part.startsWith('pad:')
+    ? t('虚拟手柄')+' · '+gamepadControlLabel(part.slice(4),target) : outputLabel(part)).join(cycle?' → ':' + ');
 }
 
 export function fillStandardGamepadBindings(target: GamepadTarget, current: GamepadBinding[], actions: Profile['actions'] = []) {

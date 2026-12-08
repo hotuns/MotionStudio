@@ -340,7 +340,9 @@ fn button_condition(
 
 // Parse the validated outputs once per profile or layer, including handoffs.
 // Trigger recognition and chord timing still run on every control event.
+#[derive(Default)]
 struct ActionPins {
+    steps: Vec<ActionPins>,
     condition: String,
     raw: String,
     pad: Vec<String>,
@@ -349,9 +351,13 @@ struct ActionPins {
 }
 
 impl ActionPins {
+    fn selected(&self, state: &ActionState) -> &Self {
+        self.steps.get(state.cycle_step.unwrap_or_default() as usize).unwrap_or(self)
+    }
     fn compile(actions: &[Action]) -> Vec<Self> {
         actions.iter().enumerate().map(|(i, action)| {
             let mut pins = Self {
+                steps: Vec::new(),
                 condition: i.to_string(),
                 raw: format!("raw:{i}"),
                 pad: Vec::new(),
@@ -359,6 +365,11 @@ impl ActionPins {
                 wheel: None,
             };
             for part in crate::bindings::action_outputs(&action.output).expect("validated action outputs") {
+                let pins = if action.cycle {
+                    pins.steps.push(Self::default());
+                    pins.steps.last_mut().unwrap()
+                } else { &mut pins };
+                if crate::layers::operation(part).is_some() { continue; }
                 if let Some(pin) = crate::bindings::pad_output_pin(part) {
                     pins.pad.push(pin.into());
                 } else if let Some(delta) = crate::bindings::wheel_delta(part) {
@@ -726,6 +737,7 @@ struct BindingState {
 }
 #[derive(Default)]
 struct ActionState {
+    cycle_step: Option<u32>,
     raw: bool,
     active: bool,
     repeat_armed: bool,
@@ -768,7 +780,7 @@ impl ActionState {
             return false;
         }
         let immediate =
-            !action.toggle && action.trigger == Trigger::Down && self.competition.is_empty();
+            !action.cycle && !action.toggle && action.trigger == Trigger::Down && self.competition.is_empty();
         if !immediate && raw && (!allow_toggle || !condition) {
             self.blocked = true;
         }
@@ -870,7 +882,9 @@ impl Engine {
             .map(|(action, state)| crate::protocol::MappingStatus {
                 name: action.name.clone(),
                 input: action.input.clone(),
-                output: action.output.clone(),
+                output: if action.cycle {
+                    action.output.split('+').nth(state.cycle_step.unwrap_or_default() as usize).unwrap_or_default().trim().into()
+                } else { action.output.clone() },
                 trigger: action.trigger,
                 active: state.active,
                 latched: state.latch.active(),
@@ -885,7 +899,7 @@ impl Engine {
     }
     fn needs_base_input(profile: &Profile) -> bool {
         profile.layers.iter().any(|layer| {
-            ["input", "stick_deadzone", "stick_rebound_ms"]
+            ["input", "stick_deadzone", "stick_rebound_ms", "trigger_stages"]
                 .iter()
                 .any(|key| layer.settings.contains_key(*key))
         })
@@ -996,6 +1010,10 @@ impl Engine {
     pub fn apply_layer(&mut self, mut profile: Profile) -> Result<()> {
         profile.materialize_gamepad_bindings();
         profile.validate()?;
+        self.apply_prepared_layer(profile)
+    }
+
+    pub(crate) fn apply_prepared_layer(&mut self, profile: Profile) -> Result<()> {
         let touch_changed = profile.touchpad != self.profile.touchpad;
         if profile.virtual_gamepad != self.profile.virtual_gamepad {
             bail!("配置层不能改变虚拟输出设备");
@@ -1784,12 +1802,20 @@ impl Engine {
             let condition = get(&pins.condition) && !disposition.rejected;
             let raw = get(&pins.raw);
             let was_active = state.active;
+            let serial = state.gate.activation_serial();
             let active = state.recognize(action, condition, raw, disposition, allow_toggle, self.action_time_ns);
-            self.keys_dirty |= was_active != active && !pins.keys.is_empty();
+            let advance = action.cycle && active && allow_toggle
+                && (!was_active || serial != state.gate.activation_serial());
+            if advance {
+                state.cycle_step = flexinput_core::menu::cycle_step(
+                    &[0, 1, 2, 3][..pins.steps.len()], state.cycle_step, 1);
+            }
+            let pins = pins.selected(state);
+            self.keys_dirty |= advance || (was_active != active && !pins.keys.is_empty());
             if active {
                 pins.hold_pad(&mut self.physical_pad);
             }
-            let rising = !state.active;
+            let rising = !state.active || advance;
             if active && rising && allow_toggle {
                 if let Some(delta) = pins.wheel {
                     self.pending_wheel = true;
@@ -1814,7 +1840,7 @@ impl Engine {
             self.controls_held.clear();
             for (pins, state) in self.action_pins.iter().zip(&self.action_states) {
                 if state.active {
-                    self.controls_held.extend(pins.keys.iter().cloned());
+                    self.controls_held.extend(pins.selected(state).keys.iter().cloned());
                 }
             }
             self.keys_dirty = false;
@@ -2692,8 +2718,8 @@ impl Engine {
         }
         for &i in &self.controls.repeats {
             let action = &self.mapped_actions[i];
-            let pins = &self.action_pins[i];
             let state = &mut self.action_states[i];
+            let pins = self.action_pins[i].selected(state);
             if !state.active || !state.repeat_armed {
                 continue;
             }

@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {isSensorOutput} from '../sensor-passthrough';
 import {chordParts,outputLabel,type Action,type Device,type GamepadBinding,type Profile,type Status} from '../types';
 import {t} from '../i18n';
-import {actionUsers} from '../layers';
+import {actionUsers,padKey,basePad} from '../layers';
 import {useControllerLayout} from './ControllerLayoutPicker';
 import {controllerInputLabel} from './controller-layout';
 import {triggerNames} from './BindingFields';
@@ -15,7 +15,8 @@ import {
 } from './GamepadBindingEditor';
 import styles from './GameProfilesPage.module.css';
 import {MappingStatusPanel} from './MappingStatusPanel';
-import {MappingOverview} from './MappingOverview';
+import {SimpleMappingView} from './SimpleMappingView';
+import type {UiMode} from './ui-mode';
 import {buildMappingOverview,physicalControl,type OverviewEntry} from './controller-mapping-overview';
 
 export type CaptureKind = 'key' | 'pad';
@@ -36,11 +37,14 @@ export type ActionMappingsProps = {
   touchOnly: boolean;
   onClearTouch: () => void;
   onCapture: (kind: CaptureKind, index: number) => void;
+  onCaptureOutput: (onOutput: (output: string) => void) => void;
   onCancelCapture: () => void;
   onAssignEscape: () => void;
   onBatch: (floating?:boolean) => void;
   onUpdate: (change: (profile: Profile) => void) => void;
   onEdit: (index: number | null, preset?: Partial<Action>, previousPad?:number) => void;
+  uiMode: UiMode;
+  onUiMode: (mode: UiMode) => void;
 };
 
 type MappingAction = {kind: 'binding'; value: Action} | {kind: 'gamepad'; value: GamepadBinding} | MotionAction;
@@ -51,7 +55,7 @@ const actionCountLabel = (count: number) => count === 1
   ? t('1 个动作') : t('{0} 个动作').replace('{0}', String(count));
 
 export function ActionMappings({view, profile, baseProfile, layerId='', onEditBase, onOverviewSetting, profileId, status, device, blocked, capture,
-  touchOnly, onClearTouch, onUpdate, onEdit, onCapture, onCancelCapture, onAssignEscape, onBatch}: ActionMappingsProps) {
+  touchOnly, onClearTouch, onUpdate, onEdit, onCapture, onCaptureOutput, onCancelCapture, onAssignEscape, onBatch, uiMode, onUiMode}: ActionMappingsProps) {
   const [query,setQuery] = useState('');
   const [controlFilter,setControlFilter] = useState<string | null>(null);
   const [selected,setSelected] = useState<number | null>(null);
@@ -107,7 +111,7 @@ export function ActionMappings({view, profile, baseProfile, layerId='', onEditBa
       output: gamepadControlLabel(action.value.output, profile.virtual_gamepad),
       tag: isAnalogGamepadBinding(action.value) ? '模拟量' : triggerNames[action.value.trigger??'down'],
     } : action.kind === 'binding'
-      ? {input: parts.length ? inputLabel(parts) : t('待绑定手柄'), output: actionOutputLabel(action.value.output,profile.virtual_gamepad), tag: triggerNames[action.value.trigger ?? 'down']}
+      ? {input: parts.length ? inputLabel(parts) : t('待绑定手柄'), output: actionOutputLabel(action.value.output,profile.virtual_gamepad,profile.layers,action.value.cycle), tag: triggerNames[action.value.trigger ?? 'down']}
       : motionActionLabels(action);
     const input = action.kind === 'turn' ? inputLabel(parts) : labels.input;
     const name = action.kind === 'gamepad' ? t('虚拟手柄映射') : action.value.name;
@@ -146,10 +150,61 @@ export function ActionMappings({view, profile, baseProfile, layerId='', onEditBa
   function openOverviewEntry(entry:OverviewEntry) {
     if(locked)return;
     if(entry.kind==='setting') {onOverviewSetting?.(entry.setting==='gyro'?'motion':entry.setting==='flick'?'flick':'sticks');return;}
-    if(layerId&&!entry.layerId) {onEditBase?.();return;}
+    if(layerId&&!overview.layer?.patch&&!entry.layerId) {onEditBase?.();return;}
     if(entry.kind==='binding')edit(entry.index);
     else if(entry.kind==='gamepad')editGamepad(entry.value,entry.index);
     else setExtra({action:entry,index:entry.index});
+  }
+  function quickBind(control: string, output: string, existingIndex: number | null) {
+    onUpdate(draft => {
+      const nextName = outputLabel(output);
+      const hasWheel = chordParts(output).some(v => v.startsWith('wheel:'));
+      if (existingIndex !== null && draft.actions[existingIndex]) {
+        const current = draft.actions[existingIndex];
+        const prevAuto = !current.name.trim() || current.name === outputLabel(current.output);
+        current.output = output;
+        if (prevAuto) current.name = nextName;
+        if (!hasWheel) current.repeat_ms = null;
+      } else {
+        // If replacing a direct virtual gamepad binding on this same input, remove it so the control stays single-rule.
+        const currentPad = draft.gamepad_bindings ?? gamepadBindings;
+        const padIndex = currentPad.findIndex(item => item.input === control);
+        if (padIndex >= 0 && virtual) {
+          (draft.gamepad_bindings ??= structuredClone(gamepadBindings)).splice(padIndex, 1);
+        }
+        draft.actions.push({
+          name: nextName,
+          input: control,
+          output,
+          trigger: 'down',
+          threshold: 0.5,
+        });
+      }
+    });
+  }
+  function quickGamepadBind(control: string, targetControl: string, existingIndex: number | null) {
+    onUpdate(draft => {
+      const list = (draft.gamepad_bindings ??= structuredClone(gamepadBindings));
+      const input = targetControl === 'left_stick' || targetControl === 'right_stick'
+        ? (control === 'left_stick' || control === 'right_stick' ? control : targetControl)
+        : control;
+      if (existingIndex !== null && list[existingIndex]) {
+        list[existingIndex] = {...list[existingIndex], input, output: targetControl};
+      } else {
+        const actionIndex = draft.actions.findIndex(item => item.input === control || item.input === control + '_click');
+        if (actionIndex >= 0 && !actionUsers(overviewBase, draft.actions[actionIndex]).length) {
+          draft.actions.splice(actionIndex, 1);
+        }
+        list.push({input, output: targetControl});
+      }
+    });
+  }
+  function fillGamepad() {
+    onUpdate(draft => {
+      draft.gamepad_bindings = fillStandardGamepadBindings(draft.virtual_gamepad, draft.gamepad_bindings ?? gamepadBindings, draft.actions);
+    });
+    setQuery('');
+    setControlFilter(null);
   }
   const rowActions = (key: string, name: string, edit: ()=>void, remove: ()=>void, usedBy?:string) =>
     <div className={styles.rowActions}>{removing===key ? <>
@@ -169,6 +224,8 @@ export function ActionMappings({view, profile, baseProfile, layerId='', onEditBa
       return <tr key={'gamepad:'+index}>
         <td><div className={styles.actionName}>
           <button type="button" disabled={locked} onClick={open}>{name}</button>
+          {overview.layer?.patch&&<span className={styles.triggerBadge}>{!overview.layer.patch.removed_pad.includes(padKey(action.value))?'继承基础层':
+            basePad(overviewBase).some(b=>padKey(b)===padKey(action.value))?'本层覆盖':'本层新增'}</span>}
         </div></td>
         <td><button type="button" className={styles.bindingButton} disabled={locked} onClick={open}><kbd>{output}</kbd></button></td>
         <td><div className={styles.inputBinding}>
@@ -176,7 +233,7 @@ export function ActionMappings({view, profile, baseProfile, layerId='', onEditBa
           <span className={styles.triggerBadge}>{tag}</span>
           {action.value.turbo_ms!=null&&<span className={styles.triggerBadge}>连发</span>}
           {action.value.toggle&&<span className={styles.triggerBadge}>输出保持</span>}
-          {action.value.allow_simultaneous&&<span className={styles.triggerBadge}>同时触发</span>}
+          {action.value.allow_simultaneous&&<span className={styles.triggerBadge}>叠加生效</span>}
         </div></td>
         <td>{rowActions('gamepad:'+index, name, open, () => {
           onUpdate(draft => { (draft.gamepad_bindings??=structuredClone(gamepadBindings)).splice(index, 1); });
@@ -189,18 +246,21 @@ export function ActionMappings({view, profile, baseProfile, layerId='', onEditBa
       return <tr key={'binding:'+index} data-selected={selected === index}>
       <td><div className={styles.actionName}>
         <button type="button" translate="no" disabled={locked} onClick={() => edit(index)}>{value.name}</button>
+        {overview.layer?.patch&&<span className={styles.triggerBadge}>{index<profile.actions.length-overview.layer.actions.length?'继承基础层':
+          value.id&&overviewBase.actions.some(a=>a.id===value.id)?'本层覆盖':'本层新增'}</span>}
+        {value.cycle&&<span className={styles.triggerBadge}>按次循环</span>}
         {value.turbo_ms!=null&&<span className={styles.triggerBadge}>连发</span>}
         {value.toggle&&<span className={styles.triggerBadge}>输出保持</span>}
         {usedBy&&<span className={styles.triggerBadge}>{t('触发层 · {0}').replace('{0}',usedBy)}</span>}
         {usedBy&&removing==='binding:'+index&&<small role="status">{t('请先在管理配置层中更换「{0}」的触发条件。').replace('{0}',usedBy)}</small>}
       </div></td>
       <td><button type="button" className={styles.bindingButton} disabled={locked} aria-label={'录入键鼠 ' + value.name}
-        onClick={() => { setSelected(index); onCapture('key', index); }}><kbd>{output}</kbd>{value.repeat_ms!=null&&<small> · 每 {value.repeat_ms} ms</small>}</button></td>
+        onClick={() => { setSelected(index); if(value.cycle)edit(index);else onCapture('key', index); }}><kbd>{output}</kbd>{value.repeat_ms!=null&&<small> · 每 {value.repeat_ms} ms</small>}</button></td>
       <td><div className={styles.inputBinding}>
         <button type="button" className={styles.bindingButton} disabled={locked} aria-label={'录入手柄 ' + value.name}
           onClick={() => { setSelected(index); onCapture('pad', index); }}>{input}</button>
         {value.input&&<span className={styles.triggerBadge} data-trigger={value.trigger??'down'}>{tag}</span>}
-        {value.allow_simultaneous&&<span className={styles.triggerBadge}>同时触发</span>}
+        {value.allow_simultaneous&&<span className={styles.triggerBadge}>叠加生效</span>}
       </div></td>
       <td>{rowActions('binding:'+index, value.name, ()=>edit(index), ()=>{
         onUpdate(draft=>{draft.actions.splice(index,1);});
@@ -229,15 +289,57 @@ export function ActionMappings({view, profile, baseProfile, layerId='', onEditBa
   }
 
   return <>
-    {view==='actions' ? <section className={styles.preview} aria-label="手柄映射概览" data-pad-zone="mapping-overview">
-      <MappingStatusPanel status={status} profileId={profileId}/>
-      <div className={styles.overviewHeading}>
-        <h3>手柄映射详图</h3>
-      </div>
-      <MappingOverview profile={overview.profile} layerId={layerId} layerName={overview.layer?.name} entries={overview.entries}
-        device={device} status={live} blocked={locked} canAdd={canAdd} onAdd={addAction}
-        onOpen={openOverviewEntry}/>
-    </section> :
+    {view==='actions' ? (
+      <section aria-label="手柄映射概览" data-pad-zone="mapping-overview">
+        {uiMode === 'pro' && <MappingStatusPanel status={status} profileId={profileId}/>}
+        <SimpleMappingView
+          profile={overview.profile}
+          layerId={layerId}
+          layerName={overview.layer?.name}
+          entries={overview.entries}
+          device={device}
+          status={live}
+          blocked={blocked}
+          canAdd={canAdd}
+          canFillGamepad={canFillGamepad}
+          capture={capture}
+          uiMode={uiMode}
+          onUiMode={onUiMode}
+          onFillGamepad={fillGamepad}
+          onOpen={openOverviewEntry}
+          onAdd={addAction}
+          onQuickBind={quickBind}
+          onQuickGamepadBind={quickGamepadBind}
+          onRemoveAction={index => {
+            const target = profile.actions[index];
+            if (target && !layerId && actionUsers(overviewBase, target).length) {
+              edit(index);
+              return;
+            }
+            const restoredControl = target ? physicalControl(target.input) : '';
+            onUpdate(draft => {
+              draft.actions.splice(index, 1);
+              if (
+                virtual &&
+                restoredControl &&
+                gamepadOutputs.includes(restoredControl) &&
+                !(draft.gamepad_bindings ?? gamepadBindings).some(b => b.input === restoredControl || b.output === restoredControl)
+              ) {
+                (draft.gamepad_bindings ??= structuredClone(gamepadBindings)).push({input: restoredControl, output: restoredControl});
+              }
+            });
+            onCancelCapture();
+            setSelected(null);
+          }}
+          onRemoveGamepad={index => {
+            onUpdate(draft => { (draft.gamepad_bindings ??= structuredClone(gamepadBindings)).splice(index, 1); });
+          }}
+          onCaptureOutput={onCaptureOutput}
+          onCancelCapture={onCancelCapture}
+          onAssignEscape={onAssignEscape}
+        />
+      </section>
+    ) :
     <section ref={actionList} className={styles.tableCard} aria-label="游戏动作" data-pad-zone="mapping-actions">
       <div className={styles.tableIndex}>
         {mappedControls.length > 0 ? <div className={styles.controlIndex} role="group" aria-label="有映射的手柄控件">

@@ -1,8 +1,10 @@
+import type {PatchLayer} from './studio/LayerConditions';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { save } from '@tauri-apps/plugin-dialog';
 import { StudioShell, type StudioPage } from './studio/StudioShell';
+import { isSimpleGameTab, isSimpleSettingSection, isSimpleStudioPage, readUiMode, writeUiMode, type UiMode } from './studio/ui-mode';
 import { StudioAlert } from './studio/StudioAlert';
 import { CurrentController } from './studio/CurrentController';
 import { useDevelopmentSupport } from './studio/useDevelopmentSupport';
@@ -58,8 +60,10 @@ type SaveResult = { entry: Entry; applied: boolean; warning: string | null };
 type DriverResult = {cancelled:boolean; rebootRequired:boolean};
 type PadCaptureSession = {kind:'pad'; index:null; deviceId:number; restartCount:number};
 type GamepadCapture = PadCaptureSession & GamepadBindingRecording & {onGamepadInput:(input:string)=>void} & Partial<Pick<PadPickerRequest,'controlId'|'allowedInputs'>>;
-type ActiveCapture = Capture | (Capture & {deviceId:number; restartCount:number; waitingForNeutral:boolean}) | GamepadCapture;
+type OutputCapture = {kind:'key'; index:null; onOutput:(output:string)=>void; preview?:string[]};
+type ActiveCapture = Capture | (Capture & {deviceId:number; restartCount:number; waitingForNeutral:boolean}) | GamepadCapture | OutputCapture;
 type CaptureRequest = Capture
+  | OutputCapture
   | Pick<GamepadCapture,'kind'|'index'|'wholeStick'|'outerRing'|'onGamepadInput'|'controlId'|'allowedInputs'>;
 
 function componentSettings(settings:Settings,path:string) {
@@ -97,6 +101,7 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [draft, setDraft] = useState<Entry | null>(null);
   const [page, setPage] = useState<StudioPage>('games');
+  const [uiMode, setUiModeState] = useState<UiMode>(readUiMode);
   const [hidePicker,setHidePicker]=useState<{path:string;groups:[string,string][];required:boolean}|null>(null);
   const [hideChoice,setHideChoice]=useState('');
   const [guideOpen,setGuideOpen] = useState(false);
@@ -438,9 +443,13 @@ export default function App() {
   const finishCapture = useCallback((target: ActiveCapture, value: string) => {
     if ('onGamepadInput' in target) {
       target.onGamepadInput(value);
+    } else if ('onOutput' in target) {
+      target.onOutput(value);
     } else {
       const currentOutput=target.index===null ? editor?.action.output : profile?.actions[target.index]?.output;
-      const output=target.kind==='key' ? replaceKeyMouseOutput(target.replaceOutput?'':currentOutput??'',value) : '';
+      const cycling=target.index===null&&editor?.action.cycle;
+      const sequence=cycling?[...new Set([...chordParts(currentOutput??''),...chordParts(value)])]:[];
+      const output=target.kind==='key' ? cycling?(sequence.length<=4?sequence.join('+'):null):replaceKeyMouseOutput(target.replaceOutput?'':currentOutput??'',value) : '';
       if(output===null){cancelCapture();notify('一个动作最多可选 4 项输出。',true);return;}
       const patch = target.kind === 'key' ? { output,...(!chordParts(value).some(v=>v.startsWith('wheel:'))?{repeat_ms:null}:{}) } : { input: value };
       const index = target.index;
@@ -541,6 +550,15 @@ export default function App() {
     });
   }, [capture?.kind,capture?.index,finishCapture,notify,cancelCapture]);
 
+  const changeUiMode = useCallback((mode: UiMode) => {
+    setUiModeState(mode);
+    writeUiMode(mode);
+    if (mode === 'simple') {
+      setPage(current => (isSimpleStudioPage(current) ? current : 'games'));
+      setGameTab(current => (isSimpleGameTab(current) ? current : 'actions'));
+    }
+  }, []);
+
   const navigate = useCallback((target: StudioPage, tab: GameTab = 'actions', showCalibration = false) => {
     if (measuringRef.current && target !== 'games') {
       notify('请先结束或取消当前转角测量', true);
@@ -548,7 +566,13 @@ export default function App() {
     }
     cancelCapture();
     setSettingRequest(undefined);
-    if (target === 'games' && !measuringRef.current) setGameTab(tab);
+    if (!isSimpleStudioPage(target) || (target === 'games' && !measuringRef.current && !isSimpleGameTab(tab))) {
+      setUiModeState('pro');
+      writeUiMode('pro');
+    }
+    if (target === 'games' && !measuringRef.current) {
+      setGameTab(tab);
+    }
     setRevealDeviceCalibration(showCalibration);
     setPage(target);
   }, [cancelCapture, notify]);
@@ -842,6 +866,7 @@ export default function App() {
       replacements.forEach((value,index)=>{
         const action = current.actions[index];
         if (value && action && action.output !== value) {
+          if(action.cycle&&chordParts(value).length<2)action.cycle=false;
           action.output = value;
           if (!chordParts(value).some(part=>part.startsWith('wheel:'))) action.repeat_ms = null;
         }
@@ -908,7 +933,7 @@ export default function App() {
     }
     update(profile => {
       if(keepPad){
-        const {id:actionId,name,output,repeat_ms,...fields}=action;
+        const {id:actionId,cycle,name,output,repeat_ms,...fields}=action;
         const binding={...fields,output:padOutput,...(travel?{trigger:'down' as const,toggle:false,turbo_ms:null,allow_simultaneous:false}:{})};
         const list=profile.gamepad_bindings ??= structuredClone(bindings);
         if(previousPad===undefined)list.push(binding);
@@ -1257,16 +1282,17 @@ export default function App() {
     start: (request: PadPickerRequest) => beginCaptureRef.current({kind:'pad', index:null, wholeStick:false, ...request}),
     cancel: cancelControlCapture,
   }), [canRecordPad, captureLocked, splitTouchpad, controlRecording, cancelControlCapture]);
-  const restoreSetting = useCallback((paths: string[]) => {
+  const patchEditingLayer = useCallback<PatchLayer>(apply => {
     if (locked || captureActive || measuringRef.current) return;
     setDraft(current => {
       if (!current) return current;
       const entry = structuredClone(current);
       const layer = entry.profile.layers?.find(item => item.id === editingLayer);
-      if (layer) paths.forEach(path => restoreLayerSetting(layer, path));
+      if (layer) apply(layer,entry.profile);
       return entry;
     });
   }, [locked, captureActive, editingLayer]);
+  const restoreSetting=useCallback((paths:string[])=>patchEditingLayer(layer=>paths.forEach(path=>restoreLayerSetting(layer,path))),[patchEditingLayer]);
   const profileId = draft?.id;
   const profileName = draft?.profile.name;
   const profileOptions = useMemo(() => entries.map(entry => ({
@@ -1365,6 +1391,10 @@ export default function App() {
       settingsBlocked={locked||captureActive||measuring||!!editor||!!batch||!!bindingWindowId||!draft}
       onSetting={target=>{
         if(locked||captureActive||measuringRef.current||!draft)return;
+        if(!isSimpleGameTab(target.tab) || !isSimpleSettingSection(target.section)) {
+          setUiModeState('pro');
+          writeUiMode('pro');
+        }
         navigate('games',target.tab);setSettingRequest({...target,serial:++settingSerial.current});
       }}
       controllerNavigation={<GamepadNavigation active={navigationOn} status={status} foreground={windowFocused} blocked={locked||captureActive||measuring}
@@ -1372,7 +1402,7 @@ export default function App() {
         canSave={canSave} canPlay={canObserve&&!locked&&!needsBindings}
         onSave={()=>{if(dirty&&!locked)void run(saveDraft);}} onPlay={()=>void run(()=>startMapping(true))} onDisable={disableGamepad}/>}
       profiles={profileOptions} games={games}
-      layerControls={workspace && draft && <LayerToolbar key={draft.id} profile={draft.profile} profileId={draft.id} selected={editingLayer} onSelect={setEditingLayer}
+      layerControls={workspace && draft && <LayerToolbar onBind={(id,name)=>{setEditingLayer('');openEditor(null,{name,input:'',output:'layer:hold:'+id});}} key={draft.id} profile={draft.profile} profileId={draft.id} selected={editingLayer} onSelect={setEditingLayer}
         blocked={locked||!!capture&&!controlRecording||!!editor||!!batch||measuring} status={status}
         onUpdate={change=>setDraft(current=>{if(!current)return current;const entry=structuredClone(current);change(entry.profile);return entry;})}/>}
       profileId={draft?.id ?? ''} onSelectProfile={id => { const entry = entries.find(item => item.id === id); if (entry) selectProfile(entry); }}
@@ -1392,6 +1422,7 @@ export default function App() {
       }}
       canSave={canSave} canApply={canApply} deviceCount={deviceCount} status={shellStatus} capturing={captureActive}
       language={workspace?.settings.language??getLanguage()} languageDisabled={busy||!workspace||!!capture}
+      uiMode={uiMode} onUiMode={changeUiMode}
       updateVersion={studioUpdate.release?.version}
       onLanguage={language=>void run(async()=>{await changeSettings({language});setLanguage(language);})}
       onSave={() => { if (dirty && !locked && !captureActive) void run(saveDraft); }}
@@ -1406,11 +1437,14 @@ export default function App() {
       {page === 'games' && workspace && (profile && draft
         ? <GameProfilesPage profileId={draft.id} key={draft.id} editingLayerKey={editingLayer} layerMode={!!editingLayer} tab={gameTab} profile={profile} baseProfile={draft.profile} device={device} status={status}
             editingLayer={draft.profile.layers?.find(layer=>layer.id===editingLayer)} settingRequest={settingRequest}
-            onRestoreSetting={restoreSetting}
+            onRestoreSetting={restoreSetting} onPatchLayer={patchEditingLayer}
             canMeasure={canMeasure} measuring={measuring} onOpenCalibration={openAngleCalibration}
             onFlickCalibration={openFlickCalibration}
             onCalibrateCurve={canMeasureCurve ? openCurveCalibration : undefined}
-            blocked={locked} capture={actionRecording} onCapture={startCapture} onCancelCapture={cancelCapture} onAssignEscape={assignEscapeCapture}
+            blocked={locked} capture={actionRecording} onCapture={startCapture}
+            onCaptureOutput={onOutput => beginCapture({kind:'key', index:null, onOutput})}
+            onCancelCapture={cancelCapture} onAssignEscape={assignEscapeCapture}
+            uiMode={uiMode} onUiMode={changeUiMode}
             onUpdate={update} onEdit={openEditor} onBatch={openBatch} onTab={tab=>navigate('games',tab)}
             onEditBase={()=>{cancelCapture();setEditingLayer('');}}
             motion={{

@@ -104,7 +104,7 @@ export const FlickStickSettings = memo(function FlickStickSettings({profile,upda
               </div>}
               {toStick?<p className={styles.hint}>游戏满杆角速度 · {g.stick_full_scale_dps} °/s</p>:<>
                 <div className={settingStyles.fieldGrid}>
-                  <Range label="180° 基准释放时间" value={f.smooth_ms} min={0} max={2000} step={1} unit=" ms" onChange={v=>set({smooth_ms:v})}/>
+                  <Range label="180° 转身耗时" settingPath="gyro.motion.flick.smooth_ms" value={f.smooth_ms} min={0} max={2000} step={1} unit=" ms" onChange={v=>set({smooth_ms:v})}/>
                   <Range label="按转角调整时间" value={f.time_exponent??0} min={0} max={2} step={0.05} onChange={v=>set({time_exponent:v})}
                     help="0 表示不管转多少度都花同样时间；1 表示转角越小耗时越短；2 会让小角度转身更干脆。只影响瞬间拨动。"/>
                 </div>
@@ -113,7 +113,7 @@ export const FlickStickSettings = memo(function FlickStickSettings({profile,upda
             </>}
           </SettingSection>}
           {(mode==='flick'||mode==='rotate_only')&&<SettingSection id="flick-rotation" title="转动" defaultOpen>
-            <Range label="外圈转动平滑阈值" value={f.rotate_smooth_override??-1} min={-1} max={3.14} step={0.01} slider={false}
+            <Range label="慢转防抖阈值" settingPath="gyro.motion.flick.rotate_smooth_override" value={f.rotate_smooth_override??-1} min={-1} max={3.14} step={0.01} slider={false}
               onChange={v=>set({rotate_smooth_override:v})} help="单位为弧度。填负数用默认平滑，填 0 完全关闭外圈转动平滑。"/>
           </SettingSection>}
           {continuous&&<SettingSection id="flick-aim" title="连续瞄准" defaultOpen>

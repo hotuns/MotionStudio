@@ -41,6 +41,7 @@ impl GamepadBinding {
     pub(crate) fn action(&self) -> Action {
         Action {
             id: None,
+            cycle: false,
             name: format!("pad:{}", self.output),
             input: self.input.clone(),
             output: format!("pad:{}", self.output),

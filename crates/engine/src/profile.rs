@@ -591,6 +591,8 @@ pub enum TimestampSource {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Action {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cycle: bool,
     /// Stable only when referenced by a layer. Old profiles require no migration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -679,6 +681,24 @@ pub fn valid_output(output: &str) -> bool {
     crate::bindings::output_chord(output).is_some()
 }
 impl Profile {
+    // Select a capable device once, including sensors enabled only by overlays.
+    pub fn layer_gyro_enabled(&self) -> bool {
+        self.gyro.enabled || self.layers.iter().any(|layer| {
+            layer.settings.get("gyro").and_then(|g| g.get("enabled"))
+                .and_then(serde_json::Value::as_bool) == Some(true)
+        })
+    }
+
+    pub fn layer_needs_accel(&self) -> bool {
+        if !self.layer_gyro_enabled() { return false; }
+        if self.gyro.needs_accel() { return true; }
+        self.layers.iter().filter_map(|l| l.settings.get("gyro")).any(|patch| {
+            let Ok(mut gyro) = serde_json::to_value(&self.gyro) else { return true };
+            crate::layers::merge(&mut gyro, patch);
+            serde_json::from_value::<Gyro>(gyro).is_ok_and(|g| g.needs_accel())
+        })
+    }
+
     pub fn has_sensor_passthrough(&self) -> bool {
         self.gyro.uses_sensor_passthrough()
             || self.layers.iter().any(|layer| {
@@ -758,6 +778,9 @@ impl Profile {
                 || crate::bindings::action_outputs(&action.output).is_none()
             {
                 bail!("Invalid action: {:?}; use a supported input and key:SPACE / mouse:left style output", action);
+            }
+            if action.cycle && (action.toggle || action.turbo_ms.is_some() || action.output.contains("layer:") || !action.output.contains('+')) {
+                bail!("Cycling requires 2–4 digital outputs without toggle, turbo or layer commands");
             }
             if let Some(ms) = action.repeat_ms {
                 if !(20..=2000).contains(&ms)

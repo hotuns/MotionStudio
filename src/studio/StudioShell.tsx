@@ -11,6 +11,8 @@ import {gameTabs, type GameTab} from './game-tabs';
 import styles from './StudioShell.module.css';
 import themeStyles from './ThemeToggle.module.css';
 import {settingsCatalog,type SettingTarget} from './settings-catalog';
+import {UiModeSwitch} from './UiModeSwitch';
+import {isSimpleStudioPage, type UiMode} from './ui-mode';
 import wechatPay from '../assets/support/wechat-pay.png';
 import alipay from '../assets/support/alipay.jpg';
 
@@ -85,6 +87,8 @@ type Props = {
   language:Language;
   languageDisabled:boolean;
   onLanguage:(language:Language)=>void;
+  uiMode: UiMode;
+  onUiMode: (mode: UiMode) => void;
   updateVersion?: string;
   setupNotice?: ReactNode;
   errorNotice?: ReactNode;
@@ -183,13 +187,17 @@ export function StudioShell(props: Props) {
     <div className={styles.shell}>
       <aside className={styles.sidebar} data-pad-zone="sidebar">
         {props.currentController}
-        <nav className={styles.nav}>{navGroups.map(group=><div className={styles.navGroup} key={group.pages[0]} role="group" aria-label={t(group.heading??'工作区')}>
+        <nav className={styles.nav}>{navGroups.map(group=>{
+          const shownPages = props.uiMode === 'pro' ? group.pages : group.pages.filter(isSimpleStudioPage);
+          if (!shownPages.length) return null;
+          return <div className={styles.navGroup} key={group.pages[0]} role="group" aria-label={t(group.heading??'工作区')}>
           {group.heading&&<span className={styles.navHeading} aria-hidden="true">{group.heading}</span>}
-          {group.pages.map(page=>
+          {shownPages.map(page=>
           <button type="button" key={page} data-workbench-home={page==='games'?true:undefined}
             aria-current={props.page===page?'page':undefined} aria-label={t(pages[page].label)} title={t(pages[page].label)}
             onClick={()=>props.onNavigate(page)}><StudioIcon name={pages[page].icon} size={18}/><span>{pages[page].label}</span></button>)}
-        </div>)}</nav>
+        </div>;})}
+        </nav>
         <div className={styles.sidebarBottom}>
           <div className={styles.utilityActions}>
             <button type="button" title={t('搜索设置和操作') + ' · Ctrl K'} aria-haspopup="dialog" onClick={openSearch}>
@@ -232,14 +240,15 @@ export function StudioShell(props: Props) {
                 onSelect={props.onSelectProfile} onChooseCommunity={props.onChooseCommunity} onCreate={props.onNewProfile}/>
               {props.dirty && <span className={styles.dirtyDot} title="有未保存的修改" />}
             </div>
+            <UiModeSwitch mode={props.uiMode} onChange={props.onUiMode} disabled={props.capturing} />
             {props.layerControls}
           </div>
           <div className={styles.toolbarActions}>
-            <label className={styles.gamepadMode}>
+            {(props.uiMode === 'pro' || props.gamepadOn) && <label className={styles.gamepadMode}>
               <input type="checkbox" checked={props.gamepadOn} onChange={props.onGamepad}
                 disabled={outputBlocked || (!props.gamepadOn && !props.gamepadAvailable)}/>
               手柄操作界面
-            </label>
+            </label>}
             <button type="button" className={styles.calibrationAction + ' secondary-btn'}
               aria-label="陀螺仪静止校准" title={calibrationHint}
               disabled={calibration.blocked} onClick={calibration.onStart}>

@@ -88,7 +88,7 @@ pub(crate) fn pad_output_pin(value: &str) -> Option<&str> {
 fn checked_outputs(value: &str, allow_pad: bool) -> Option<Vec<&str>> {
     let p = parts(value)?;
     if p.iter()
-        .any(|v| !valid_button(v) && wheel_delta(v).is_none() && !(allow_pad && pad_output_pin(v).is_some()))
+        .any(|v| !valid_button(v) && wheel_delta(v).is_none() && !(allow_pad && (pad_output_pin(v).is_some() || crate::layers::operation(v).is_some())))
         || p.iter().filter(|v| wheel_delta(v).is_some()).count() > 1
     {
         return None;

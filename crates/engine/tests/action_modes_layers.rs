@@ -11,6 +11,7 @@ fn profile() -> motion_core::profile::Profile {
 fn action(mode: Trigger) -> Action {
     Action {
         id: None,
+        cycle: false,
         name: "test".into(),
         input: "south".into(),
         output: "key:SPACE".into(),
@@ -235,6 +236,7 @@ fn layers_merge_only_overrides_preserve_inheritance_and_roundtrip_nullable_field
         )
         .unwrap(),
         actions: vec![],
+        patch: None,
         disabled_inputs: vec![],
     });
     p.validate().unwrap();
@@ -283,6 +285,7 @@ fn layer_validation_rejects_conflicts_hidden_by_a_later_override() {
             exit_input: None,
             settings: serde_json::from_value(patch).unwrap(),
             actions: vec![],
+            patch: None,
             disabled_inputs: vec![],
         });
     }
@@ -396,4 +399,127 @@ fn rebound_filter_releases_suppression_even_without_another_axis_change() {
     assert!(held(&e));
     e.process(&axis(65_000_000, 0));
     assert!(!held(&e));
+}
+
+#[test]
+fn held_layers_follow_entry_order_and_release_independently() {
+    let mut p = profile();
+    for (id, input) in [("a", "south"), ("b", "east")] {
+        let mut key = action(Trigger::Down);
+        key.input = input.into();
+        key.output = format!("key:SPACE+layer:hold:{id}");
+        p.actions.push(key);
+        p.layers.push(Layer {
+            id: id.into(), name: id.into(), input: String::new(),
+            activation_threshold: 0.5, activation_hysteresis: 0.1,
+            activation_mode: Default::default(), exit_input: None,
+            settings: Default::default(), actions: vec![], disabled_inputs: vec![],
+            patch: Some(Default::default()),
+        });
+    }
+    p.validate().unwrap();
+    let mut state = layers::LayerActivation::default();
+    let mut step = |time, south: bool, east: bool| {
+        state.sample_at(&p, true, time, |pin, _| match pin {
+            "south" => f32::from(south), "east" => f32::from(east), _ => 0.,
+        })
+    };
+    assert_eq!(step(1, false, true), vec![1]);
+    assert_eq!(step(2, true, true), vec![1, 0]);
+    assert_eq!(step(3, true, false), vec![0]);
+    assert_eq!(step(4, true, true), vec![0, 1]);
+    assert!(step(5, false, false).is_empty());
+}
+
+fn command(input: &str, output: &str) -> Action {
+    Action { input: input.into(), output: output.into(), ..action(Trigger::Down) }
+}
+
+fn overlay(id: &str) -> Layer {
+    Layer {
+        id: id.into(), name: id.into(), input: String::new(),
+        activation_threshold: 0.5, activation_hysteresis: 0.1,
+        activation_mode: Default::default(), exit_input: None,
+        settings: Default::default(), actions: vec![], disabled_inputs: vec![],
+        patch: Some(Default::default()),
+    }
+}
+
+#[test]
+fn explicit_layer_commands_and_reset_block_held_sources_until_repress() {
+    let mut p = profile();
+    p.layers = vec![overlay("a")];
+    p.actions = vec![command("south", "layer:on:a"), command("east", "layer:off:a"),
+        command("west", "layer:toggle:a"), command("north", "layer:reset"),
+        command("left_shoulder", "layer:hold:a"), command("right_shoulder", "layer:hold:a")];
+    p.validate().unwrap();
+    let mut state = layers::LayerActivation::default();
+    let mut step = |pins: &[&str]| !state.sample(&p, true, |pin,_| f32::from(pins.contains(&pin))).is_empty();
+    assert!(step(&["south"]));
+    assert!(step(&[]));
+    assert!(!step(&["east"]));
+    assert!(step(&["west"]));
+    assert!(step(&["west"]));
+    assert!(step(&[]));
+    assert!(!step(&["west"]));
+    assert!(step(&["left_shoulder", "right_shoulder"]));
+    assert!(step(&["right_shoulder"]));
+    assert!(!step(&["north", "right_shoulder"]));
+    assert!(!step(&["right_shoulder"]));
+    assert!(!step(&[]));
+    assert!(step(&["right_shoulder"]));
+}
+
+#[test]
+fn scoped_hold_cycle_releases_on_root_edge_and_survives_toml_roundtrip() {
+    let mut p = profile();
+    p.layers = vec![overlay("a"),overlay("b")];
+    p.actions = vec![command("south", "layer:hold:a")];
+    p.layers[0].actions.push(command("east", "layer:hold:b"));
+    p.layers[1].actions.push(command("north", "layer:hold:a"));
+    let p = parse_profile(&toml::to_string_pretty(&p).unwrap()).unwrap();
+    let mut state = layers::LayerActivation::default();
+    let mut step = |pins: &[&str]| state.sample(&p, true, |pin,_| f32::from(pins.contains(&pin)));
+    assert_eq!(step(&["south"]), vec![0]);
+    assert_eq!(step(&["south","east"]), vec![0,1]);
+    assert_eq!(step(&["south","east","north"]), vec![0,1]);
+    assert!(step(&["east","north"]).is_empty());
+}
+
+#[test]
+fn patch_masks_one_trigger_and_only_one_virtual_destination() {
+    use motion_core::profile::GamepadTarget;
+    let mut p = profile();
+    p.virtual_gamepad = GamepadTarget::Xbox360;
+    p.materialize_gamepad_bindings();
+    p.actions = vec![Action{id:Some("tap".into()),..action(Trigger::Short)},
+        Action{id:Some("hold".into()),..action(Trigger::Long)}];
+    let mut layer = overlay("a");
+    let patch = layer.patch.as_mut().unwrap();
+    patch.removed.push("tap".into());
+    patch.removed_pad.push("south:down:south".into());
+    p.layers.push(layer);
+    let p = parse_profile(&toml::to_string_pretty(&p).unwrap()).unwrap();
+    let active = layers::resolve(&p, &[0]).unwrap();
+    assert_eq!(active.actions, vec![p.actions[1].clone()]);
+    let rows = active.gamepad_bindings.unwrap();
+    assert!(!rows.iter().any(|b| b.input=="south"));
+    assert!(rows.iter().any(|b| b.input=="east"));
+}
+
+#[test]
+fn cycle_steps_once_per_press_and_releases_only_the_selected_key() {
+    let mut p = profile();
+    p.actions = vec![Action { cycle:true, ..command("south", "key:1+key:2") }];
+    let mut e = Engine::new(parse_profile(&toml::to_string_pretty(&p).unwrap()).unwrap()).unwrap();
+    for (i,key) in ["key:1","key:2","key:1"].into_iter().enumerate() {
+        let now = 1 + i as u64 * 200_000_000;
+        e.process(&button_at(true, now));
+        e.advance(0.05, 0);
+        assert_eq!(e.frame.held.len(),1);
+        assert!(e.frame.held.contains(key));
+        assert_eq!(e.mapping_status()[0].output, key);
+        e.process(&button_at(false, now+100_000_000));
+        assert!(e.frame.held.is_empty());
+    }
 }

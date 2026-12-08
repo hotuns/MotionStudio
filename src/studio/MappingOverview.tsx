@@ -34,10 +34,10 @@ function labels(entry:OverviewEntry,profile:Profile,split:boolean,layout:Control
   }
   const value=entry.value,trigger=value.trigger??'down',analog=entry.kind==='gamepad'&&isAnalogGamepadBinding(value);
   return {input:inputLabel(value.input)||t('待绑定手柄'),
-    output:entry.kind==='gamepad'?t('虚拟手柄')+' · '+gamepadControlLabel(value.output,profile.virtual_gamepad):actionOutputLabel(value.output,profile.virtual_gamepad),
+    output:entry.kind==='gamepad'?t('虚拟手柄')+' · '+gamepadControlLabel(value.output,profile.virtual_gamepad):actionOutputLabel(value.output,profile.virtual_gamepad,profile.layers,entry.value.cycle),
     name:entry.kind==='gamepad'?t('虚拟手柄映射'):entry.value.name,
     tags:[t(analog?'模拟量':triggerNames[trigger])+(!analog&&trigger!=='down'?' '+(value.trigger_ms??250)+' ms':''),
-      ...(value.toggle?[t('输出保持')]:[]),...(value.turbo_ms!=null?[t('连发')+' '+value.turbo_ms+' ms']:[]),
+      ...(entry.kind==='binding'&&entry.value.cycle?[t('按次循环')]:[]),...(value.toggle?[t('输出保持')]:[]),...(value.turbo_ms!=null?[t('连发')+' '+value.turbo_ms+' ms']:[]),
       ...('repeat_ms' in value&&value.repeat_ms!=null?[t('连续滚动')+' '+value.repeat_ms+' ms']:[])],
   };
 }
@@ -94,7 +94,7 @@ export function MappingOverview({profile,layerName,layerId,entries,device,status
     const value=labels(entry,profile,split,layout), inherited=!!layerId&&!entry.layerId;
     return <button type="button" key={entry.id} className={styles.mapping} data-entry={entry.id} data-overview-row data-controls={control}
       data-selected={!!selected&&entry.controls.includes(selected)} disabled={blocked}
-      aria-label={t(inherited&&entry.kind!=='setting'?'前往基础层编辑：{0}':'编辑映射：{0}').replace('{0}',value.name+' · '+value.input+' → '+value.output)}
+      aria-label={t(inherited&&!profile.layers?.find(l=>l.id===layerId)?.patch&&entry.kind!=='setting'?'前往基础层编辑：{0}':'编辑映射：{0}').replace('{0}',value.name+' · '+value.input+' → '+value.output)}
       onFocus={()=>setSelected(control)} onMouseEnter={()=>setSelected(control)} onClick={()=>onOpen(entry)}>
       <span className={styles.entryHeading}><strong className={styles.name} translate="no">{value.name}</strong>
         <span className={styles.tags}>{value.tags.map((tag,i)=><span key={i}>{tag}</span>)}{layerId&&<span data-inherited={inherited}>{inherited?'继承基础层':'本层配置'}</span>}</span>

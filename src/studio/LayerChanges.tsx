@@ -1,5 +1,5 @@
 import {t} from '../i18n';
-import {layerChanges,linkedOverrides,restoreLayerSetting} from '../layers';
+import {basePad,padKey,layerChanges,linkedOverrides,restoreLayerSetting} from '../layers';
 import {nativeSmoothing} from '../motion-presets';
 import {gyroInputLabel,type Action,type GamepadBinding,type Profile,type ProfileLayer} from '../types';
 import {triggerNames} from './BindingFields';
@@ -31,7 +31,7 @@ const choices:Record<string,string>={
   ds4_imu:'DS4 传感器直通',dualsense_imu:'DualSense 传感器直通',eight_way:'八向重叠',axis_threshold:'按轴阈值',
   four:'四向',eight:'八向',power:'幂函数',custom:'自定义',natural:'自然',quadratic:'二次曲线',sigmoid:'S 曲线',jump:'跳变',
 };
-export type ChangeRow={key:string;label:string;before:string;after:string;restore?:string[];input?:string};
+export type ChangeRow={key:string;label:string;before:string;after:string;restore?:string[];input?:string;undo?:(layer:ProfileLayer)=>void};
 function settingName(path:string) {
   const side=/^stick_curves\.(left|right)\.(.+)$/.exec(path);
   if(side&&!side[2].startsWith('tuning.'))return t(side[1]==='left'?'左摇杆响应曲线':'右摇杆响应曲线')+' · '+t(side[2]==='mode'?'曲线类型':'控制点');
@@ -94,7 +94,7 @@ function triggerText(action:Action|GamepadBinding){
   return parts.join(' · ');
 }
 function actionText(action:Action,profile:Profile){
-  return [action.name,triggerText(action),actionOutputLabel(action.output,profile.virtual_gamepad)].join(' · ');
+  return [action.name,triggerText(action),actionOutputLabel(action.output,profile.virtual_gamepad,profile.layers,action.cycle)].join(' · ');
 }
 function padChanges(base:Profile,after:GamepadBinding[],inputLabel:InputLabel):string[]{
   const before:GamepadBinding[]=base.gamepad_bindings??virtualGamepadControls(base.virtual_gamepad).map(output=>({input:output,output}));
@@ -114,6 +114,26 @@ export function changeRows(base:Profile,layer:ProfileLayer,inputLabel:InputLabel
       [describe(path,before,base,inputLabel),describe(path,after,base,inputLabel)];
     return {key:path,label:settingName(path),before:values[0],after:values[1],restore:linkedOverrides(layer,path)};
   });
+  if(layer.patch){
+    const patch=layer.patch;
+    const describeAction=(a:Action)=>inputLabel(a.input)+' · '+actionText(a,base);
+    for(const [index,a] of layer.actions.entries()){
+      const original=a.id&&base.actions.find(b=>b.id===a.id);
+      rows.push({key:'action:'+index,label:original?t('本层覆盖'):t('本层新增'),before:original?describeAction(original):'—',
+        after:describeAction(a),undo:item=>{item.actions.splice(index,1);}});
+    }
+    for(const id of patch.removed){
+      const a=base.actions.find(b=>b.id===id);
+      rows.push({key:'removed:'+id,label:a?.name??t('游戏动作'),before:a?describeAction(a):'—',after:t('禁用继承'),
+        undo:item=>{item.patch!.removed=item.patch!.removed.filter(key=>key!==id);}});
+    }
+    for(const key of new Set([...patch.removed_pad,...patch.pad.map(padKey)])){
+      const group=(list:GamepadBinding[])=>list.filter(b=>padKey(b)===key).map(b=>inputLabel(b.input)+' · '+triggerText(b)+' → '+gamepadControlLabel(b.output,base.virtual_gamepad)).join(' / ');
+      rows.push({key:'pad:'+key,label:t('虚拟手柄映射'),before:group(basePad(base))||'—',after:group(patch.pad)||t('禁用继承'),
+        undo:item=>{item.patch!.removed_pad=item.patch!.removed_pad.filter(k=>k!==key);item.patch!.pad=item.patch!.pad.filter(b=>padKey(b)!==key);}});
+    }
+    return rows;
+  }
   const inputs=new Set([...layer.actions.map(a=>a.input),...layer.disabled_inputs].map(inputKey));
   for(const input of inputs){
     const summary=(actions:Action[])=>actions.filter(a=>inputKey(a.input)===input).map(a=>actionText(a,base)).join(' / ');
@@ -127,11 +147,12 @@ export function LayerChanges({rows,patch}:{rows:ChangeRow[];patch?:PatchLayer}){
   if(!rows.length)return <p className={styles.empty}>此层尚无修改，沿用基础层设置。</p>;
   return <div className={styles.changes} data-editable={!!patch}>
     <div className={styles.changeHead}><span>参数或输入</span><span>基础层</span><span/><span>本层</span></div>
-    {rows.map(({key,label,before,after,restore,input})=><div key={key} className={styles.changeRow}>
+    {rows.map(({key,label,before,after,restore,input,undo})=><div key={key} className={styles.changeRow}>
       <span translate="no">{label}</span>
       <span translate="no" title={before}>{before}</span>
       <span aria-hidden="true">→</span>
       <strong translate="no" title={after}>{after}</strong>
+      {patch&&undo&&<button type="button" className="ghost-btn" onClick={()=>patch(undo)}>恢复继承</button>}
       {patch&&input!==undefined&&<button type="button" className="ghost-btn"
         aria-label={t('恢复继承：{0}').replace('{0}',label)} title={t('恢复此输入的全部触发方式')}
         onClick={()=>patch(layer=>{

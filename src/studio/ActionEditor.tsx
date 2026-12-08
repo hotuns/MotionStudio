@@ -1,3 +1,4 @@
+import {layerOps} from '../types';
 import {useControllerLayout} from './ControllerLayoutPicker';
 import {controllerInputLabel, type ControllerIdentity} from './controller-layout';
 import {useEffect,useRef,useState} from 'react';
@@ -36,8 +37,10 @@ export function ActionEditor({action,isNew,profile,index,previousPad,stickRecord
   const [multi,setMulti]=useState(chordParts(action.output).length>1);
   const [continuousTrigger,setContinuousTrigger]=useState(previousPad!==undefined && padLayout.triggers.includes(action.input) && padLayout.triggers.includes(action.output.slice(4)));
   const [inputCombo,setInputCombo]=useState(chordParts(action.input).length>1);
+  const [pickingInput,setPickingInput]=useState(chordParts(action.input).length===0);
   useEffect(()=>{if(chordParts(action.input).length>1)setInputCombo(true);},[action.input]);
-  const [tab,setTab]=useState<'keyboard'|'mouse'|'pad'>(()=>action.output.startsWith('pad:')?'pad':chordParts(action.output).some(isMouseOutput)?'mouse':'keyboard');
+  const [operation,setOperation]=useState(()=>chordParts(action.output).find(v=>v.startsWith('layer:'))?.split(':')[1]??'hold');
+  const [tab,setTab]=useState<'keyboard'|'mouse'|'pad'|'layer'>(()=>action.output.includes('layer:')?'layer':action.output.startsWith('pad:')?'pad':chordParts(action.output).some(isMouseOutput)?'mouse':'keyboard');
   const [keyboardSection,setKeyboardSection]=useState<KeyboardSection>(()=>sectionForOutput(action.output));
   const previousCapture=useRef(capture?.kind);
   useEffect(()=>{
@@ -60,7 +63,8 @@ export function ActionEditor({action,isNew,profile,index,previousPad,stickRecord
   const hasWheel=output.some(value=>wheelOutputs.includes(value));
   const analog=input.some(value=>/^(left|right)_trigger$|_stick_(up|down|left|right)$/.test(value));
   const validMs=(value:number|undefined|null,min:number,max:number)=>value==null||Number.isInteger(value)&&value>=min&&value<=max;
-  const ready=(!stickOutput||padLayout.sticks.includes(action.input))&&(!travel||!occupied(padOutput))&&(stickOutput||!padLayout.sticks.includes(action.input))&&(travel||!!action.name.trim())&&input.length>0&&input.length<=4&&output.length>0&&output.length<=4&&Number.isFinite(action.threshold)&&action.threshold>=0&&action.threshold<1&&validMs(action.trigger_ms,10,5000)&&validMs(action.turbo_ms,20,2000)&&validMs(action.repeat_ms,20,2000)&&validMs(action.chord_wait_ms,0,500);
+  const invalidHold=output.some(v=>v.startsWith('layer:hold:'))&&((action.trigger??'down')!=='down'||!!action.toggle);
+  const ready=(!action.cycle||(output.length>=2&&!travel&&!action.toggle&&!action.turbo_ms&&!action.output.includes("layer:")))&&!invalidHold&&(!stickOutput||padLayout.sticks.includes(action.input))&&(!travel||!occupied(padOutput))&&(stickOutput||!padLayout.sticks.includes(action.input))&&(travel||!!action.name.trim())&&input.length>0&&input.length<=4&&output.length>0&&output.length<=4&&Number.isFinite(action.threshold)&&action.threshold>=0&&action.threshold<1&&validMs(action.trigger_ms,10,5000)&&validMs(action.turbo_ms,20,2000)&&validMs(action.repeat_ms,20,2000)&&validMs(action.chord_wait_ms,0,500);
   const nextOutput=(value:string)=>{
     if(value.startsWith('pad:')&&padLayout.sticks.includes(value.slice(4)))return [value];
     if(!multi || stickOutput)return [value];
@@ -71,7 +75,7 @@ export function ActionEditor({action,isNew,profile,index,previousPad,stickRecord
   function chooseInput(input:string) {
     if(padLayout.sticks.includes(input)){
       setTab('pad');
-      onChange({input,output:stickOutput?action.output:'pad:'+input,repeat_ms:null});
+      onChange({input,cycle:false,output:stickOutput?action.output:'pad:'+input,repeat_ms:null});
     } else {
       onChange({input});
     }
@@ -80,44 +84,93 @@ export function ActionEditor({action,isNew,profile,index,previousPad,stickRecord
   const inputPreview=capture?.kind==='pad'&&capture.preview?.length?capture.preview.join('+'):action.input;
   const outputPreview=capture?.kind==='key'&&capture.preview?.length?capture.preview.join('+'):action.output;
   const record=(kind:CaptureKind)=>capture?.kind===kind?onCancelCapture():onCapture(kind,false,!multi);
+  const showInputPicker = input.length === 0 || (!travel && inputCombo) || pickingInput || capture?.kind === 'pad' || !!stickRecording;
   return <Dialog title={isNew?'添加动作':'设置游戏动作'} className={styles.editorDialog} onClose={onClose} onSubmit={()=>{if(ready&&!locked)onSubmit(travel);}} error={error}
     actions={<><button type="button" className="secondary-btn" data-cancel-capture onClick={onClose}>取消</button><button type="submit" className="primary-btn" disabled={locked||!ready}>完成</button></>}>
     <div className={styles.identity}><label>动作名称<input aria-label="动作名称" autoFocus required value={action.name} disabled={locked||travel} onChange={event=>onChange({name:event.target.value})}/></label>
       <span className={styles.context}>编辑层：{layerName?<strong translate="no">{layerName}</strong>:<strong>基础层</strong>}</span></div>
     <div className={styles.columns}>
       <section className={styles.panel} aria-label="手柄输入设置" data-pad-zone="binding-input">
-        <div className={styles.heading}><h3>手柄输入</h3><span>1</span></div>
-        <InputCaptureButton value={inputName(stickRecording?.preview?.join('+')||inputPreview)} recording={!!stickRecording||capture?.kind==='pad'}
-          disabled={busy||!!capture&&capture.kind!=='pad'||stickOutput&&!stickRecording&&!canRecordStick} onClick={()=>stickRecording?onCancelCapture():stickOutput?onRecordStick(chooseInput):record('pad')}
-          hint={capture?.outerRing ? '推到要录入的外圈方向，再松开摇杆。' : undefined}/>
+        <div className={styles.heading}><h3>触发与按键</h3><span>1</span></div>
         <fieldset className={styles.manual} disabled={locked}>
-          <div className={styles.parts} aria-label="已选手柄输入">{input.map(value=><button type="button" key={value} aria-label={'移除输入 '+inputName(value)} onClick={()=>onChange({input:input.filter(part=>part!==value).join('+')})}>{inputName(value)} <span aria-hidden="true">×</span></button>)}</div>
-          {!travel&&<><div className={styles.sectionHeading}>触发方式</div><ActionTriggerFields action={action} onChange={onChange} peers={triggerPeers(profile,previousPad===undefined?'action':'gamepad',previousPad??index)}/></>}
-          {!travel&&<Toggle label="组合输入" value={inputCombo} onChange={setInputCombo}/>}
-          <ControllerInputChoices layout={layout} split={split} value={action.input} combo={!travel&&inputCombo} allowed={target==='none'?inputs:[...inputs,...padLayout.sticks]} exclusive={padLayout.sticks}
-            onChange={chooseInput}
-            onRecordOuter={()=>onCapture('pad', true)}/>
-          {target!=='none'&&<button type="button" className="secondary-btn" disabled={!canRecordStick} onClick={()=>onRecordStick(chooseInput)}>监听摇杆</button>}
+          <div className={styles.selectedInputBar}>
+            <div className={styles.selectedInputInfo}>
+              <span className={styles.selectedInputLabel}>{input.length > 1 ? '当前组合键' : '当前按键'}</span>
+              <div className={styles.parts} aria-label="已选手柄输入">
+                {input.length ? input.map(value=><button type="button" key={value} aria-label={'移除输入 '+inputName(value)} onClick={()=>{
+                  const next = input.filter(part=>part!==value);
+                  onChange({input:next.join('+')});
+                  if(next.length===0)setPickingInput(true);
+                }}>{inputName(value)} <span aria-hidden="true">×</span></button>) : <span className={styles.unassigned}>未选择按键</span>}
+              </div>
+            </div>
+            {input.length > 0 && !inputCombo && (
+              <button type="button" className="ghost-btn" onClick={()=>setPickingInput(current=>!current)}>
+                {pickingInput ? '收起按键选择' : '更换按键'}
+              </button>
+            )}
+          </div>
+
+          {!travel && <Toggle label="组合键（同时按多个手柄按键）" value={inputCombo} onChange={enabled=>{
+            setInputCombo(enabled);
+            if (!enabled && input.length > 1) onChange({input: input[0]});
+          }}/>}
+
+          {showInputPicker && <div className={styles.inputPickerBox}>
+            <InputCaptureButton value={inputName(stickRecording?.preview?.join('+')||inputPreview)} recording={!!stickRecording||capture?.kind==='pad'}
+              disabled={busy||!!capture&&capture.kind!=='pad'||stickOutput&&!stickRecording&&!canRecordStick} onClick={()=>stickRecording?onCancelCapture():stickOutput?onRecordStick(chooseInput):record('pad')}
+              hint={capture?.outerRing ? '推到要录入的外圈方向，再松开摇杆。' : undefined}/>
+            <ControllerInputChoices layout={layout} split={split} value={action.input} combo={!travel&&inputCombo} allowed={target==='none'?inputs:[...inputs,...padLayout.sticks]} exclusive={padLayout.sticks}
+              onChange={next=>{
+                chooseInput(next);
+                if(!inputCombo && next) setPickingInput(false);
+              }}
+              onRecordOuter={()=>onCapture('pad', true)}/>
+            {target!=='none'&&<button type="button" className="secondary-btn" disabled={!canRecordStick} onClick={()=>onRecordStick(chooseInput)}>监听摇杆</button>}
+          </div>}
+
+          {!travel&&<><div className={styles.sectionHeading}>触发方式</div><ActionTriggerFields cycling={action.cycle} action={action} onChange={onChange} peers={triggerPeers(profile,previousPad===undefined?'action':'gamepad',previousPad??index)}/></>}
           {analog&&!travel&&<Range label="触发阈值" value={action.threshold} min={0} max={0.95} step={0.05} onChange={threshold=>onChange({threshold})} help="扳机或摇杆推到这个比例时才算按下。"/>}
         </fieldset>
       </section>
       <section className={styles.panel} aria-label={t("动作输出")} data-pad-zone="binding-output">
         <div className={styles.heading}><h3>动作输出</h3><span>2</span></div>
         <button type="button" className={styles.capturePad} data-cancel-capture aria-label={capture?.kind==='key'?'取消键鼠录入':'录入键鼠'} aria-pressed={capture?.kind==='key'} disabled={busy||!!stickRecording||!!capture&&capture.kind!=='key'} onClick={()=>record('key')}>
-          <small>{capture?.kind==='key'?'正在录入键鼠…':'点击录入键鼠'}</small><strong>{actionOutputLabel(outputPreview,target)||'选择键鼠操作'}</strong><span>{capture?.kind==='key'?'松开后完成 · 滚轮立即录入 · 点击取消':'支持键盘、鼠标按钮、侧键与四向滚轮'}</span>
+          <small>{capture?.kind==='key'?'正在录入键鼠…':'点击录入键鼠'}</small><strong>{actionOutputLabel(outputPreview,target,profile?.layers,action.cycle)||'选择键鼠操作'}</strong><span>{capture?.kind==='key'?'松开后完成 · 滚轮立即录入 · 点击取消':'支持键盘、鼠标按钮、侧键与四向滚轮'}</span>
         </button>
         {capture?.kind==='key'&&<div className={styles.escapeCapture}>
           <button type="button" className="secondary-btn" data-cancel-capture disabled={(capture.preview??[]).filter(value=>modifiers.includes(value)).length>=4} onClick={onAssignEscape}>映射 Esc</button><small>按 Esc 取消录入；要输出 Esc，请点此按钮。</small>
         </div>}
         <fieldset className={styles.manual} disabled={locked}>
-          <div className={styles.parts} aria-label={t("动作输出")}>{output.map(value=><button type="button" key={value} aria-label={'移除输出 '+actionOutputLabel(value,target)} onClick={()=>{const values=output.filter(part=>part!==value);onChange({output:values.join('+'),repeat_ms:values.some(value=>wheelOutputs.includes(value))?action.repeat_ms??null:null});}}>{actionOutputLabel(value,target)} <span aria-hidden="true">×</span></button>)}</div>
-          <div className={styles.outputTools}><div className={styles.tabs} role="tablist" aria-label="输出类型">{([['keyboard','键盘'],['mouse','鼠标'],['pad','虚拟手柄']] as const).map(([value,label])=><button type="button" role="tab" key={value} aria-selected={tab===value} disabled={value==='pad'&&!padButtons.length} onClick={()=>setTab(value)}>{label}</button>)}</div>{!travel&&<Toggle label="组合输出" value={multi} onChange={setMulti}/>}</div>
-          {tab==='pad'?<>{controllerGroups(padButtons).map(({id,label,values})=><div key={id} role="group" aria-label={t(label)}>
+          <div className={styles.parts} aria-label={t("动作输出")}>{output.map((value,step)=><button type="button" key={value} aria-label={'移除输出 '+actionOutputLabel(value,target,profile?.layers)} onClick={()=>{const values=output.filter(part=>part!==value);onChange({output:values.join('+'),repeat_ms:values.some(value=>wheelOutputs.includes(value))?action.repeat_ms??null:null});}}>{action.cycle&&<b>{step+1}. </b>}{actionOutputLabel(value,target,profile?.layers)} <span aria-hidden="true">×</span></button>)}</div>
+          <div className={styles.outputTools}><div className={styles.tabs} role="tablist" aria-label="输出类型">{([['keyboard','键盘'],['mouse','鼠标'],['pad','虚拟手柄'],['layer','配置层']] as const).map(([value,label])=><button type="button" role="tab" key={value} aria-selected={tab===value} disabled={(value==='pad'&&!padButtons.length)||(value==='layer'&&action.cycle)} onClick={()=>setTab(value)}>{label}</button>)}</div>{!travel&&<select aria-label="输出顺序" value={action.cycle?'cycle':multi?'multi':'one'} onChange={e=>{
+            const mode=e.target.value;
+            setMulti(mode!=='one');
+            onChange({cycle:mode==='cycle',...(mode==='one'?{output:output[0]??'',repeat_ms:wheelOutputs.includes(output[0])?action.repeat_ms:null}:{}),
+              ...(mode==='cycle'?{toggle:false,turbo_ms:null}:{})});
+            if(mode==='cycle'&&tab==='layer')setTab('keyboard');
+          }}>
+            <option value="one">单个输出</option><option value="multi">组合输出</option>
+            <option value="cycle" disabled={action.output.includes('layer:')}>按次循环</option>
+          </select>}</div>
+          {invalidHold&&<p role="alert">按住启用层需要选择按住触发，并关闭输出保持。</p>}
+          {tab==='layer'?<div className={styles.layerChoices}>
+            <select aria-label="层操作" value={operation} onChange={e=>setOperation(e.target.value)}>
+              {Object.entries(layerOps).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}
+            </select>
+            {operation==='reset'?<button type="button" className="secondary-btn" onClick={()=>chooseOutput('layer:reset')}>返回基础层</button>:
+              profile?.layers?.length?profile.layers.map(layer=>{
+                const token='layer:'+operation+':'+layer.id;
+                return <button key={layer.id} type="button" className="secondary-btn" aria-pressed={output.includes(token)}
+                  disabled={multi&&output.length>=4&&!output.includes(token)} onClick={()=>chooseOutput(token)} translate="no">{layer.name}</button>;
+              }):<p>先在顶部编辑层菜单中新建配置层。</p>}
+            <small>开启组合输出可同时发送原按键和层操作。</small>
+          </div>:tab==='pad'?<>{controllerGroups(padButtons).map(({id,label,values})=><div key={id} role="group" aria-label={t(label)}>
             <div className={styles.sectionHeading}>{t(label)}</div>
             <div className={[styles.inputKeys,values.length===2&&styles.pairedKeys].filter(Boolean).join(' ')}>
               {values.map(control=>{
                 const value='pad:'+control, unavailable=padLayout.sticks.includes(control)&&occupied(control);
-                return <button type="button" key={value} aria-pressed={output.includes(value)} disabled={unavailable||nextOutput(value).length>4}
+                return <button type="button" key={value} aria-pressed={output.includes(value)} disabled={(action.cycle&&padLayout.sticks.includes(control))||unavailable||nextOutput(value).length>4}
                   title={unavailable?t('同一个虚拟摇杆或扳机只能绑定一条映射'):undefined}
                   onClick={()=>chooseOutput(value)}>{gamepadControlLabel(control,target)}</button>;
               })}
@@ -142,7 +195,8 @@ export function ActionEditor({action,isNew,profile,index,previousPad,stickRecord
           </div>)}
           </>}
           {!padButtons.length&&<p className={styles.hint}>要添加手柄输出，请先在游戏配置页头选择虚拟手柄。</p>}
-          {multi&&!travel&&<p className={styles.hint}>可组合最多 4 项。再次选择可移除，滚轮最多一个方向。</p>}
+          {action.cycle&&<p className={styles.hint}>依次选择 2 到 4 个输出。每次触发只输出一项，最后一项之后回到第一项。</p>}
+          {multi&&!action.cycle&&!travel&&<p className={styles.hint}>可组合最多 4 项。再次选择可移除，滚轮最多一个方向。</p>}
           {hasWheel&&<><Toggle label={action.toggle?'保持期间连续滚动':'按住连续滚动'} value={action.repeat_ms!=null} onChange={enabled=>onChange({repeat_ms:enabled?100:null})}/>{action.repeat_ms!=null&&<Range label="滚动间隔" value={action.repeat_ms} min={20} max={2000} step={10} unit=" ms" onChange={repeat_ms=>onChange({repeat_ms})}/>}</>}
         </fieldset>
       </section>

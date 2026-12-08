@@ -1,3 +1,4 @@
+import {padKey} from '../layers';
 import {extensionControls} from './controller-layout';
 import {isSensorOutput} from '../sensor-passthrough';
 import type {Action,GamepadBinding,MotionBinding,Profile,TurnBinding} from '../types';
@@ -25,17 +26,22 @@ export function buildMappingOverview(base:Profile,layerId='') {
   const profile=editingProfile(base,layerId);
   const entries:OverviewEntry[]=[];
   const hidden=new Set(layer?[...layer.disabled_inputs,...layer.actions.map(a=>a.input)].map(inputKey):[]);
+  if(layer?.patch){
+    profile.actions.forEach((value,index)=>entries.push({kind:'binding',value,index,id:'effective:'+index,
+      layerId:index>=profile.actions.length-layer.actions.length?layer.id:'',controls:controls(value.input)}));
+  }else{
   base.actions.forEach((value,index)=>{
     if(!hidden.has(inputKey(value.input)))entries.push({kind:'binding',value,index,id:'base:binding:'+index,layerId:'',controls:controls(value.input)});
   });
   layer?.actions.forEach((value,index)=>entries.push({kind:'binding',value,index,id:'layer:binding:'+index,layerId:layer.id,controls:controls(value.input)}));
+  }
   const source=(path:string)=>layer&&layerSettingOverridden(layer,path)?layer.id:'';
   const padOutputs=profile.virtual_gamepad==='none'?[]:[...layout.buttons,...layout.sticks,...layout.triggers,
     ...(profile.virtual_gamepad==='dualshock_4'||profile.virtual_gamepad==='dualsense'?layout.dualshock_4:[])];
   // None means the native standard layout; [] means explicitly no mappings.
   const gamepad=profile.gamepad_bindings??padOutputs.map(output=>({input:output,output}));
   gamepad.forEach((value,index)=>{
-    if(padOutputs.includes(value.output))entries.push({kind:'gamepad',value,index,id:'gamepad:'+index,layerId:source('gamepad_bindings'),controls:controls(value.input)});
+    if(padOutputs.includes(value.output))entries.push({kind:'gamepad',value,index,id:'gamepad:'+index,layerId:layer?.patch?(layer.patch.removed_pad.includes(padKey(value))?layer.id:''):source('gamepad_bindings'),controls:controls(value.input)});
   });
   profile.gyro.motion.turns.forEach((value,index)=>entries.push({kind:'turn',value,index,id:'turn:'+index,layerId:source('gyro.motion.turns'),controls:controls(value.input)}));
   const passthrough=isSensorOutput(profile.gyro.output);

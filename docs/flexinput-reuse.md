@@ -747,3 +747,33 @@ Pinned FlexInput revision `c69f53ad3bca4ed34ef5f2d63509addaa7c767be` (MIT), with
 - A bounded telemetry queue keeps device queries and trace serialization off the mapping and output threads. Readback samples the latest value after a submission and can skip intermediate positions. The report includes submission, read, match and dropped telemetry counts. The UI compares point spacing, axis coverage and distinct values separately from advertised masks. Third-party polling, motion speed and output cadence all affect visible density. Only the dedicated export carries the full timestamped coordinates.
 
 At FlexInput revision `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, Studio uses `crates/devices/src/own_thread.rs::spawn_worker`, `crates/virtual/src/io_schedule.rs::prepare_io_thread` and `crates/engine/src/headless_schedule.rs::prepare_engine_thread` for scheduling. Studio owns the 100 ms output watchdog. A stale publication releases output and discards pending frames. The writer continues polling and wakes the mapper through `crates/engine/src/engine_sync.rs::EngineSync::input_published`. The mapper clears the bus and requests the existing physical input baseline before resuming. Failed releases and device faults propagate through the normal shutdown path.
+
+### Action-driven configuration layers
+
+Pinned FlexInput commit `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, module
+`crates/engine/src/eval/activation.rs`. Studio uses FlexInput's PressGate through
+the existing ActionState recognizer for timed actions and SwitchLatch for condition
+toggles. The existing chord arbitration and timestamped input edges also feed
+layer commands. No vendor changes or additional device polling are required.
+
+The pinned gates do not manage Studio profile identity, ordered overlays, or
+inheritance. Studio's layers.rs and engine/layer_actions.rs adapt them to hold,
+toggle, activate, remove and reset commands. Commands are consumed before output
+dispatch. Held sources retain ownership until release even when their own row
+is masked. Higher layers suppress new commands from shadowed bindings.
+
+An absent patch preserves legacy input-wide replacement, fixed priority and
+whole virtual binding lists. New patches address actions by stable ID and pad
+bindings by canonical chord, trigger and destination. Later activations override
+earlier ones. Single layers are prepared up front and the bounded cache keys
+combinations by activation order. The host applies validated profiles only on
+stack transitions, retaining the input session and unchanged control states.
+
+### Cycle on each activation
+
+At the same pin (`c69f53ad3bca4ed34ef5f2d63509addaa7c767be`), Studio reuses
+`crates/core/src/menu.rs::cycle_step` for ordered wraparound and
+`crates/engine/src/eval/activation.rs::PressGate::activation_serial` for pulse
+boundaries. Studio adapts the menu index to a precompiled action output, keeping
+the selected pin through release and press handoff. The optional cycle flag
+defaults to false so existing chords retain simultaneous output.

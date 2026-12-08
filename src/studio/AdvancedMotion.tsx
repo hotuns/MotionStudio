@@ -46,9 +46,9 @@ export function ControlInput({label,value,onChange}:{label:string;value:string|n
     groups={[{options:[{value:'',label:'不设置'}]}, ...padChoices()]} onChange={v=>onChange(v||null)}/></div></SettingField>;
 }
 const sticks:[string,string][]=[['right','右摇杆'],['left','左摇杆']];
-const localSpaces = [['pitch_yaw','本地：俯仰与偏航'],['pitch_roll','本地：俯仰与横滚']] as const;
-const aimSpaces = [['pitch_yaw','本地坐标'], ['yaw_plus_roll','偏航与横滚合成'], ['player','玩家空间（转动）'], ['player_lean','玩家空间（侧倾）'],
-  ['world','世界空间（转动）'], ['world_lean','世界空间（侧倾）']] as const;
+const localSpaces = [['pitch_yaw','本地：上下抬头 + 左右平转'],['pitch_roll','本地：上下抬头 + 左右歪手柄']] as const;
+const aimSpaces = [['pitch_yaw','本地坐标（平转）'], ['yaw_plus_roll','平转 + 歪手柄合成'], ['player','玩家空间（平转）'], ['player_lean','玩家空间（歪手柄）'],
+  ['world','世界空间（平转）'], ['world_lean','世界空间（歪手柄）']] as const;
 const postureSpaces = [...localSpaces, ['player','玩家坐标'], ['world','世界坐标']] as const;
 const axisOptions = [['0','关闭'], ['1','X'], ['2','Y'], ['4','Z'], ['3','X + Y'], ['5','X + Z'], ['6','Y + Z'], ['7','X + Y + Z']] as const;
 const spaceHelp = {
@@ -110,7 +110,7 @@ export function MotionBehavior({profile,update}:Props) {
         <Toggle label="反转水平方向" value={m.invert_x} onChange={v=>set('invert_x',v)}/>
         {(jsm||(m.mode==='steering'&&!m.steering_exclude_y))&&<Toggle label="反转垂直方向" value={profile.gyro.invert_y} onChange={v=>update(p=>{p.gyro.invert_y=v;})}/>}
       </div>
-      {(jsm?space==='yaw_plus_roll':space==='pitch_yaw')&&<Range label="横滚参与水平转向" value={m.roll_contribution} min={-100} max={100} step={1} unit="%" onChange={v=>set('roll_contribution',v)}/>}
+      {(jsm?space==='yaw_plus_roll':space==='pitch_yaw')&&<Range label="歪手柄参与水平转向" settingPath="gyro.motion.roll_contribution" value={m.roll_contribution} min={-100} max={100} step={1} unit="%" onChange={v=>set('roll_contribution',v)}/>}
       {(!jsm||local)&&<SettingField label="习惯握持角度" path="gyro.motion.hold_angles">
         {(jsm?['俯仰']:['俯仰','偏航','横滚']).map((label,i)=><Range key={label} label={label+'补偿'} settingPath={[]} slider={false} value={m.hold_angles[i]} min={-180} max={180} step={1} unit="°" onChange={v=>update(p=>{p.gyro.motion.hold_angles[i]=v;})}/>)}
       </SettingField>}
@@ -127,7 +127,7 @@ export function MotionBehavior({profile,update}:Props) {
 export function AccelerationSettings({profile,update}:Props) {
   const a=profile.gyro.acceleration;
   const jsm=usesJsmAim(profile.gyro);
-  const curves:[string,string][]=[["linear","线性"],["natural","自然"],["power","幂函数"],["quadratic","二次"],["sigmoid","S 曲线"],["jump","跳变"]];
+  const curves:[string,string][]=[["linear","线性"],["natural","自然渐进"],["power","指数加速"],["quadratic","柔和递增"],["sigmoid","平滑 S 型"],["jump","阶跃提速"]];
   if(!jsm)curves.push(["custom","自定义控制点"]);
   curves.push(['bezier','贝塞尔曲线']);
   const set=(key:string,value:unknown)=>update(p=>{(p.gyro.acceleration as unknown as Record<string,unknown>)[key]=value;});
@@ -179,10 +179,10 @@ export function AccelerationSettings({profile,update}:Props) {
             <Range label="加速起点" value={a.start_dps} min={0} max={Math.min(1000,Math.ceil(a.full_dps)-1)} step={1} unit=" °/s" onChange={v=>set('start_dps',v)}/>
             <Range label="达到最高倍率" value={a.full_dps} min={Math.floor(a.start_dps)+1} max={2000} step={1} unit=" °/s" onChange={v=>set('full_dps',v)}/>
           </>}
-          {a.curve==='natural'&&<Numbers sliders object={a} specs={[["natural_half","达到半程倍率的速度",0.01,4000,1," °/s"]]} onChange={set}/>}
-          {a.curve==='power'&&<Numbers sliders object={a} specs={[["power_reference","参考转速",0.01,4000,1," °/s"],["power_exponent","幂指数",0.01,10,0.1]]} onChange={set}/>}
-          {a.curve==='sigmoid'&&<Numbers sliders object={a} specs={[["sigmoid_mid","过渡中点",0,4000,1," °/s"],["sigmoid_width","过渡宽度",0.01,2000,1," °/s"]]} onChange={set}/>}
-          {a.curve==='jump'&&<Numbers sliders object={a} specs={[["jump_width","跳变过渡宽度",0,2000,1," °/s"]]} onChange={set}/>}
+          {a.curve==='natural'&&<Numbers sliders object={a} specs={[["natural_half","达到半程加速的速度",0.01,4000,1," °/s"]]} onChange={set}/>}
+          {a.curve==='power'&&<Numbers sliders object={a} specs={[["power_reference","基准转速",0.01,4000,1," °/s"],["power_exponent","加速弯度",0.01,10,0.1]]} onChange={set}/>}
+          {a.curve==='sigmoid'&&<Numbers sliders object={a} specs={[["sigmoid_mid","主要提速中点",0,4000,1," °/s"],["sigmoid_width","提速过渡跨度",0.01,2000,1," °/s"]]} onChange={set}/>}
+          {a.curve==='jump'&&<Numbers sliders object={a} specs={[["jump_width","切换过渡宽度",0,2000,1," °/s"]]} onChange={set}/>}
         </div>
       </div>}
   </SettingSection>;
@@ -196,7 +196,7 @@ function ButtonStabilitySettings({profile,update}:Props) {
   const set=(change:Partial<typeof g>)=>update(p=>{p.gyro.motion.button_stability={...g,...change};});
   const path='gyro.motion.button_stability.';
   return <div id="motion-button-stability">
-    <Toggle label="按键扰动抑制" value={g.enabled} settingPath={path+'enabled'} onChange={enabled=>set({enabled})}
+    <Toggle label="按键防抖（开火/开镜时稳住准星）" value={g.enabled} settingPath={path+'enabled'} onChange={enabled=>set({enabled})}
       help="按键触发时短暂保持之前的瞄准趋势。按键照常发送，持续按住不会反复触发。"/>
     {g.enabled&&<>
       <SettingField label="触发按键" path={path+'inputs'}>
@@ -212,7 +212,7 @@ function ButtonStabilitySettings({profile,update}:Props) {
       <Choice label="抑制作用轴" settingPath={path+'axis'} value={g.axis} options={filterAxes} onChange={axis=>set({axis:axis as typeof g.axis})}/>
       <Choice label="扰动触发时机" settingPath={[path+'press',path+'release']} value={g.press?(g.release?'both':'press'):'release'}
         options={[['both','按下和松开'],['press','仅按下'],['release','仅松开']]} onChange={v=>set({press:v!=='release',release:v!=='press'})}/>
-      <Range label="扰动抑制强度" settingPath={path+'strength'} value={Math.round(g.strength*100)} min={0} max={100} step={1} unit="%" onChange={v=>set({strength:v/100})}/>
+      <Range label="按键防抖强度" settingPath={path+'strength'} value={Math.round(g.strength*100)} min={0} max={100} step={1} unit="%" onChange={v=>set({strength:v/100})}/>
       <p className={styles.hint}>以触发前 30 ms 内的运动中位数为参考。强度越高，越接近按键前的运动。</p>
       <details><summary>高级设置</summary>
         <Range label="扰动抑制时间" settingPath={path+'hold_ms'} value={g.hold_ms} min={1} max={500} step={1} unit=" ms" onChange={hold_ms=>set({hold_ms})}/>
@@ -297,17 +297,17 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
             <Range label="平滑阈值" value={nativeThreshold} min={0.1} max={2000} step={0.1} unit=" °/s"
               onChange={v=>setResponse({smooth_threshold_dps:v})} help="手腕转得比这个快就直接响应、不再平滑。关闭前置平滑可保留参数。"/>
             </>}
-            <Toggle label="One Euro 自适应滤波" settingPath="gyro.jsm_response.one_euro" value={oneEuro} onChange={v=>setResponse({one_euro:v})}/>
+            <Toggle label="智能防抖（One Euro）" settingPath="gyro.jsm_response.one_euro" value={oneEuro} onChange={v=>setResponse({one_euro:v})}/>
           </>:<>
           <div className={styles.samplingFields}>
-            <Choice label="平滑方式" value={m.smoothing} options={[["ema","EMA 时间平滑"],["decay","随速度衰减的平滑"],["one_euro","One Euro 自适应滤波"]]} onChange={v=>set('smoothing',v)}/>
+            <Choice label="平滑方式" value={m.smoothing} options={[["ema","EMA 时间平滑"],["decay","随速度衰减的平滑"],["one_euro","智能防抖（One Euro）"]]} onChange={v=>set('smoothing',v)}/>
           </div>
           {!oneEuro&&<Range label="平滑时间" value={gyro.smoothing_ms} min={0} max={50} step={1} unit=" ms"
             onChange={value=>update(draft=>{draft.gyro.smoothing_ms=value;})} help="平滑时间越长准星越稳，但手感越黏。设为 0 关闭。"/>}
           {m.smoothing==='decay'&&<Numbers sliders object={m} specs={[["decay_threshold","退出平滑的转速",0.1,2000,1," °/s"]]} onChange={set}/>}
           </>}
           {oneEuro&&<FilterAxisChoice profile={profile} update={update} field="euro_axis" label="One Euro 作用轴"/>}
-          {oneEuro&&<Numbers sliders object={m} specs={[["one_euro_cutoff","最低截止频率",0.01,100,0.1," Hz"],["one_euro_beta","速度响应系数",0,10,0.01]]} onChange={set}/>}
+          {oneEuro&&<Numbers sliders object={m} specs={[["one_euro_cutoff","静止稳度（截止频率）",0.01,100,0.1," Hz"],["one_euro_beta","快甩跟手度",0,10,0.01]]} onChange={set}/>}
           {jsm&&<ButtonStabilitySettings profile={profile} update={update}/>}
           <p className={styles.hint}>预览图按每 2 ms 采样模拟，用来对比慢转和快转时的平滑效果。</p>
         </div>
@@ -333,9 +333,9 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
       </div><StabilityCurve kind="idle" {...graph}/></div>:<div className={styles.stabilityGrid}>
       <div className={chartColumns}>
         <div>
-          <Range label="静止抑制" value={gyro.noise_threshold} min={0} max={5} step={0.05} unit=" °/s"
+          <Range label="静止微抖过滤" settingPath="gyro.noise_threshold" value={gyro.noise_threshold} min={0} max={5} step={0.05} unit=" °/s"
             onChange={value=>update(draft=>{draft.gyro.noise_threshold=value;})} help="过滤掉极微小的手部晃动，防止静止时准星微微发飘。"/>
-          <Numbers sliders object={m} specs={[["noise_gate","实测噪声抑制宽度",0,10,0.1,"×"]]} onChange={set}/>
+          <Numbers sliders object={m} specs={[["noise_gate","底噪过滤倍率",0,10,0.1,"×"]]} onChange={set}/>
           {curves && <p className={styles.hint}>{curves.measured_noise
             ? `预览使用设备实测底噪 ${Number(curves.noise_floor.toFixed(4))} °/s。`
             : `还没做静止校准，暂用示例底噪 ${curves.noise_floor} °/s 预览；校准后会改用实测值。`}</p>}
@@ -461,7 +461,7 @@ export const MotionCalibrationSettings = memo(function MotionCalibrationSettings
     {!pointer&&<p className={styles.hint}>下面的转角换算用于按键触发的定角转身。</p>}
     {showStickScale&&<Range label="游戏满杆角速度" value={gyro.stick_full_scale_dps} min={30} max={1440} step={1} unit=" °/s" slider={false}
       onChange={v=>update(p=>{p.gyro.stick_full_scale_dps=v;})} help="告诉软件游戏推满摇杆时每秒能转多少度，用来换算准星转角（调大它不会突破游戏本身的最高转速）。"/>}
-    {showMouseScale&&<Range label="基础鼠标计数" value={gyro.counts_per_degree} min={1} max={100} step={0.5} unit=" /°" slider={false}
+    {showMouseScale&&<Range label="每度鼠标移动量" settingPath="gyro.counts_per_degree" value={gyro.counts_per_degree} min={1} max={100} step={0.5} unit=" /°" slider={false}
       onChange={v=>update(p=>{p.gyro.counts_per_degree=v;})} help="镜头每转 1° 需要发出的基础鼠标移动量，最终速度还会再乘以「体感灵敏度」。"/>}
     {pointer&&<GameAngleCalibration profile={profile} canMeasure={canMeasure} onOpenCalibration={onOpenCalibration}/>}
   </SettingSection>;

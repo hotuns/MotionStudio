@@ -5,8 +5,9 @@
 .manage { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0; min-width: 32px; height: 32px; padding: 4px 8px; border: 1px solid var(--border-1); border-radius: var(--control-radius); background: var(--bg-btn); color: var(--text-mid); font-size: 12px; cursor: pointer; }
 .manage:hover:not(:disabled) { border-color: color-mix(in srgb, var(--border-1) 65%, var(--accent)); background: var(--bg-btn-hover); }
 .manage:disabled { opacity: .45; cursor: default; }
-.active { display: inline-flex; align-items: center; gap: 4px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--telemetry-green); font-size: 11px; }
-.active > span { overflow: hidden; text-overflow: ellipsis; }
+.active { display: inline-flex; align-items: center; gap: 4px; max-width: clamp(140px,18vw,320px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--telemetry-green); font-size: 11px; }
+.active > span { overflow: hidden; text-overflow: ellipsis; color:var(--text-muted); }
+.active > span > span:last-child { color:var(--telemetry-green); font-weight:600; }
 dialog.dialog { width: min(1060px,calc(100vw - 40px)); }
 .dialog form { height: min(780px,calc(100vh - 44px)); }
 .dialog [data-pad-zone="dialog-body"] { flex: 1; min-height: 0; overflow: hidden; }

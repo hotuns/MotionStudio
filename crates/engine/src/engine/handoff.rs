@@ -32,7 +32,7 @@ impl PressHandoff {
                         .any(|input| input.starts_with("touch_swipe_"))
             })
             .filter_map(|(index, (action, _))| {
-                let pins = &engine.action_pins[index];
+                let pins = engine.action_pins[index].selected(&engine.action_states[index]);
                 if pins.pad.is_empty() && pins.keys.is_empty() {
                     return None;
                 }
@@ -108,7 +108,7 @@ impl PressHandoff {
     }
     pub fn merge(&self, frame: &mut Frame) {
         for press in self.presses.iter().filter(|press| press.active) {
-            self.engine.action_pins[press.index].hold(&mut frame.pad, &mut frame.held);
+            self.engine.action_pins[press.index].selected(&self.engine.action_states[press.index]).hold(&mut frame.pad, &mut frame.held);
         }
     }
 }

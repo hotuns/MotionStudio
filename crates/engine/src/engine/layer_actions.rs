@@ -3,7 +3,19 @@
 use super::{action_condition, mapped_actions, press_competitions, Action, ActionState, Profile};
 use crate::chord_wait::ChordWait;
 
+#[derive(Default)]
+pub(crate) struct Commands {
+    pub held: u8,
+    pub on: u8,
+    pub off: u8,
+    pub toggle: u8,
+    pub reset: bool,
+}
+
 struct Observed {
+    commands: Commands,
+    holding: u8,
+    shadowed_by: u8,
     index: usize,
     action: Action,
     inputs: Vec<String>,
@@ -19,11 +31,19 @@ pub(crate) struct LayerActions {
 
 impl LayerActions {
     pub fn new(profile: &Profile) -> Self {
+        Self::compile(profile, profile, None)
+    }
+
+    pub fn scoped(resolved: &Profile, base: &Profile, owner: usize) -> Self {
+        Self::compile(resolved, base, Some(owner))
+    }
+
+    fn compile(profile: &Profile, base: &Profile, owner: Option<usize>) -> Self {
         let ids: std::collections::HashSet<_> = profile.layers.iter()
             .flat_map(|layer| layer.input.split(['+', '|']))
             .filter_map(|part| part.trim().strip_prefix("action:"))
             .collect();
-        if ids.is_empty() {
+        if ids.is_empty() && !profile.actions.iter().any(|a| a.output.contains("layer:")) {
             return Self::default();
         }
         // Include competing bindings and chord supersets in arbitration, but
@@ -42,13 +62,42 @@ impl LayerActions {
         let inputs: Vec<_> = actions.iter().map(action_condition).collect();
         let competitions = press_competitions(&actions, &inputs);
         let watched = actions.iter().enumerate().filter_map(|(index, action)| {
-            if !ids.contains(action.id.as_deref()?) {
+            if owner.is_some_and(|i| !base.layers[i].actions.contains(action)) { return None; }
+            let mut commands = Commands::default();
+            let mut watch = action.id.as_deref().is_some_and(|id| ids.contains(id));
+            for (kind, id) in action.output.split('+').filter_map(|v| crate::layers::operation(v.trim())) {
+                watch = true;
+                if kind == "reset" { commands.reset = true; continue; }
+                let target = base.layers.iter().position(|layer| layer.id == id)?;
+                let bit = 1u8 << target;
+                match kind {
+                    "hold" => commands.held |= bit,
+                    "toggle" => commands.toggle |= bit,
+                    "on" => commands.on |= bit,
+                    "off" => commands.off |= bit,
+                    _ => unreachable!(),
+                }
+            }
+            if !watch {
                 return None;
             }
             let mut action = action.clone();
             // Turbo modulates an output, not the lifetime of its action.
             action.turbo_ms = None;
+            let mut shadowed_by = 0;
+            for (i, layer) in base.layers.iter().enumerate() {
+                let same_input = |input: &str| crate::layers::input_key(input) == crate::layers::input_key(&action.input);
+                if layer.disabled_inputs.iter().any(|input| same_input(input))
+                    || match &layer.patch {
+                        Some(patch) => action.id.as_ref().is_some_and(|id| patch.removed.contains(id)
+                            || layer.actions.iter().any(|other| other.id.as_ref() == Some(id))),
+                        None => layer.actions.iter().any(|other| same_input(&other.input)),
+                    }
+                { shadowed_by |= 1 << i; }
+            }
             Some(Observed {
+                shadowed_by,
+                commands, holding: 0,
                 index,
                 action,
                 inputs: inputs[index].iter().map(|s| (*s).to_owned()).collect(),
@@ -63,10 +112,14 @@ impl LayerActions {
         self.watched.is_empty()
     }
 
-    pub fn sample(&mut self, now_ns: u64, edges: bool, mut value: impl FnMut(&str) -> f32) {
-        self.chords.sample(now_ns, edges, &mut value);
+    pub fn sample(&mut self, now_ns: u64, edges: bool, value: &mut impl FnMut(&str, bool) -> f32, stack: &[usize], owner: Option<usize>, out: &mut Commands) {
+        if self.watched.is_empty() { return; }
+        let start = owner.map(|id| stack.iter().position(|i| *i == id).map(|pos| pos+1)).unwrap_or(Some(0));
+        let enabled = start.is_some();
+        let higher = stack[start.unwrap_or(stack.len())..].iter().fold(0u8, |mask, i| mask | (1u8 << i));
+        self.chords.sample(now_ns, edges, |pin| value(pin, false));
         for item in &mut self.watched {
-            let raw = item.inputs.iter().all(|input| value(input) > item.action.threshold);
+            let raw = item.inputs.iter().all(|input| value(input, false) > item.action.threshold);
             let disposition = self.chords.action(item.index);
             let state = &mut item.state;
             let serial = state.gate.activation_serial();
@@ -75,9 +128,24 @@ impl LayerActions {
             // Two distinct short pulses can overlap without a low report.
             item.fresh = !item.action.toggle && active && state.active
                 && state.gate.activation_serial() != serial;
+            if !active || !enabled { item.holding = 0; }
+            if enabled && item.shadowed_by & higher == 0 && active && (!state.active || item.fresh) {
+                item.holding = item.commands.held;
+                if edges {
+                    out.on |= item.commands.on;
+                    out.off |= item.commands.off;
+                    out.toggle |= item.commands.toggle;
+                    out.reset |= item.commands.reset;
+                }
+            }
+            out.held |= item.holding;
             state.active = active;
             state.raw = raw;
         }
+    }
+
+    pub fn cancel_holds(&mut self, mask: u8) {
+        for item in &mut self.watched { item.holding &= !mask; }
     }
 
     pub fn level(&self, id: &str) -> (bool, bool) {

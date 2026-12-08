@@ -1055,7 +1055,7 @@ impl Runtime {
         let snapshot = if let Some(sdl) = &mut self.sdl {
             let snapshot = sdl.start(
                 !self.status.ui_navigation,
-                config.emit && (config.profile.gyro.enabled || config.profile.has_sensor_passthrough()),
+                config.emit && (config.profile.layer_gyro_enabled() || config.profile.has_sensor_passthrough()),
                 config.io_rates.polling_hz,
             );
             if !sdl.is_connected() {
@@ -1065,6 +1065,7 @@ impl Runtime {
         } else {
             Vec::new()
         };
+        self.layer_activation.prepare(&config.profile)?;
         self.seeding = true;
         for event in snapshot {
             self.input(event, true)?;
@@ -1116,9 +1117,9 @@ impl Runtime {
         let manual = config.hide_target.as_ref().map(|id| format!("pad-group:{id}"));
         let gameinput_hide = auto_hide && manual.is_none() && is_gameinput_path(&path);
         let passthrough = config.emit && config.profile.has_sensor_passthrough();
-        let require_gyro = config.emit && (config.profile.gyro.enabled || passthrough);
+        let require_gyro = config.emit && (config.profile.layer_gyro_enabled() || passthrough);
         let require_accel =
-            config.emit && (passthrough || (config.profile.gyro.enabled && config.profile.gyro.needs_accel()));
+            config.emit && (passthrough || config.profile.layer_needs_accel());
         // A PnP path can be authorized before SDL opens the pad. GameInput
         // exposes its Windows container only through the live SDL handle.
         if auto_hide && manual.is_none() && !gameinput_hide && !self.acquire_visibility(&path, None) {
@@ -1237,12 +1238,12 @@ impl Runtime {
             .status
             .device
             .as_ref()
-            .is_some_and(|d| config.emit && profile.gyro.enabled && !d.gyro)
+            .is_some_and(|d| config.emit && profile.layer_gyro_enabled() && !d.gyro)
         {
             bail!("当前接口没有体感，请停止并选择支持体感的接口");
         }
         if self.status.device.as_ref().is_some_and(|d| {
-            config.emit && profile.gyro.enabled && profile.gyro.needs_accel() && !d.accelerometer
+            config.emit && profile.layer_needs_accel() && !d.accelerometer
         }) {
             bail!("当前接口没有加速度计，不能应用玩家／世界坐标或倾斜动作");
         }
@@ -1339,7 +1340,7 @@ impl Runtime {
         // Reuse the connected SDL session and its FIFO. Do not drain or reseed
         // from a newer snapshot: a queued release belongs to the old press.
         if let Some(sdl) = &mut self.sdl {
-            sdl.set_sensors(true, profile.gyro.enabled || profile.has_sensor_passthrough())?;
+            sdl.set_sensors(true, profile.layer_gyro_enabled() || profile.has_sensor_passthrough())?;
         }
         let previous =
             motion_core::engine::PressHandoff::new(self.engine.take().context("Missing engine")?);
@@ -2297,15 +2298,14 @@ impl Runtime {
         let engine = self.engine.as_ref().unwrap();
         let active =
             self.layer_activation
-                .sample_at(&config.profile, allow_edges, engine.layer_time_ns(), |input, pressed| {
+                .update_at(&config.profile, allow_edges, engine.layer_time_ns(), |input, pressed| {
                     engine.layer_input_value(input, &config.profile, pressed)
                 });
         if active == self.active_layers {
             return Ok(false);
         }
-        let profile = motion_core::layers::resolve(&config.profile, &active)?;
-        let feedback_changed = self.engine.as_ref().unwrap().profile.feedback != profile.feedback;
-        self.engine.as_mut().unwrap().apply_layer(profile)?;
+        let active = active.to_vec();
+        let feedback_changed = self.layer_activation.apply(&config.profile, &active, self.engine.as_mut().unwrap())?;
         self.status.active_layers = active
             .iter()
             .map(|i| config.profile.layers[*i].name.clone())
@@ -3617,6 +3617,7 @@ mod tests {
                 )
                 .unwrap(),
                 actions: vec![],
+                patch: None,
                 disabled_inputs: vec![],
             });
         let axis = |value| InputEvent::Axis {
@@ -3676,6 +3677,7 @@ mod tests {
                 settings: serde_json::from_value(serde_json::json!({"gyro":{"sensitivity":0.4}}))
                     .unwrap(),
                 actions: vec![],
+                patch: None,
                 disabled_inputs: vec![],
             });
         let axis = |value| InputEvent::Axis {
@@ -3735,6 +3737,7 @@ mod tests {
         let mut base = runtime.config.as_ref().unwrap().profile.clone();
         base.actions = vec![motion_core::profile::Action {
             id: None,
+            cycle: false,
             name: "ADS".into(),
             input: "left_shoulder".into(),
             output: "mouse:right".into(),
@@ -3760,6 +3763,7 @@ mod tests {
             settings: serde_json::from_value(serde_json::json!({"gyro":{"sensitivity":0.5}}))
                 .unwrap(),
             actions: vec![],
+            patch: None,
             disabled_inputs: vec![],
         });
         runtime.config.as_mut().unwrap().profile = base.clone();
