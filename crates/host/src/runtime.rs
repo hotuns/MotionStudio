@@ -5,6 +5,7 @@ mod output_worker;
 use output_worker::Output;
 mod curve_probe;
 mod signals;
+mod stick_precision;
 use capture::Capture;
 use curve_probe::CurveProbe;
 use anyhow::{bail, Context, Result};
@@ -212,6 +213,7 @@ pub struct Runtime {
     last_samples: u64,
     last_gyro_host_ns: Option<u64>,
     signals: signals::Signals,
+    precision: Option<stick_precision::Session>,
     navigation: motion_core::navigation::Navigation,
     processing: Histogram,
     queue: Histogram,
@@ -307,6 +309,7 @@ impl Runtime {
             last_status: Instant::now(),
             status_build_started: None,
             output_watch: None,
+            precision: None,
             last_advance: now,
             input_watermark: None,
             deferred_event: None,
@@ -348,6 +351,7 @@ impl Runtime {
         }
     }
     fn clear_outputs(&mut self) -> Result<()> {
+        self.finish_precision(true);
         self.press_handoffs.clear();
         if let Some(engine) = &mut self.engine {
             engine.set_handoff_blocked(BTreeSet::new());
@@ -767,6 +771,7 @@ impl Runtime {
         for handoff in &self.press_handoffs {
             handoff.merge(&mut frame);
         }
+        if let Some(session) = &mut self.precision { session.mapped(frame.pad); }
         Self::apply_frame(&mut self.output, &frame)
     }
     fn dispatch_current(&mut self, between_slots: bool) -> Result<()> {
@@ -775,6 +780,7 @@ impl Runtime {
             return self.dispatch(engine.frame.clone());
         }
         let frame = &engine.frame;
+        if let Some(session) = &mut self.precision { session.mapped(frame.pad); }
         if between_slots {
             if let Some(output) = &mut self.output {
                 if output.stage_continuous(frame)? {
@@ -833,6 +839,7 @@ impl Runtime {
         self.publish_devices(devices)
     }
     fn start(&mut self, config: RunConfig) -> Result<()> {
+        self.finish_precision(true);
         config.io_rates.validate()?;
         Engine::new(config.profile.clone())?;
         if config.device_path.trim().is_empty() {
@@ -1269,6 +1276,7 @@ impl Runtime {
         if probe_target {
             probe_output(profile.virtual_gamepad)?;
         }
+        self.finish_precision(true);
         if preserve_press
             && !recreate
             && self.engine.is_some()
@@ -1395,7 +1403,8 @@ impl Runtime {
                 }
             }
             Control::Request(request) => {
-                let watching = matches!(request.command, Command::WatchSignals | Command::WatchOutput);
+                let watching = matches!(request.command, Command::WatchSignals | Command::WatchOutput
+                    | Command::StartStickPrecision { .. } | Command::EndStickPrecision { .. });
                 let shutdown = matches!(request.command, Command::Shutdown);
                 let shortcut_update = matches!(&request.command, Command::SetPadShortcuts { .. });
                 let status_before_reply = shortcut_update
@@ -1429,6 +1438,14 @@ impl Runtime {
                         bail!("请先结束当前曲线校准。");
                     }
                     match request.command {
+                        Command::StartStickPrecision { session, expected_revision, right } =>
+                            self.start_precision(session, expected_revision, right),
+                        Command::EndStickPrecision { session } => {
+                            if self.precision.as_ref().is_some_and(|p| p.id == session) {
+                                self.finish_precision(false);
+                            }
+                            Ok(())
+                        }
                         Command::WatchOutput => {
                             self.output_watch = Some(Instant::now() + Duration::from_secs(4));
                             if let Some(output) = self.output.as_mut() { output.set_pad_trace(true); }
@@ -1718,6 +1735,7 @@ impl Runtime {
         Ok(true)
     }
     fn lost_device(&mut self) -> Result<()> {
+        self.finish_precision(true);
         self.input_watermark = None;
         self.deferred_event = None;
         self.last_output_flush = None;
@@ -2029,6 +2047,11 @@ impl Runtime {
                 if contact.active {
                     self.status.input_chord.push(format!("touch{}", i + 1));
                 }
+            }
+        }
+        if !first_axis && !from_snapshot {
+            if let (Some(session), InputEvent::Axis { index: index @ 0..=3, time, .. }) = (&mut self.precision, &event) {
+                session.physical(*index, &self.status.axes, time.host_ns);
             }
         }
         if first_axis {
@@ -2941,6 +2964,12 @@ impl Runtime {
             >= Duration::from_millis(if self.status.ui_navigation { 33 } else { 66 })
         {
             let start = Instant::now();
+            if self.precision.is_some() {
+                let interrupted = self.output_paused() || self.status.ui_navigation;
+                if interrupted || self.precision.as_ref().is_some_and(|p| p.expired()) {
+                    self.finish_precision(interrupted);
+                }
+            }
             if self.output_watch.is_some_and(|end| start >= end) {
                 self.output_watch = None;
                 if let Some(output) = self.output.as_mut() { output.set_pad_trace(false); }

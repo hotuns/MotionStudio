@@ -6,6 +6,7 @@ mod keymouse;
 pub mod maintenance;
 mod pad_diagnostics;
 mod reports;
+pub mod stick_readback;
 pub(crate) mod transport;
 use crate::{engine::{ImuState, PadState}, output::Sink, profile::GamepadTarget};
 use anyhow::{bail, Context, Result};

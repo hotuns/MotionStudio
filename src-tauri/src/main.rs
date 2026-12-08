@@ -15,6 +15,7 @@ mod overlay;
 mod policy;
 mod profile_share;
 mod runtime;
+mod stick_precision;
 mod tray;
 mod updates;
 
@@ -960,7 +961,10 @@ async fn export_diagnostics(state: State<'_, AppState>, path: PathBuf) -> Result
     let state = state.inner().clone();
     background(move || {
         if path.extension().and_then(|s|s.to_str()) != Some("json") { return Err("请保存为 JSON".into()); }
-        let report = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"snapshot":state.client.diagnostic_snapshot()});
+        let mut report = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"snapshot":state.client.diagnostic_snapshot()});
+        if let Some(summary) = state.client.stick_trace.lock().map_err(text)?.summary() {
+            report["stick_precision"] = serde_json::to_value(summary).map_err(text)?;
+        }
         motion_core::storage::atomic_write(&path, &serde_json::to_vec_pretty(&report).map_err(text)?).map_err(text)
     }).await
 }
@@ -1118,6 +1122,9 @@ fn main() {
             activate_profile,
             haptic_probe,
             engine_action,
+            stick_precision::set_stick_precision,
+            stick_precision::read_stick_precision,
+            stick_precision::export_stick_precision,
             set_shortcut_capture,
             motion_action,
             preview_motion_filter,

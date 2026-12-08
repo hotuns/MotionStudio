@@ -48,6 +48,7 @@ pub struct Client {
     generation: AtomicU64,
     pub stopping: AtomicBool,
     pub snapshot: Mutex<Snapshot>,
+    pub stick_trace: Mutex<crate::stick_precision::Cache>,
     last_seen: Mutex<Instant>,
 }
 impl Client {
@@ -62,6 +63,7 @@ impl Client {
             generation: AtomicU64::new(0),
             stopping: AtomicBool::new(false),
             snapshot: Mutex::new(Snapshot::default()),
+            stick_trace: Mutex::default(),
             last_seen: Mutex::new(Instant::now()),
         })
     }
@@ -150,6 +152,11 @@ impl Client {
     fn receive(&self, event: Event) {
         *self.last_seen.lock().unwrap() = Instant::now();
         match event {
+            Event::StickTrace { trace } => {
+                if let Ok(mut cache) = self.stick_trace.lock() {
+                    cache.ingest(*trace);
+                }
+            }
             Event::Hello { protocol, .. } => {
                 if protocol != PROTOCOL_VERSION {
                     let message = if cfg!(debug_assertions) {

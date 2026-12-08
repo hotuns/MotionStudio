@@ -220,6 +220,8 @@ impl Sink for ObserveSink {
     }
 }
 
+pub type PadObserver = Box<dyn FnMut(PadState) + Send>;
+
 /// Aggregate desired key state avoids releasing a key while another binding
 /// still holds it. Mouse residuals preserve sub-count motion in both directions.
 pub struct Dispatcher<S: Sink> {
@@ -236,6 +238,7 @@ pub struct Dispatcher<S: Sink> {
     key_mouse_used: bool,
     pad_trace: PadTrace,
     record_pad_trace: bool,
+    pad_observer: Option<PadObserver>,
     button_trace: Option<button_trace::ButtonTrace>,
     pub mouse_counts: [i64; 2],
     pub button_edges: u64,
@@ -272,6 +275,7 @@ impl<S: Sink> Dispatcher<S> {
             key_mouse_used: false,
             pad_trace: PadTrace::default(),
             record_pad_trace: true,
+            pad_observer: None,
             button_trace: None,
             mouse_counts: [0; 2],
             button_edges: 0,
@@ -376,6 +380,7 @@ impl<S: Sink> Dispatcher<S> {
             );
             self.pad = self.pending_pad;
             if let Some(pad) = self.pad {
+                if let Some(observe) = &mut self.pad_observer { observe(pad); }
                 if self.record_pad_trace { self.pad_trace.record(pad); }
             }
             return Ok(true);
@@ -471,6 +476,14 @@ impl<S: Sink> Dispatcher<S> {
         stats.pad_reports = self.pad_reports;
         stats.pad_submit_max_us = self.pad_submit_max_us;
         stats
+    }
+    /// A precision trace sees the last successful state and each subsequent
+    /// submission, before the optional, time-bucketed UI preview.
+    pub fn observe_pad(&mut self, mut observer: Option<PadObserver>) {
+        if let (Some(pad), Some(observe)) = (self.pad, &mut observer) {
+            observe(pad);
+        }
+        self.pad_observer = observer;
     }
     pub fn set_pad_trace(&mut self, enabled: bool) {
         if self.record_pad_trace && !enabled {

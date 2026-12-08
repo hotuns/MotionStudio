@@ -151,6 +151,7 @@ struct Shared {
 }
 
 enum Control {
+    ObservePad(Option<motion_core::output::PadObserver>),
     Configure(IoRates, bool, PollDriver),
     Reset,
     DiscardMotion,
@@ -329,6 +330,15 @@ impl Output {
         }
         Ok(())
     }
+    pub fn observe_pad(&mut self, observer: Option<motion_core::output::PadObserver>) -> Result<()> {
+        if let Self::Live(w) = self {
+            // Diagnostics never wait on an output deadline or a hardware call.
+            let (tx, _) = mpsc::sync_channel(1);
+            w.commands.send((Control::ObservePad(observer), tx))
+                .map_err(|_| anyhow!("Output worker stopped"))?;
+        }
+        Ok(())
+    }
     pub fn set_pad_trace(&mut self, enabled: bool) {
         match self {
             Self::Local(d) => d.set_pad_trace(enabled),
@@ -417,6 +427,10 @@ fn run(
         };
         if let Some((command, reply)) = command {
             let result = match command {
+                Control::ObservePad(observer) => {
+                    output.observe_pad(observer);
+                    Ok(())
+                }
                 Control::Configure(rates, display, capture) => {
                     drop(driver.take());
                     clock.drive_input(rates, display);

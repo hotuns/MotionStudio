@@ -6,8 +6,8 @@ use std::{
     path::PathBuf,
 };
 
-// v45 adds the mapping sample clock and the pad history subscription.
-pub const PROTOCOL_VERSION: u32 = 45;
+// v46 adds on-demand, unthinned stick traces outside the normal status stream.
+pub const PROTOCOL_VERSION: u32 = 46;
 pub const MAX_MESSAGE: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -44,6 +44,8 @@ pub struct Request {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
+    StartStickPrecision { session: u64, expected_revision: u64, right: bool },
+    EndStickPrecision { session: u64 },
     WatchSignals,
     WatchOutput,
     Start {
@@ -123,6 +125,33 @@ pub enum Command {
     ResetFilters,
     Shutdown,
 }
+/// One finite trace. Each sample is [microseconds, X, Y] in the native
+/// signed axis range. Only the physical (SDL) stream has positive Y down.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StickTrace {
+    pub session: u64,
+    pub revision: u64,
+    pub device: String,
+    pub profile: String,
+    pub io_rates: crate::timing::IoRates,
+    pub display_sync: Option<DisplaySyncStatus>,
+    pub xinput_slot: Option<u32>,
+    pub right: bool,
+    pub target: crate::profile::GamepadTarget,
+    pub emitting: bool,
+    pub elapsed_us: u32,
+    pub duration_ms: u32,
+    pub finished: bool,
+    pub interrupted: bool,
+    pub dropped: u32,
+    pub readback_failed: bool,
+    pub masks: Option<[u16; 2]>,
+    pub reads: u32,
+    pub matches: u32,
+    /// Physical FIFO, mapped frame, successful sink submission, XUSB reply.
+    pub points: [Vec<(u32, i16, i16)>; 4],
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GyroQuality {
     pub window: u64,
@@ -452,6 +481,7 @@ pub enum CalibrationButton {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
+    StickTrace { trace: Box<StickTrace> },
     Hello {
         protocol: u32,
         version: String,

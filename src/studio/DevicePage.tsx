@@ -4,6 +4,7 @@ import { controllerConnectionHint } from '../controller-discovery';
 import { buttonNames, labels, type Device, type Snapshot, type Status } from '../types';
 import { DeviceMonitor } from './DeviceMonitor';
 import { SignalMonitor } from './SignalMonitor';
+import { StickPrecision } from './StickPrecision';
 import { StudioIcon } from './StudioIcon';
 import styles from './DevicePage.module.css';
 import motionStyles from './MotionControls.module.css';
@@ -103,7 +104,8 @@ export default function DevicePage({ snapshot, devicePath, device, active, busy,
         <p className={latest.state === 'faulted' ? styles.connectionError : styles.connectionHint} role={latest.state === 'faulted' ? 'alert' : 'status'}>{latest.message}</p>}
     </section>
     {device && <DeviceMonitor key={device.path + ':' + restartCount} device={device} status={status} />}
-    {device && <SignalMonitor key={device.path + ':' + restartCount}
+    {device && <StickPrecision key={'precision:' + device.path + ':' + restartCount} status={status} busy={busy} />}
+    {device && <SignalMonitor key={'signals:' + device.path + ':' + restartCount}
       gyro={device.gyro} status={status} />}
     {calibration && <details className={styles.details} ref={calibrationDetails}>
       <summary className={styles.foldHeading}><strong>设备校准</strong><span>静止校准 · 六面校准 · 设备方向与噪声</span></summary>
