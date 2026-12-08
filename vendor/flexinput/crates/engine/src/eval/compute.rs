@@ -391,6 +391,40 @@ pub(crate) fn compute_node(
 
 // ── Pure module evaluation ────────────────────────────────────────────────────
 
+/// Compiled parameters of module.vec_response_curve. A fixed headless patch
+/// can keep the parsed table for its lifetime instead of allocating it per tick.
+#[derive(PartialEq)]
+pub struct VectorResponseCurve {
+    pts: Vec<[f32; 2]>,
+    biases: Vec<f32>,
+    in_max: f32,
+    out_max: f32,
+    scale_t: f32,
+}
+
+impl VectorResponseCurve {
+    pub fn from_params(params: &HashMap<String, Value>) -> Self {
+        Self {
+            pts: curve_points_from_params(params),
+            biases: biases_from_params(params),
+            in_max: params.get("in_max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+            out_max: params.get("out_max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+            scale_t: read_scale_t(params),
+        }
+    }
+
+    pub fn apply(&self, vec: Vec2) -> Vec2 {
+        let mag = vec.length();
+        if mag < f32::EPSILON { return Vec2::ZERO; }
+        self.apply_magnitude(vec, mag)
+    }
+
+    fn apply_magnitude(&self, vec: Vec2, mag: f32) -> Vec2 {
+        let out_mag = apply_curve(mag, &self.pts, &self.biases, true, 0.0, self.in_max, 0.0, self.out_max, self.scale_t);
+        vec / mag * out_mag
+    }
+}
+
 pub fn eval_pure(
     id: &str,
     out_idx: usize,
@@ -662,12 +696,7 @@ pub fn eval_pure(
             };
             let mag = vec.length();
             if mag < f32::EPSILON { return Some(Signal::Vec2(glam::Vec2::ZERO)); }
-            let pts     = curve_points_from_params(params);
-            let biases  = biases_from_params(params);
-            let in_max  = params.get("in_max") .and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
-            let out_max = params.get("out_max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
-            let out_mag = apply_curve(mag, &pts, &biases, true, 0.0, in_max, 0.0, out_max, read_scale_t(params));
-            Some(Signal::Vec2(vec / mag * out_mag))
+            Some(Signal::Vec2(VectorResponseCurve::from_params(params).apply_magnitude(vec, mag)))
         }
         "module.vec_reshape" => {
             if out_idx >= n_outputs { return None; }

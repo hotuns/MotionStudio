@@ -3,7 +3,7 @@ mod speaker_test;
 use speaker_test::SpeakerTest;
 use crate::sdl::{Device, InputOrigin};
 use anyhow::{anyhow, ensure, Context, Result};
-use flexinput_devices::{devnode, sdl_sys::gamepad};
+use flexinput_devices::devnode;
 use std::{
     collections::VecDeque,
     ffi::c_void,
@@ -258,9 +258,26 @@ fn bluetooth_limits_only_identical_motor_refreshes() {
     assert!(!grip_due([0; 4], [0; 4], Some(BT_REFRESH)));
 }
 
+/// The SDL session owns the handle. Only data crosses from the relay.
+pub struct Effect {
+    pub report: [u8; 47],
+    pub active: bool,
+}
+
+impl Effect {
+    /// Best-effort reset if the capture worker exits before the relay can stop.
+    pub fn reset() -> Self {
+        let mut report = [0; 47];
+        report[0] = 0xa0 | 0x0c | 0x03; // speaker route, both triggers, zero motors
+        report[10] = 0x05;
+        report[21] = 0x05;
+        Self { report, active: false }
+    }
+}
+
 pub struct Relay {
     last_bt_write: Option<Instant>,
-    id: u32,
+    submit: Box<dyn Fn(Effect) -> Result<()>>,
     owned: [bool; 2],
     speaker: Option<Speaker>,
     grip: [u8; 4],
@@ -270,7 +287,7 @@ pub struct Relay {
     enhanced: bool,
 }
 impl Relay {
-    pub fn open(device: &Device) -> Result<Self> {
+    pub fn open(device: &Device, submit: impl Fn(Effect) -> Result<()> + 'static) -> Result<Self> {
         ensure!(
             device.gamepad
                 && device.origin != InputOrigin::Virtual
@@ -295,7 +312,7 @@ impl Relay {
         let speaker = (usb && !bluetooth).then(|| Speaker::open(&device.path, true, true)).transpose()?;
         let bluetooth_audio = bluetooth.then(|| crate::haptics::dualsense_bt::start(&device.path, true, true)).transpose()?;
         Ok(Self {
-            id: device.id,
+            submit: Box::new(submit),
             last_bt_write: None,
             owned: [false; 2],
             speaker,
@@ -377,14 +394,14 @@ impl Relay {
         };
         for &command in separate {
             if grip_due(self.grip, command, self.last_bt_write.map(|t| t.elapsed())) {
-                self.send_effect([0; 47], command)?;
+                self.send_effect([0; 47], command, active)?;
                 self.grip = command;
                 if bt { self.last_bt_write = Some(Instant::now()); }
             }
         }
         if controls {
             let command = final_grip.unwrap_or(self.grip);
-            self.send_effect(report, command)?;
+            self.send_effect(report, command, active)?;
             self.grip = command;
             if bt { self.last_bt_write = Some(Instant::now()); }
             self.owned = owned;
@@ -403,15 +420,11 @@ impl Relay {
 
     // SDL-generated LED or rumble writes could override the selected grip mode.
     // Send all native controls through the same effect writer.
-    fn send_effect(&self, mut report: [u8; 47], grip: [u8; 4]) -> Result<()> {
+    fn send_effect(&self, mut report: [u8; 47], grip: [u8; 4], active: bool) -> Result<()> {
         report[0] |= grip[0];
         report[38] |= grip[1];
         report[2..4].copy_from_slice(&grip[2..]);
-        let pad = unsafe { gamepad::SDL_GetGamepadFromID(
-            flexinput_devices::sdl_sys::joystick::SDL_JoystickID(self.id)) };
-        ensure!(!pad.is_null() && unsafe { gamepad::SDL_SendGamepadEffect(pad, report.as_ptr().cast(), 47) },
-            "DualSense 反馈写入失败，请检查实体手柄的 SDL HID 接口");
-        Ok(())
+        (self.submit)(Effect { report, active })
     }
 }
 impl Drop for Relay {

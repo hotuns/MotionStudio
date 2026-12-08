@@ -473,6 +473,34 @@ fn two_bindings_to_one_key_hold_until_both_release() {
 }
 
 #[test]
+fn high_rate_right_stick_preserves_held_key_and_release_across_output_ticks() {
+    let mut p = profile();
+    p.gyro.enabled = false;
+    p.virtual_gamepad = GamepadTarget::Xbox360;
+    p.actions = vec![binding("east", "mouse:right")];
+    let mut engine = Engine::new(p).unwrap();
+    engine.process(&button(1, true));
+    for (index, x) in [13000, 26000, -22000, -9000, 0].into_iter().enumerate() {
+        let host_ns = 1_125_000 + index as u64 * 125_000;
+        engine.stage_stick_axis(2, x, host_ns);
+        let input = engine.process(&InputEvent::Axis {
+            time: SampleTime { host_ns, sensor_ns: host_ns },
+            index: 3,
+            value: 0,
+        });
+        assert!(input.held.contains("mouse:right"));
+        assert_eq!(input.pad.unwrap().right_x.signum(), x.signum());
+        engine.advance_input(host_ns + 1);
+        let output = engine.advance_output(0.0005, host_ns + 2);
+        assert!(output.held.contains("mouse:right"));
+        assert_eq!(output.pad.unwrap().right_x.signum(), x.signum());
+    }
+    let release = InputEvent::Button { time: time(2), index: 1, down: false };
+    assert!(engine.process(&release).held.is_empty());
+    assert!(engine.advance_output(0.0005, 2_500_000).held.is_empty());
+}
+
+#[test]
 fn full_native_automap_preserves_buttons_trigger_and_stick_axes() {
     let mut p = profile();
     p.virtual_gamepad = GamepadTarget::Xbox360;

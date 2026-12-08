@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import type { MouseTracePoint, PadTracePoint, Status, VirtualPadPreview } from '../types';
 import {mouseTrajectory,signedCount as signed} from '../mouse-trajectory';
 import styles from './OutputMonitor.module.css';
@@ -77,17 +78,30 @@ function VirtualOutput({ pad }: { pad: VirtualPadPreview }) {
 
 export function OutputMonitor({ status, visible }: { status?: Status; visible: boolean }) {
   const preview = status?.output_preview;
+  useEffect(() => {
+    if (!visible || !('__TAURI_INTERNALS__' in window)) return;
+    const renew = () => {
+      if (!document.hidden) void invoke('engine_action', {action: 'watch_output'}).catch(() => {});
+    };
+    renew();
+    const timer = window.setInterval(renew, 2000);
+    document.addEventListener('visibilitychange', renew);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', renew);
+    };
+  }, [visible, status?.revision]);
   const [trail, setTrail] = useState<Trail<MouseTracePoint>>({points:[],firstSequence:0});
   const [padTrail, setPadTrail] = useState<Trail<PadTracePoint>>({points:[],firstSequence:0});
   const [frozen, setFrozen] = useState<{
     mouse:MouseTracePoint[];pad:PadTracePoint[];mouseTime:number;padTime:number;padState:VirtualPadPreview|null;
   }>();
   useEffect(() => {
-    if (preview) {
+    if (visible && preview) {
       setTrail(current=>appendTrail(current,preview.mouse));
       setPadTrail(current=>appendTrail(current,preview.pad_trace??[]));
     }
-  }, [preview]);
+  }, [preview, visible]);
   if (!visible) return null;
 
   const mode = preview ? status?.emitting ? '实际输出' : '模拟输出' : '输出已暂停';

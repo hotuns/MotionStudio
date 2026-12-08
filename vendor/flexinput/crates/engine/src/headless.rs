@@ -6,6 +6,26 @@ pub mod eval;
 pub mod graph;
 pub mod hr_timer;
 pub use hr_timer::HrWaiter;
+
+mod engine_sync {
+    use std::sync::{atomic::Ordering, Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    include!("engine_sync.rs");
+    include!("tick_clock.rs");
+    include!("headless_schedule.rs");
+
+    impl EngineSync {
+        /// Headless consumer wakes on a completed poll or its own output deadline.
+        pub fn wait_input(&self, fallback: Duration, waiter: &crate::HrWaiter) {
+            self.wait_kick(fallback, waiter);
+        }
+    }
+}
+pub use engine_sync::{
+    EngineSync, EngineWait, SampleRateMode, TickClock, WaitResult, prepare_engine_thread,
+    SAMPLE_RATE_HZ_DEFAULT, SAMPLE_RATE_HZ_MAX, SAMPLE_RATE_HZ_MIN,
+};
 pub use eval::jsm_motion_curves as motion_curves;
 pub mod state;
 pub use eval::eval_graph_tick;

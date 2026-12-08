@@ -339,7 +339,7 @@ export default function App() {
     let disposed = false;
     let fetching = false;
     const timer = window.setInterval(async () => {
-      if (fetching) return;
+      if (fetching || (document.hidden && startupHandled.current)) return;
       fetching = true;
       const epoch=snapshotEpoch.current;
       try {

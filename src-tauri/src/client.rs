@@ -27,6 +27,9 @@ const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(6);
 #[derive(Clone, Default, Serialize)]
 pub struct Snapshot {
     pub status: Status,
+    // Keep report history out of WebView polling and overlay events.
+    #[serde(skip)]
+    pub diagnostic_reports: Option<Arc<motion_core::output::HidGamepadStats>>,
     #[serde(skip)]
     pub status_seen: Option<Instant>,
     pub devices: Vec<Device>,
@@ -62,6 +65,13 @@ impl Client {
             last_seen: Mutex::new(Instant::now()),
         })
     }
+    pub fn diagnostic_snapshot(&self) -> Snapshot {
+        let mut current = self.snapshot.lock().unwrap().clone();
+        current.status.stats.output.hid_gamepad =
+            current.diagnostic_reports.clone();
+        current
+    }
+
     pub fn log(&self, text: String) {
         if let Ok(mut state) = self.snapshot.lock() {
             state.logs.push(text);
@@ -168,7 +178,7 @@ impl Client {
                     });
                 }
             }
-            Event::Status { status } => {
+            Event::Status { mut status } => {
                 let new_fault = {
                     let mut snapshot = self.snapshot.lock().unwrap();
                     #[cfg(debug_assertions)]
@@ -176,6 +186,11 @@ impl Client {
                         eprintln!("[motion-engine] first status received, state={}", status.state);
                     }
                     let new_fault = status.state == "faulted" && snapshot.status.state != "faulted";
+                    if let Some(reports) = status.stats.output.hid_gamepad.take() {
+                        snapshot.diagnostic_reports = Some(reports);
+                    } else if snapshot.status.revision != status.revision || status.stats.io_rates.is_none() {
+                        snapshot.diagnostic_reports = None;
+                    }
                     snapshot.status = *status.clone();
                     snapshot.status_seen = Some(Instant::now());
                     new_fault
@@ -323,6 +338,7 @@ impl Client {
             let mut state = self.snapshot.lock().unwrap();
             state.restart_count += 1;
             state.status = Status::default();
+            state.diagnostic_reports = None;
             state.status_seen = None;
             state.status.message = "引擎已恢复，请手动开始映射".into();
         }

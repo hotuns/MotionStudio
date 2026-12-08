@@ -1,6 +1,6 @@
 [package]
 name = "motion-core"
-version = "0.19.24"
+version = "0.19.25"
 edition = "2021"
 license = "MIT"
 publish = false
@@ -19,7 +19,7 @@ flexinput-virtual.workspace = true
 flexinput-usbip.workspace = true
 glam.workspace = true
 libloading = "0.8"
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 sha2 = "0.10"
 toml = "0.8"

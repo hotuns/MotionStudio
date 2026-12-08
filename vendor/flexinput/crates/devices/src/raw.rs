@@ -73,10 +73,14 @@ impl Capture {
             self.events.push_back(event);
         }
     }
-    fn take(&mut self) -> Result<Option<RawEvent>, String> {
+    fn check_overflow(&self) -> Result<(), String> {
         if self.overflowed {
             return Err("FlexInput raw input queue overflow; stop and release output".into());
         }
+        Ok(())
+    }
+    fn take(&mut self) -> Result<Option<RawEvent>, String> {
+        self.check_overflow()?;
         Ok(self.events.pop_front())
     }
 }
@@ -101,6 +105,19 @@ pub(crate) fn select(id: Option<u32>) {
 pub(crate) fn take() -> Result<Option<RawEvent>, String> {
     let mut guard = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
     guard.get_or_insert_with(Capture::default).take()
+}
+
+/// Exchange whole FIFOs under the capture lock. No conversion or consumer
+/// code runs under the SDL event filter's lock. Both allocations are reused.
+pub(crate) fn take_batch(empty: &mut VecDeque<RawEvent>) -> Result<(), String> {
+    if !empty.is_empty() {
+        return Err("Previous raw event batch has not been drained".into());
+    }
+    let mut guard = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
+    let capture = guard.get_or_insert_with(Capture::default);
+    capture.check_overflow()?;
+    std::mem::swap(empty, &mut capture.events);
+    Ok(())
 }
 
 /// Runs inside the upstream SDL filter. Preserve SI values, FIFO order and

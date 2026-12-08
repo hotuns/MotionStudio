@@ -4,9 +4,10 @@ use motion_core::{
     protocol::DisplaySyncStatus,
     timing::{
         io_schedule::{IoPass, IoSchedule},
-        HrWaiter, IoRates,
+        EngineSync, HrWaiter, IoRates,
     },
 };
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
@@ -19,6 +20,7 @@ const SYNC: display_clock::OutputSync = display_clock::OutputSync {
 pub(crate) struct IoClock {
     schedule: IoSchedule,
     waiter: HrWaiter,
+    pub(crate) input_ready: Arc<EngineSync>,
     rates: IoRates,
     #[cfg(windows)]
     enabled: bool,
@@ -29,8 +31,9 @@ pub(crate) struct IoClock {
 impl IoClock {
     pub fn new(now: Instant) -> Self {
         Self {
-            schedule: IoSchedule::new(now),
+            schedule: IoSchedule::output_only(now),
             waiter: HrWaiter::new(),
+            input_ready: EngineSync::new(),
             rates: IoRates::default(),
             #[cfg(windows)]
             enabled: false,
@@ -39,8 +42,14 @@ impl IoClock {
         }
     }
 
+    pub fn drive_input(&mut self, rates: IoRates, display: bool) {
+        self.rates = rates;
+        self.schedule = IoSchedule::new(Instant::now());
+        self.set_enabled(display);
+    }
+
     pub fn reset(&mut self, now: Instant) {
-        self.schedule = IoSchedule::new(now);
+        self.schedule = IoSchedule::output_only(now);
     }
 
     pub fn set_rates(&mut self, rates: IoRates) {
@@ -56,6 +65,10 @@ impl IoClock {
         }
         #[cfg(not(windows))]
         let _ = enabled;
+    }
+
+    pub fn mapping_hz(&self) -> u32 {
+        self.rates.sample_rate_mode.effective(self.rates.sample_rate_hz, self.output_hz())
     }
 
     fn output_hz(&self) -> u32 {
@@ -76,6 +89,13 @@ impl IoClock {
         None
     }
 
+    /// Live output predicts display deadlines on the device thread only.
+    /// The mapper just needs a budget for draining FIFO events.
+    pub fn mapping_slice(&mut self, now: Instant) -> IoPass {
+        let interval = Duration::from_nanos(1_000_000_000 / u64::from(self.output_hz()));
+        self.begin_at(now, interval, None)
+    }
+
     pub fn begin(&mut self, now: Instant) -> IoPass {
         let interval = Duration::from_nanos(1_000_000_000 / u64::from(self.output_hz()));
         self.begin_at(now, interval, self.display_tick(interval))
@@ -91,9 +111,14 @@ impl IoClock {
             .begin(now, poll_interval, interval, tick, margin)
     }
 
+    pub fn wait_mapping(&self, frame: u64) {
+        self.input_ready.wait_next(frame, self.rates.polling_hz.max(self.output_hz()), &self.waiter);
+    }
+
     pub fn wait_until(&mut self, deadline: Instant) {
-        self.waiter
-            .wait(deadline.saturating_duration_since(Instant::now()));
+        if let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            self.input_ready.wait_input(left, &self.waiter);
+        }
     }
 
     pub fn begin_flush(&mut self, pass: IoPass) {
@@ -106,8 +131,7 @@ impl IoClock {
         self.schedule.flushed(Instant::now());
     }
 
-    /// A slow pump must not consume the entire dequeue budget. Keep a small
-    /// slice for fresh events without adding another half-period to a late slot.
+    /// Keep a small slice for fresh events even when an output slot is already late.
     pub fn drain_limit(pass: IoPass, drain_start: Instant) -> Option<Instant> {
         if !pass.output_due {
             return None;
@@ -122,6 +146,19 @@ impl IoClock {
         // Reuse this pass's display prediction. The native clock accounts for
         // lead time and slack without taking the display lock for every event.
         self.begin_at(now, pass.output_interval, pass.display_tick).output_due
+    }
+
+    pub fn finish_live(&mut self, pass: IoPass) {
+        let tick = self.display_tick(pass.output_interval);
+        let wake = self.schedule.finish(pass, Instant::now(), tick);
+        // A 0.25–0.5 ms period can fit entirely inside one Windows timer
+        // overshoot. Use FlexInput's calibrated sleep/spin on the sole I/O clock.
+        #[cfg(windows)]
+        if self.rates.polling_hz.max(self.output_hz()) > 1000 {
+            self.precise.until(wake, |d| self.waiter.wait(d));
+            return;
+        }
+        self.wait_until(wake);
     }
 
     pub fn finish(&mut self, pass: IoPass, backlog: bool, stop_at: Option<Instant>) {
@@ -151,6 +188,19 @@ impl IoClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_wakes_do_not_install_a_second_poll_deadline() {
+        let start = Instant::now();
+        let mut clock = IoClock::new(start);
+        let output = Duration::from_millis(8);
+        let pass = clock.begin_at(start, output, None);
+        assert!(pass.output_due && !pass.input_due);
+        assert_eq!(clock.schedule.finish(pass, start, None), start + output);
+        let early = clock.begin_at(start + Duration::from_millis(2), output, None);
+        assert!(!early.output_due && !early.input_due);
+        assert_eq!(early.wake, start + output);
+    }
 
     #[test]
     fn slow_pump_leaves_a_short_slice_without_crossing_a_display_tick() {

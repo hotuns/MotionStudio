@@ -1,22 +1,20 @@
 //! Studio configuration for the original FlexInput physical-source pipeline.
-//! Processing stays inside eval_graph_tick; this module only wires its I/O.
+//! Use the graph evaluator’s source stage directly for the selected physical pad.
 use crate::{
     engine::{node, GraphRunner},
-    profile::{Profile, AXES, BUTTON_PINS},
+    profile::{Profile, AXES},
 };
 use anyhow::{ensure, Result};
-use flexinput_core::{PinMapExt, SigMap, Signal};
+use flexinput_core::{BusMap, PinMapExt, SigMap, Signal};
 use flexinput_engine::eval::{
-    apply_trigger_range, JsmAnalogSettings, JsmTriggerMode, JsmTriggerStages, JSM_TRIGGER_REST,
+    apply_trigger_range, preprocess_device_sources, JsmAnalogSettings, JsmTriggerMode, JsmTriggerStages, JSM_TRIGGER_REST,
 };
-use flexinput_engine::graph::SinkTarget;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
 
 pub(crate) const SOURCE: &str = "sdl:selected";
-const PROCESSED: &str = "studio.processed_input";
 pub const RADIAL_BUCKETS: usize = flexinput_engine::eval::STICK_RADIAL_BUCKETS;
 pub const TRIGGER_STAGE_PINS: [&str; 4] = [
     "left_trigger_soft",
@@ -283,7 +281,7 @@ impl InputConfig {
 
 pub(crate) struct NativeInput {
     runner: GraphRunner,
-    pub signals: SigMap,
+    pub signals: BusMap,
     trigger_ranges: [(f32, f32); 2],
     trigger_settings: JsmAnalogSettings,
     trigger_stages: JsmTriggerStages,
@@ -299,38 +297,15 @@ impl NativeInput {
     }
 
     fn graph(profile: &Profile) -> flexinput_engine::ProcessingGraph {
-        let pins: Vec<String> = BUTTON_PINS
-            .iter()
-            .chain(AXES)
-            .copied()
-            .chain([
-                "left_stick",
-                "right_stick",
-                "btn_lt_dig",
-                "btn_rt_dig",
-                "touch1_active",
-                "touch2_active",
-            ])
-            .map(String::from)
-            .collect();
-        let mut source = node(0, "device.source", pins.len());
+        let mut source = node(0, "device.source", 0);
         source.device_id = Some(SOURCE.into());
-        source.output_pin_ids = pins.clone();
         source.params = profile.input.parameters(profile);
-        let mut sink = node(1, "device.sink", 0);
-        sink.input_sources = (0..pins.len()).map(|i| Some((0, i))).collect();
-        sink.sink_target = Some(SinkTarget {
-            device_id: PROCESSED.into(),
-            multi_sources: (0..pins.len()).map(|i| vec![(0, i)]).collect(),
-            pin_ids: pins,
-            ..Default::default()
-        });
-        flexinput_engine::ProcessingGraph::new(vec![source, sink])
+        flexinput_engine::ProcessingGraph::new(vec![source])
     }
     pub fn new(profile: &Profile) -> Self {
         Self {
             runner: GraphRunner::new(Self::graph(profile).nodes),
-            signals: SigMap::default(),
+            signals: BusMap::default(),
             trigger_ranges: Self::trigger_ranges(profile),
             trigger_settings: profile.trigger_stages.native_settings(),
             trigger_stages: JsmTriggerStages::default(),
@@ -358,14 +333,18 @@ impl NativeInput {
             self.runner.state.clear();
             self.invalidate_input();
         }
-        self.runner.eval(raw, dt);
-        // A timer-only tick can reuse source preprocessing. FlexInput still
-        // advances stateful triggers and rebound, and all graph nodes run.
+        // The old graph only wired each source pin back to itself. Keep the
+        // native cache, trigger hysteresis, rebound and trackpad processing,
+        // without building a second graph bus for every physical report.
+        preprocess_device_sources(
+            &self.runner.graph,
+            &mut self.runner.state,
+            raw,
+            dt,
+            &mut self.runner.result,
+            &mut self.signals,
+        );
         self.runner.result.same_input = true;
-        flexinput_core::recycle_keys(&mut self.signals);
-        for (pin, value) in self.runner.result.sink_outputs.pins_of(PROCESSED) {
-            self.signals.set_pin(SOURCE, pin, *value);
-        }
         // Read the calibrated travel before the optional digital snap for
         // virtual output. A snapped 0/1 value cannot describe two stages.
         let mut positions = ["left_trigger", "right_trigger"].map(|pin| {

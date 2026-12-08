@@ -1,0 +1,649 @@
+//! The physical writer owns the FlexInput I/O clock. SDL runs on its own
+//! owner, the runtime evaluates mappings, and only this thread calls the sink.
+use super::{capture::PollDriver, IoClock};
+use anyhow::{anyhow, ensure, Context, Result};
+use motion_core::{
+    engine::Frame,
+    feedback::FeedbackFrame,
+    output::{
+        emergency_stop, has_pad_edge, Dispatcher, GamepadStatus, OutputPreview, OutputStats,
+        PadButtonEdge, Sink,
+    },
+    timing::{
+        io_schedule, EngineSync, EngineWait, HrWaiter, IoRates, WaitResult, MAX_EVENT_AGE_NS,
+    },
+};
+use std::{
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc, Arc, Mutex,
+    },
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+type Local = Dispatcher<Box<dyn Sink>>;
+pub(super) enum Output {
+    Local(Local),
+    Live(Writer),
+}
+
+enum Item {
+    Frame(Frame),
+    Edge(u8, bool, Option<u64>),
+}
+
+// Typed equivalent of the graph SinkBus. Absolute state may supersede only
+// another continuous frame. Relative motion is banked exactly once. Button,
+// contact, scroll and sensor changes are ordering barriers.
+#[derive(Default)]
+struct Bus {
+    items: Vec<Item>,
+    spare_held: std::collections::BTreeSet<String>,
+    published: Option<Instant>,
+}
+impl Bus {
+    fn merge_continuous(&mut self, frame: &Frame) -> bool {
+        if let Some(Item::Frame(last)) = self.items.last_mut() {
+            if last.held == frame.held
+                && last.scroll == [0; 2]
+                && frame.scroll == [0; 2]
+                && last.imu == frame.imu
+                && !has_pad_edge(last.pad, frame.pad)
+            {
+                last.pad = frame.pad;
+                for (sum, delta) in last.mouse_delta.iter_mut().zip(frame.mouse_delta) {
+                    *sum += delta;
+                }
+                return true;
+            }
+        }
+        false
+    }
+    fn stage(&mut self, frame: &Frame) -> Result<()> {
+        if self.merge_continuous(frame) {
+            return Ok(());
+        }
+        ensure!(self.items.len() < 4096, "Output event FIFO overflow");
+        // The writer returns the previous buffer's key set along with its
+        // vector. Steady holds need no new strings or tree allocations.
+        let held = if self.spare_held == frame.held {
+            std::mem::take(&mut self.spare_held)
+        } else {
+            frame.held.clone()
+        };
+        self.items.push(Item::Frame(Frame { held, ..*frame }));
+        Ok(())
+    }
+    fn publish(&mut self, batch: &mut Bus) -> Result<()> {
+        if batch.items.is_empty() {
+            return Ok(());
+        }
+        if self.items.is_empty() {
+            std::mem::swap(&mut self.items, &mut batch.items);
+            std::mem::swap(&mut self.spare_held, &mut batch.spare_held);
+        } else {
+            for item in batch.items.drain(..) {
+                match item {
+                    Item::Frame(frame) if self.merge_continuous(&frame) => {
+                        batch.spare_held = frame.held;
+                    }
+                    other => self.items.push(other),
+                }
+            }
+        }
+        ensure!(self.items.len() <= 4096, "Output event FIFO overflow");
+        // Later publications cannot make an older queued edge fresh again.
+        self.published.get_or_insert_with(Instant::now);
+        Ok(())
+    }
+}
+
+struct Snapshot {
+    gamepad: Option<GamepadStatus>,
+    preview: OutputPreview,
+    trace_revision: u64,
+    traces: Arc<Vec<PadButtonEdge>>,
+    stats: Arc<OutputStats>,
+    mouse_counts: [i64; 2],
+}
+
+impl Snapshot {
+    fn take(output: &Local) -> Self {
+        Self::refresh(output, None)
+    }
+    fn refresh(output: &Local, previous: Option<&Self>) -> Self {
+        let trace_revision = output.pad_button_revision();
+        let traces = previous
+            .filter(|old| old.trace_revision == trace_revision)
+            .map_or_else(|| Arc::new(output.pad_button_edges()), |old| old.traces.clone());
+        Self {
+            gamepad: output.gamepad_status(),
+            preview: output.preview(),
+            trace_revision,
+            traces,
+            stats: previous.map_or_else(|| Arc::new(output.stats()), |old| old.stats.clone()),
+            mouse_counts: output.mouse_counts,
+        }
+    }
+}
+
+pub(super) struct Flush {
+    pub start: Instant,
+    pub elapsed: Duration,
+    pub target: Duration,
+    pub after_snapshot: bool,
+    pub wait: WaitResult,
+    pub waited: Duration,
+    pub handoff: Option<Duration>,
+}
+
+struct Shared {
+    bus: Mutex<Bus>,
+    snapshot: Mutex<Arc<Snapshot>>,
+    pad_trace: AtomicBool,
+    snapshot_cost: AtomicU64,
+    feedback: Mutex<Option<FeedbackFrame>>,
+    flushes: mpsc::SyncSender<Flush>,
+    stopping: AtomicBool,
+    emergency: AtomicBool,
+    failed: Mutex<Option<String>>,
+}
+
+enum Control {
+    Configure(IoRates, bool, PollDriver),
+    Reset,
+    DiscardMotion,
+}
+type Request = (Control, mpsc::SyncSender<Result<()>>);
+
+pub(super) struct Writer {
+    shared: Arc<Shared>,
+    pending: Bus,
+    protected: Vec<String>,
+    commands: mpsc::Sender<Request>,
+    records: mpsc::Receiver<Flush>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl Writer {
+    fn check(&self) -> Result<()> {
+        if self.join.as_ref().is_none_or(JoinHandle::is_finished) {
+            anyhow::bail!(
+                "{}",
+                self.shared
+                    .failed
+                    .lock()
+                    .unwrap()
+                    .as_deref()
+                    .unwrap_or("Output worker stopped")
+            );
+        }
+        Ok(())
+    }
+
+    fn command(&mut self, control: Control) -> Result<()> {
+        self.check()?;
+        let new_epoch = matches!(control, Control::Configure(..) | Control::Reset);
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.commands
+            .send((control, tx))
+            .map_err(|_| anyhow!("Output worker stopped"))?;
+        rx.recv_timeout(Duration::from_secs(2))
+            .context("Output worker timeout")??;
+        if new_epoch {
+            while self.records.try_recv().is_ok() {}
+        }
+        Ok(())
+    }
+
+    pub fn publish(&mut self) -> Result<()> {
+        self.check()?;
+        if self.pending.items.is_empty() {
+            return Ok(());
+        }
+        self.shared.bus.lock().unwrap().publish(&mut self.pending)
+    }
+
+    fn snapshot(&self) -> Arc<Snapshot> {
+        self.shared.snapshot.lock().unwrap().clone()
+    }
+    pub fn snapshot_cost(&self) -> u64 {
+        self.shared.snapshot_cost.load(Ordering::Relaxed)
+    }
+
+    pub fn take_flush(&self) -> Option<Flush> {
+        self.records.try_recv().ok()
+    }
+
+    pub fn emergency(&self) -> bool {
+        self.shared.emergency.load(Ordering::Acquire)
+    }
+}
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.shared.stopping.store(true, Ordering::Release);
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+impl Output {
+    pub fn live(sink: Box<dyn Sink + Send>, trace: bool, sync: Arc<EngineSync>) -> Result<Self> {
+        let protected = sink.protected_devices();
+        let (tx, rx) = mpsc::channel();
+        let (ready, init) = mpsc::sync_channel(1);
+        let (flushes, records) = mpsc::sync_channel(512);
+        let join = std::thread::Builder::new()
+            .name("device-io".into())
+            .spawn(move || {
+                let mut output = Dispatcher::new(sink as Box<dyn Sink>).with_scheduled_output();
+                if trace {
+                    output.enable_pad_button_trace();
+                }
+                let shared = Arc::new(Shared {
+                    bus: Mutex::default(),
+                    snapshot: Mutex::new(Arc::new(Snapshot::take(&output))),
+                    pad_trace: AtomicBool::new(false),
+                    snapshot_cost: AtomicU64::new(0),
+                    feedback: Mutex::default(),
+                    flushes,
+                    stopping: AtomicBool::new(false),
+                    emergency: AtomicBool::new(false),
+                    failed: Mutex::default(),
+                });
+                if ready.send(shared.clone()).is_err() {
+                    return;
+                }
+                io_schedule::prepare_io_thread();
+                if let Err(error) = run(&mut output, &shared, &sync, rx) {
+                    *shared.failed.lock().unwrap() = Some(format!("{error:#}"));
+                    sync.input_published();
+                }
+                // Dispatcher::drop retries neutralization on every exit path.
+            })?;
+        let shared = init.recv().context("Output worker unavailable")?;
+        Ok(Self::Live(Writer {
+            shared,
+            pending: Bus::default(),
+            protected,
+            commands: tx,
+            records,
+            join: Some(join),
+        }))
+    }
+    pub fn configure(&mut self, rates: IoRates, display: bool, driver: PollDriver) -> Result<()> {
+        if let Self::Live(w) = self {
+            w.command(Control::Configure(rates, display, driver))?;
+        }
+        Ok(())
+    }
+    pub fn stage_continuous(&mut self, frame: &Frame) -> Result<bool> {
+        match self {
+            Self::Local(d) => d.stage_continuous(frame),
+            Self::Live(w) => {
+                w.pending.stage(frame)?;
+                Ok(true)
+            }
+        }
+    }
+    pub fn apply(&mut self, frame: &Frame) -> Result<()> {
+        match self {
+            Self::Local(d) => d.apply(frame),
+            Self::Live(w) => w.pending.stage(frame),
+        }
+    }
+    pub fn flush_output(&mut self) -> Result<()> {
+        match self {
+            Self::Local(d) => d.flush_output(),
+            Self::Live(w) => w.publish(),
+        }
+    }
+    pub fn retry_imu_clear(&mut self) -> Result<()> {
+        match self {
+            Self::Local(d) => d.retry_imu_clear(),
+            Self::Live(w) => w.check(),
+        }
+    }
+    pub fn reset(&mut self) -> Result<()> {
+        match self {
+            Self::Local(d) => d.reset(),
+            Self::Live(w) => {
+                w.pending.items.clear();
+                w.command(Control::Reset)
+            }
+        }
+    }
+    pub fn discard_pending_motion(&mut self) -> Result<()> {
+        match self {
+            Self::Local(d) => d.discard_pending_motion(),
+            Self::Live(w) => {
+                for item in &mut w.pending.items {
+                    if let Item::Frame(frame) = item {
+                        frame.mouse_delta = [0.; 2];
+                    }
+                }
+                w.command(Control::DiscardMotion)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn set_pad_trace(&mut self, enabled: bool) {
+        match self {
+            Self::Local(d) => d.set_pad_trace(enabled),
+            Self::Live(w) => w.shared.pad_trace.store(enabled, Ordering::Relaxed),
+        }
+    }
+    pub fn record_pad_input(&mut self, index: u8, down: bool, host_ns: Option<u64>) {
+        match self {
+            Self::Local(d) => d.record_pad_input(index, down, host_ns),
+            Self::Live(w) => w.pending.items.push(Item::Edge(index, down, host_ns)),
+        }
+    }
+    pub fn protected_devices(&self) -> Vec<String> {
+        match self {
+            Self::Local(d) => d.protected_devices(),
+            Self::Live(w) => w.protected.clone(),
+        }
+    }
+    pub fn feedback(&mut self) -> Option<FeedbackFrame> {
+        match self {
+            Self::Local(d) => d.feedback(),
+            Self::Live(w) => w.shared.feedback.lock().unwrap().take(),
+        }
+    }
+    pub fn gamepad_status(&self) -> Option<GamepadStatus> {
+        match self {
+            Self::Local(d) => d.gamepad_status(),
+            Self::Live(w) => w.snapshot().gamepad.clone(),
+        }
+    }
+    pub fn preview(&self) -> OutputPreview {
+        match self {
+            Self::Local(d) => d.preview(),
+            Self::Live(w) => w.snapshot().preview.clone(),
+        }
+    }
+    pub fn pad_button_edges(&self) -> Vec<PadButtonEdge> {
+        match self {
+            Self::Local(d) => d.pad_button_edges(),
+            Self::Live(w) => w.snapshot().traces.as_ref().clone(),
+        }
+    }
+    pub fn stats(&self) -> OutputStats {
+        match self {
+            Self::Local(d) => d.stats(),
+            Self::Live(w) => w.snapshot().stats.as_ref().clone(),
+        }
+    }
+    pub fn mouse_counts(&self) -> [i64; 2] {
+        match self {
+            Self::Local(d) => d.mouse_counts,
+            Self::Live(w) => w.snapshot().mouse_counts,
+        }
+    }
+}
+
+struct Driven(PollDriver);
+impl Drop for Driven {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
+fn run(
+    output: &mut Local,
+    shared: &Shared,
+    sync: &EngineSync,
+    rx: mpsc::Receiver<Request>,
+) -> Result<()> {
+    let mut driver = None;
+    let mut clock = IoClock::new(Instant::now());
+    let mut poll = Duration::from_millis(2);
+    let mut engine_wait = EngineWait::default();
+    let waiter = HrWaiter::new();
+    let mut local = Bus::default();
+    let mut last_snapshot = Instant::now();
+    let mut after_snapshot = false;
+    let mut last_stats = last_snapshot;
+    let mut feedback_at = Instant::now();
+    let mut last_publish = None;
+    while !shared.stopping.load(Ordering::Acquire) {
+        let command = if driver.is_none() {
+            rx.recv_timeout(Duration::from_millis(10)).ok()
+        } else {
+            rx.try_recv().ok()
+        };
+        if let Some((command, reply)) = command {
+            let result = match command {
+                Control::Configure(rates, display, capture) => {
+                    drop(driver.take());
+                    clock.drive_input(rates, display);
+                    poll = Duration::from_nanos(1_000_000_000 / u64::from(rates.polling_hz));
+                    engine_wait = EngineWait::default();
+                    capture.set(true);
+                    driver = Some(Driven(capture));
+                    Ok(())
+                }
+                Control::Reset => {
+                    *shared.bus.lock().unwrap() = Bus::default();
+                    last_publish = None;
+                    let result = output.reset();
+                    *shared.snapshot.lock().unwrap() = Arc::new(Snapshot::take(output));
+                    shared.feedback.lock().unwrap().take();
+                    result
+                }
+                Control::DiscardMotion => {
+                    for item in &mut shared.bus.lock().unwrap().items {
+                        if let Item::Frame(frame) = item {
+                            frame.mouse_delta = [0.; 2];
+                        }
+                    }
+                    output.discard_pending_motion();
+                    Ok(())
+                }
+            };
+            let _ = reply.send(result);
+            continue;
+        }
+        let Some(driver) = &driver else { continue };
+        let pass = clock.begin(Instant::now());
+        if !pass.input_due && !pass.output_due {
+            clock.finish_live(pass);
+            continue;
+        }
+        // Poll + output due together: wake the mapper exactly once, after the
+        // SDL owner publishes the poll. An output-only slot requests a tick.
+        let frame = if pass.input_due {
+            let next = sync.published_frame().wrapping_add(1);
+            driver.0.request();
+            next
+        } else {
+            sync.input_published()
+        };
+        if pass.output_due {
+            let start_wait = Instant::now();
+            // A late wake must not receive a whole additional wait budget.
+            let mut interval = poll
+                .min(pass.output_interval)
+                .saturating_sub(start_wait.saturating_duration_since(pass.wake));
+            if let Some(tick) = pass.display_tick {
+                interval = interval.min(tick.saturating_duration_since(start_wait));
+            }
+            let waited_for = engine_wait.wait(sync, frame, interval, &waiter);
+            let waited = start_wait.elapsed();
+            if shared.stopping.load(Ordering::Acquire) {
+                break;
+            }
+            // No queue lock is held while waiting or writing a report.
+            std::mem::swap(&mut *shared.bus.lock().unwrap(), &mut local);
+            let publication = local.published.take();
+            let has_frame = local
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Frame(_)));
+            if emergency_stop() {
+                shared.emergency.store(true, Ordering::Release);
+            }
+            if shared.emergency.load(Ordering::Acquire) {
+                if last_publish.take().is_some() {
+                    output.reset()?;
+                }
+                local.items.clear();
+            } else {
+                if has_frame {
+                    last_publish = publication;
+                }
+                let max_age = Duration::from_nanos(MAX_EVENT_AGE_NS);
+                ensure!(
+                    last_publish.is_none_or(|at: Instant| at.elapsed() <= max_age),
+                    "Mapping output stalled for over 100 ms"
+                );
+                clock.begin_flush(pass);
+                let start = Instant::now();
+                output.set_pad_trace(shared.pad_trace.load(Ordering::Relaxed));
+                for item in local.items.drain(..) {
+                    match item {
+                        Item::Edge(i, down, ns) => output.record_pad_input(i, down, ns),
+                        Item::Frame(frame) => {
+                            if !output.stage_continuous(&frame)? {
+                                output.apply(&frame)?;
+                            }
+                            local.spare_held = frame.held;
+                        }
+                    }
+                }
+                if last_publish.is_some() {
+                    output.flush_output()?;
+                    let elapsed = start.elapsed();
+                    // Telemetry can be dropped under overload. The physical
+                    // writer must never wait for its diagnostic consumer.
+                    let _ = shared.flushes.try_send(Flush {
+                        start,
+                        elapsed,
+                        target: pass.output_interval,
+                        after_snapshot: std::mem::take(&mut after_snapshot),
+                        wait: waited_for,
+                        waited,
+                        handoff: publication
+                            .filter(|_| has_frame)
+                            .map(|t| start.saturating_duration_since(t)),
+                    });
+                } else {
+                    output.retry_imu_clear()?;
+                }
+            }
+            if feedback_at.elapsed() >= Duration::from_millis(4) {
+                feedback_at = Instant::now();
+                // Keep incremental DualSense commands in the device until
+                // the previous packet has been consumed by the relay.
+                if shared.feedback.lock().unwrap().is_none() {
+                    let frame = output.feedback();
+                    *shared.feedback.lock().unwrap() = frame;
+                }
+            }
+            if last_snapshot.elapsed() >= Duration::from_millis(33) {
+                let began = Instant::now();
+                let snapshot = if last_stats.elapsed() >= Duration::from_millis(950) {
+                    last_stats = began;
+                    Snapshot::take(output)
+                } else {
+                    let previous = shared.snapshot.lock().unwrap().clone();
+                    Snapshot::refresh(output, Some(&previous))
+                };
+                let prior =
+                    std::mem::replace(&mut *shared.snapshot.lock().unwrap(), Arc::new(snapshot));
+                drop(prior);
+                shared
+                    .snapshot_cost
+                    .fetch_max(began.elapsed().as_micros() as u64, Ordering::Relaxed);
+                after_snapshot = true;
+                last_snapshot = Instant::now();
+            }
+        }
+        clock.finish_live(pass);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use motion_core::engine::{ImuSample, ImuState, PadState};
+
+    #[test]
+    fn output_bus_banks_relative_motion_and_keeps_click_order() {
+        let mut producer = Bus::default();
+        let mut shared = Bus::default();
+        for (x, buttons) in [(1, 0), (2, 0), (3, 1), (4, 0)] {
+            producer
+                .stage(&Frame {
+                    mouse_delta: [0.25, -0.25],
+                    pad: Some(PadState {
+                        right_x: x,
+                        buttons,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+                .unwrap();
+            shared.publish(&mut producer).unwrap();
+        }
+        let frames: Vec<_> = shared
+            .items
+            .iter()
+            .map(|item| match item {
+                Item::Frame(f) => (
+                    f.pad.unwrap().right_x,
+                    f.pad.unwrap().buttons,
+                    f.mouse_delta,
+                ),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            frames,
+            [
+                (2, 0, [0.5, -0.5]),
+                (3, 1, [0.25, -0.25]),
+                (4, 0, [0.25, -0.25])
+            ]
+        );
+        assert!(producer.items.is_empty());
+    }
+
+    #[test]
+    fn output_bus_preserves_individual_imu_reports_scroll_and_trigger_edges() {
+        let mut bus = Bus::default();
+        for timestamp_ns in [100, 200] {
+            bus.stage(&Frame {
+                imu: ImuState::Sample(ImuSample {
+                    timestamp_ns,
+                    gyro_dps: [1.; 3],
+                    accel_g: [0.; 3],
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        for delta in [1, -1] {
+            bus.stage(&Frame {
+                scroll: [0, delta],
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        for right_trigger in [0, 50, 0] {
+            bus.stage(&Frame {
+                pad: Some(PadState {
+                    right_trigger,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        assert_eq!(bus.items.len(), 7);
+    }
+}

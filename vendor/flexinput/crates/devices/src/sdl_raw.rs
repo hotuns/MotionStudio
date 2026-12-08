@@ -205,8 +205,16 @@ impl SdlBackend {
     }
 
     pub fn update_events(&mut self) -> Result<(), String> {
+        self.update_events_timed().map(|_| ())
+    }
+
+    /// The same poll, exposing time in device update, public queue cleanup
+    /// and the sensor watchdog separately to the headless diagnostics.
+    pub fn update_events_timed(&mut self) -> Result<[Duration; 3], String> {
         let state = self.state.as_mut().ok_or("SDL unavailable")?;
+        let started = Instant::now();
         state.gamepad_subsystem.update();
+        let updated = Instant::now();
         // The SDL watcher has already translated these synchronously. Drain
         // its unused joystick queue without pumping windows/hotplug messages.
         unsafe {
@@ -216,6 +224,7 @@ impl SdlBackend {
                 SDL_EVENT_JOYSTICK_UPDATE_COMPLETE.0,
             );
         }
+        let flushed = Instant::now();
         if let Some(pad) = self.raw_selected.and_then(|id| state.pads.get_mut(&id)) {
             let g = &pad.gamepad;
             // Reuse the upstream frozen-stream recovery without feeding the
@@ -236,7 +245,12 @@ impl SdlBackend {
                 }
             }
         }
-        Ok(())
+        Ok([updated - started, flushed - updated, flushed.elapsed()])
+    }
+
+    /// Transfer the captured FIFO without performing another SDL poll.
+    pub fn take_raw_batch(&self, empty: &mut std::collections::VecDeque<RawEvent>) -> Result<(), String> {
+        crate::raw::take_batch(empty)
     }
 
     /// Drain one captured event without performing another SDL poll.

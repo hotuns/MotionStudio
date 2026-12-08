@@ -51,7 +51,9 @@ type Props = {
   onDevices: () => void;
 };
 
-function FrequencyField({label, value, disabled, onChange}: {
+function FrequencyField({label, value, disabled, onChange, min=60, max=4000}: {
+  min?: number;
+  max?: number;
   label: string;
   value: number;
   disabled: boolean;
@@ -61,7 +63,7 @@ function FrequencyField({label, value, disabled, onChange}: {
   const id=useId();
   return <SettingField label={label}><div className={styles.field}>
     <SettingLabel label={label} htmlFor={id} unit="Hz"/>
-    <input id={id} aria-label={t(label)+' (Hz)'} type="number" min={60} max={4000} step={1} value={draft ?? value} disabled={disabled}
+    <input id={id} aria-label={t(label)+' (Hz)'} type="number" min={min} max={max} step={1} value={draft ?? value} disabled={disabled}
       onChange={event => setDraft(event.currentTarget.value)}
       onBlur={event => {
         const rate = event.currentTarget.valueAsNumber;
@@ -97,6 +99,8 @@ export function SystemPage(props: Props) {
   const maintenanceBlocked=busy || (props.outputActive&&!props.canPauseObservation) || props.installationBlocked;
   const automaticBusy = !!visibility?.requested || !!visibility?.active;
   const {ioRates, onIoRates} = props;
+  const sampleMode = ioRates.sample_rate_mode ?? 'Manual';
+  const sampleModeId = useId();
   function driverRow(kind:ComponentKind) {
     const state=components?.[kind];
     const method=components?.uninstallMethods?.[kind];
@@ -244,6 +248,25 @@ export function SystemPage(props: Props) {
           固定输出频率跟随输入轮询
         </label>
         <p>频率可设为 60–4000 Hz，下次开始映射或观察时生效。</p>
+        {Math.max(ioRates.polling_hz, ioRates.output_hz) > 2000 &&
+          <p className={styles.notice}>超过 2000 Hz 会增加处理器占用。若转动视角时出现停顿，建议先将轮询和输出都设为 1000 Hz。</p>}
+        <details>
+          <summary>映射计算频率</summary>
+          <p>决定摇杆鼠标和快速转向的计算步长。陀螺仪仍按每个样本的时间戳处理。</p>
+          <div className={settingStyles.fieldGrid}>
+            <SettingField label="计算方式"><div className={styles.field}>
+              <SettingLabel label="计算方式" htmlFor={sampleModeId}/>
+              <select id={sampleModeId} disabled={busy} value={sampleMode}
+                onChange={event => onIoRates({...ioRates, sample_rate_mode: event.currentTarget.value as IoRates['sample_rate_mode']})}>
+                <option value="Manual">固定频率</option>
+                <option value="SameAsOutput">跟随输出频率</option>
+                <option value="TwiceOutput">输出频率的两倍</option>
+              </select>
+            </div></SettingField>
+            {sampleMode === 'Manual' && <FrequencyField label="映射计算频率" value={ioRates.sample_rate_hz ?? 2000}
+              min={125} max={8000} disabled={busy} onChange={sample_rate_hz => onIoRates({...ioRates, sample_rate_hz})}/>}
+          </div>
+        </details>
         <label className={styles.check}>
           <input type="checkbox" checked={props.mouseDisplaySync} disabled={busy || props.outputActive}
             onChange={event => props.onMouseDisplaySync(event.target.checked)}/>

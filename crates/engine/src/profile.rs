@@ -136,17 +136,22 @@ pub fn input_pin(input: &str) -> Option<&str> {
 }
 /// Simultaneously held controls, using SDL's screen-down axis convention.
 pub fn pressed_inputs(buttons: &[bool], axes: &[f32; 6], threshold: f32) -> Vec<String> {
-    let mut held: Vec<_> = BUTTONS
-        .iter()
-        .zip(buttons)
-        .filter(|(_, down)| **down)
-        .map(|(name, _)| name.to_string())
-        .collect();
-    for (index, value) in axes.iter().copied().enumerate() {
+    pressed_input_names(buttons, axes, threshold).map(String::from).collect()
+}
+
+/// The high-rate shortcut reader only needs borrowed pin names. UI capture
+/// owns its strings, but only when recording an actual press.
+pub fn pressed_input_names<'a>(
+    buttons: &'a [bool],
+    axes: &'a [f32; 6],
+    threshold: f32,
+) -> impl Iterator<Item = &'static str> + 'a {
+    let digital = BUTTONS.iter().copied().zip(buttons).filter_map(|(name, down)| down.then_some(name));
+    digital.chain(axes.iter().copied().enumerate().filter_map(move |(index, value)| {
         if !value.is_finite() {
-            continue;
+            return None;
         }
-        let name = match index {
+        match index {
             0 if value < -threshold => Some("left_stick_left"),
             0 if value > threshold => Some("left_stick_right"),
             1 if value < -threshold => Some("left_stick_up"),
@@ -158,12 +163,8 @@ pub fn pressed_inputs(buttons: &[bool], axes: &[f32; 6], threshold: f32) -> Vec<
             4 if value > threshold => Some("left_trigger"),
             5 if value > threshold => Some("right_trigger"),
             _ => None,
-        };
-        if let Some(name) = name {
-            held.push(name.into());
         }
-    }
-    held
+    }))
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

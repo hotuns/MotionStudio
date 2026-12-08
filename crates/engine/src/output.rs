@@ -3,8 +3,10 @@ use anyhow::{bail, Result};
 use std::collections::BTreeSet;
 use std::time::Instant;
 pub const OUTPUT_MUTEX: &str = "Local\\MotionStudioOutput";
+mod button_trace;
 mod preview;
 mod split;
+pub use button_trace::{PadButtonEdge, PadButtonSource};
 pub(crate) use preview::{KeyMouseTrace, MouseTrace};
 use preview::PadTrace;
 pub use preview::{KeyMousePreview, MouseTracePoint, OutputPreview};
@@ -63,7 +65,7 @@ pub struct OutputStats {
     pub queue_max_us: u64,
     /// HID-class acknowledgement observations, not game consumption timestamps.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hid_gamepad: Option<HidGamepadStats>,
+    pub hid_gamepad: Option<std::sync::Arc<HidGamepadStats>>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -231,7 +233,10 @@ pub struct Dispatcher<S: Sink> {
     pad_uncertain: bool,
     mouse_trace: Option<MouseTrace>,
     preview_generation: u64,
+    key_mouse_used: bool,
     pad_trace: PadTrace,
+    record_pad_trace: bool,
+    button_trace: Option<button_trace::ButtonTrace>,
     pub mouse_counts: [i64; 2],
     pub button_edges: u64,
     pub pad_reports: u64,
@@ -264,7 +269,10 @@ impl<S: Sink> Dispatcher<S> {
             pad_uncertain: false,
             mouse_trace,
             preview_generation: 0,
+            key_mouse_used: false,
             pad_trace: PadTrace::default(),
+            record_pad_trace: true,
+            button_trace: None,
             mouse_counts: [0; 2],
             button_edges: 0,
             pad_reports: 0,
@@ -313,6 +321,7 @@ impl<S: Sink> Dispatcher<S> {
             self.mouse_pending = self.send_mouse(self.mouse_pending)?;
         }
         if self.held != frame.held {
+            self.key_mouse_used = true;
             let released = self.held.difference(&frame.held).cloned().collect();
             for key in crate::bindings::button_order(&released, false) {
                 self.sink.button(&key, false)?;
@@ -328,6 +337,7 @@ impl<S: Sink> Dispatcher<S> {
             }
         }
         if frame.scroll != [0; 2] {
+            self.key_mouse_used = true;
             self.sink.scroll(frame.scroll[0], frame.scroll[1])?;
         }
         self.accumulate_motion(frame.mouse_delta)?;
@@ -360,9 +370,13 @@ impl<S: Sink> Dispatcher<S> {
             self.pad_submit_max_us = self.pad_submit_max_us.max(start.elapsed().as_micros() as u64);
             self.pad_uncertain = false;
             self.pad_reports += 1;
+            self.record_pad_submission(
+                self.pending_pad.map_or(0, |p| p.buttons),
+                PadButtonSource::Submitted,
+            );
             self.pad = self.pending_pad;
             if let Some(pad) = self.pad {
-                self.pad_trace.record(pad);
+                if self.record_pad_trace { self.pad_trace.record(pad); }
             }
             return Ok(true);
         }
@@ -377,7 +391,7 @@ impl<S: Sink> Dispatcher<S> {
         if !self.flush_pad()? {
             self.sink.idle_gamepad()?;
             if let Some(pad) = self.pad {
-                self.pad_trace.record(pad);
+                if self.record_pad_trace { self.pad_trace.record(pad); }
             }
         }
         Ok(())
@@ -385,6 +399,7 @@ impl<S: Sink> Dispatcher<S> {
     fn send_mouse(&mut self, mut pending: [f64; 2]) -> Result<[f64; 2]> {
         let count = pending.map(|value| value.trunc() as i32);
         if count != [0; 2] {
+            self.key_mouse_used = true;
             self.sink.mouse(count[0], count[1])?;
             if let Some(trace) = &mut self.mouse_trace {
                 trace.record(count, Instant::now());
@@ -404,6 +419,7 @@ impl<S: Sink> Dispatcher<S> {
     }
     pub fn reset(&mut self) -> Result<()> {
         self.preview_generation = self.preview_generation.wrapping_add(1);
+        self.key_mouse_used = false;
         self.pad_trace.clear();
         self.pending_pad = self.pad.map(|_| PadState::default());
         if let Some(trace) = &mut self.mouse_trace {
@@ -432,6 +448,7 @@ impl<S: Sink> Dispatcher<S> {
         if self.pad_uncertain || self.pad.is_some_and(|pad| pad != PadState::default()) {
             match self.sink.gamepad(PadState::default()) {
                 Ok(()) => {
+                    self.record_pad_submission(0, PadButtonSource::Reset);
                     self.pad = Some(PadState::default());
                     self.pending_pad = self.pad;
                     self.pad_uncertain = false;
@@ -455,17 +472,28 @@ impl<S: Sink> Dispatcher<S> {
         stats.pad_submit_max_us = self.pad_submit_max_us;
         stats
     }
+    pub fn set_pad_trace(&mut self, enabled: bool) {
+        if self.record_pad_trace && !enabled {
+            self.pad_trace.clear();
+        }
+        self.record_pad_trace = enabled;
+    }
     pub fn preview(&self) -> OutputPreview {
-        let mouse = self
-            .mouse_trace
-            .as_ref()
-            .map(MouseTrace::points)
-            .or_else(|| self.sink.mouse_trace())
-            .unwrap_or_default();
+        // A pad-only session has never issued a keyboard or mouse report.
+        // Avoid locking the HID keyboard/mouse sender to read empty traces.
+        let (mouse, key_mouse) = if self.key_mouse_used || !self.scheduled || self.record_pad_trace {
+            let mouse = self.mouse_trace.as_ref()
+                .map(MouseTrace::points)
+                .or_else(|| self.sink.mouse_trace())
+                .unwrap_or_default();
+            (mouse, self.sink.key_mouse_preview())
+        } else {
+            Default::default()
+        };
         OutputPreview {
             generation: self.preview_generation,
             mouse,
-            key_mouse: self.sink.key_mouse_preview(),
+            key_mouse,
             pad: self.pad,
             pad_trace: self.pad_trace.points(),
             pad_time_ms: self.pad_trace.time_ms(),
@@ -473,7 +501,7 @@ impl<S: Sink> Dispatcher<S> {
         }
     }
 }
-fn has_pad_edge(previous: Option<PadState>, next: Option<PadState>) -> bool {
+pub fn has_pad_edge(previous: Option<PadState>, next: Option<PadState>) -> bool {
     let Some(next) = next else {
         return previous.is_some();
     };

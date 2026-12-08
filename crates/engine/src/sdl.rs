@@ -4,10 +4,15 @@ use crate::engine::InputEvent;
 use crate::profile::BUTTONS;
 use crate::timing::SampleTime;
 use anyhow::{bail, Context, Result};
-pub use flexinput_devices::ControllerKind;
+pub use flexinput_devices::gilrs_backend::NativeXInput;
+pub use flexinput_devices::{own_thread::spawn_worker, ControllerKind};
 use flexinput_devices::{
     raw::{RawDevice, RawEvent},
     sdl_backend::SdlBackend,
+    sdl_sys::events::{
+        SDL_HasEvent, SDL_SetEventEnabled, SDL_EVENT_GAMEPAD_UPDATE_COMPLETE,
+        SDL_EVENT_JOYSTICK_UPDATE_COMPLETE,
+    },
 };
 use libloading::Library;
 use serde::{Deserialize, Serialize};
@@ -100,6 +105,7 @@ pub struct Device {
 pub struct Sdl {
     // Drop SDL handles before releasing the wrapper's DLL reference.
     backend: SdlBackend,
+    raw_batch: std::collections::VecDeque<RawEvent>,
     _library: &'static Library,
     pub path: PathBuf,
     selected: Option<u32>,
@@ -244,8 +250,16 @@ impl Sdl {
     pub fn load(path: &Path) -> Result<Self> {
         let (path, library) = load_dll(path)?;
         let backend = SdlBackend::for_events().map_err(event_error)?;
+        // This process owns the raw session. FlexInput captures actual changes
+        // in its FIFO and only flushes the joystick range of SDL's public queue.
+        // Gamepad completion markers otherwise survive every subsequent scan.
+        unsafe {
+            SDL_SetEventEnabled(SDL_EVENT_GAMEPAD_UPDATE_COMPLETE.0, false);
+            SDL_SetEventEnabled(SDL_EVENT_JOYSTICK_UPDATE_COMPLETE.0, false);
+        }
         let mut this = Self {
             backend,
+            raw_batch: std::collections::VecDeque::with_capacity(32),
             _library: library,
             path,
             selected: None,
@@ -321,6 +335,18 @@ impl Sdl {
     pub fn stop_feedback(&mut self) {
         self.backend.event_stop_feedback();
     }
+    #[cfg(windows)]
+    pub fn send_dualsense_effect(&mut self, report: &[u8; 47]) -> Result<()> {
+        use flexinput_devices::sdl_sys::{gamepad, joystick::SDL_JoystickID};
+        let id = self.selected.context("Selected input is unavailable")?;
+        // The SDL owner serializes lookup and write with device discovery and close.
+        let pad = unsafe { gamepad::SDL_GetGamepadFromID(SDL_JoystickID(id)) };
+        anyhow::ensure!(
+            !pad.is_null() && unsafe { gamepad::SDL_SendGamepadEffect(pad, report.as_ptr().cast(), 47) },
+            "DualSense 反馈写入失败，请检查实体手柄的 SDL HID 接口"
+        );
+        Ok(())
+    }
     pub fn snapshot(&self) -> Vec<InputEvent> {
         self.backend
             .event_snapshot()
@@ -334,11 +360,20 @@ impl Sdl {
     pub fn version(&self) -> i32 {
         flexinput_devices::sdl_sys::version::SDL_GetVersion()
     }
-    pub fn now_ns(&self) -> u64 {
+    /// Thread-safe SDL clock. Call only while the input session owns the loaded DLL.
+    pub fn now_ns() -> u64 {
         SdlBackend::event_now_ns()
     }
     pub fn poll_events(&mut self) -> Result<()> {
         self.backend.update_events().map_err(event_error)
+    }
+    pub fn poll_timed(&mut self) -> Result<[std::time::Duration; 3]> {
+        self.backend.update_events_timed().map_err(event_error)
+    }
+    /// The provider lock covers just the queue swap, including on bursty polls.
+    pub fn drain_events(&mut self) -> Result<impl Iterator<Item = InputEvent> + '_> {
+        self.backend.take_raw_batch(&mut self.raw_batch).map_err(event_error)?;
+        Ok(self.raw_batch.drain(..).map(input_event))
     }
     pub fn take_event(&self) -> Result<Option<InputEvent>> {
         Ok(self
@@ -544,6 +579,10 @@ impl Sdl {
         }
         let mut events = vec![];
         self.poll_events()?;
+        anyhow::ensure!(
+            !unsafe { SDL_HasEvent(SDL_EVENT_GAMEPAD_UPDATE_COMPLETE.0) },
+            "Synthetic updates left gamepad completion markers in the SDL queue"
+        );
         for _ in 0..10000 {
             let Some(event) = self.take_event()? else {
                 break;

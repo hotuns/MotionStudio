@@ -641,6 +641,7 @@ async fn engine_action(state: State<'_, AppState>, action: String) -> Result<(),
                 state.client.request(Command::Stop)
             }
             "watch_signals" => state.client.request(Command::WatchSignals),
+            "watch_output" => state.client.request(Command::WatchOutput),
             "scan" => state.client.request(Command::Scan),
             "calibrate" => state.client.request(Command::Calibrate),
             "recover" => state.client.restart(),
@@ -959,7 +960,7 @@ async fn export_diagnostics(state: State<'_, AppState>, path: PathBuf) -> Result
     let state = state.inner().clone();
     background(move || {
         if path.extension().and_then(|s|s.to_str()) != Some("json") { return Err("请保存为 JSON".into()); }
-        let report = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"snapshot":state.client.snapshot.lock().unwrap().clone()});
+        let report = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"snapshot":state.client.diagnostic_snapshot()});
         motion_core::storage::atomic_write(&path, &serde_json::to_vec_pretty(&report).map_err(text)?).map_err(text)
     }).await
 }

@@ -61,6 +61,9 @@ const SWIPE_OUTPUTS: [&str; 4] = ["dpad_up", "dpad_down", "dpad_left", "dpad_rig
 // direction detection, distance thresholds and per-contact direction holds.
 struct NativeSwipes {
     graph: GraphRunner,
+    signals: SigMap,
+    split: Option<bool>,
+    idle: bool,
     last_ns: Option<u64>,
     armed: bool,
 }
@@ -86,6 +89,9 @@ impl NativeSwipes {
         });
         Self {
             graph: GraphRunner::new(vec![zones, sink]),
+            signals: SigMap::default(),
+            split: None,
+            idle: true,
             last_ns: None,
             armed: true,
         }
@@ -93,6 +99,7 @@ impl NativeSwipes {
     fn reset(&mut self) {
         self.graph.state.clear();
         self.graph.result.same_input = false;
+        self.idle = true;
         self.last_ns = None;
         self.armed = false;
     }
@@ -118,30 +125,44 @@ impl NativeSwipes {
         if neutral {
             self.armed = true;
         }
-        if snapshot || !self.armed {
+        // This graph only contains swipe cards. Deliver the release and
+        // any trailing pulse before skipping subsequent neutral ticks.
+        if snapshot || !self.armed || (neutral && self.idle) {
             return [false; 4];
         }
-        self.graph.graph.nodes[0].params.insert(
-            "field_mode".into(),
-            json!(if split { "split" } else { "single" }),
-        );
-        let mut signals = SigMap::default();
-        for (i, c) in contacts.into_iter().enumerate() {
-            let prefix = if i == 0 { "touch1" } else { "touch2" };
-            signals.set_pin(SOURCE, &format!("{prefix}_active"), Signal::Bool(c.active));
-            signals.set_pin(SOURCE, &format!("{prefix}_x"), Signal::Float(c.x * 2. - 1.));
-            signals.set_pin(SOURCE, &format!("{prefix}_y"), Signal::Float(1. - c.y * 2.));
+        if self.split != Some(split) {
+            self.split = Some(split);
+            self.graph.graph.nodes[0].params.insert(
+                "field_mode".into(),
+                json!(if split { "split" } else { "single" }),
+            );
         }
-        self.graph.eval(&signals, dt);
-        SWIPE_OUTPUTS.map(|pin| {
+        write_contacts(&mut self.signals, contacts);
+        self.graph.eval(&self.signals, dt);
+        let output = SWIPE_OUTPUTS.map(|pin| {
             self.graph
                 .result
                 .sink_outputs
                 .get_pin(SWIPE_BUS, pin)
                 .is_some_and(|v| v.as_bool())
-        })
+        });
+        self.idle = neutral && !output.iter().any(|&down| down);
+        output
     }
 }
+
+fn write_contacts(signals: &mut SigMap, contacts: [TouchContact; 2]) {
+    const PINS: [[&str; 3]; 2] = [
+        ["touch1_active", "touch1_x", "touch1_y"],
+        ["touch2_active", "touch2_x", "touch2_y"],
+    ];
+    for ([active, x, y], contact) in PINS.into_iter().zip(contacts) {
+        signals.set_pin(SOURCE, active, Signal::Bool(contact.active));
+        signals.set_pin(SOURCE, x, Signal::Float(contact.x * 2. - 1.));
+        signals.set_pin(SOURCE, y, Signal::Float(1. - contact.y * 2.));
+    }
+}
+
 pub fn fields(contacts: &Contacts, split: bool) -> [TouchContact; 2] {
     if split {
         contacts.map(|pad| pad.into_iter().find(|c| c.active).unwrap_or_default())
@@ -233,11 +254,13 @@ impl NativeTouchpad {
     }
     pub fn set_count(&mut self, count: u16) {
         self.split = count >= 2;
+        self.signals.clear();
         self.baseline();
     }
     pub(crate) fn inherit_contacts(&mut self, previous: &Self) {
         self.contacts = previous.contacts;
         self.split = previous.split;
+        self.signals.clear();
         self.baseline();
     }
     pub fn fields(&self) -> [TouchContact; 2] {
@@ -308,16 +331,7 @@ impl NativeTouchpad {
             self.held.clear();
             return out;
         }
-        self.signals.clear();
-        for (index, c) in fields(&self.contacts, self.split).into_iter().enumerate() {
-            let prefix = if index == 0 { "touch1" } else { "touch2" };
-            self.signals
-                .set_pin(SOURCE, &format!("{prefix}_active"), Signal::Bool(c.active));
-            self.signals
-                .set_pin(SOURCE, &format!("{prefix}_x"), Signal::Float(c.x * 2. - 1.));
-            self.signals
-                .set_pin(SOURCE, &format!("{prefix}_y"), Signal::Float(1. - c.y * 2.));
-        }
+        write_contacts(&mut self.signals, fields(&self.contacts, self.split));
         self.signals
             .set_pin(SOURCE, "btn_touchpad", Signal::Bool(clicks[0]));
         self.signals

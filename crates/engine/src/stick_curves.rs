@@ -5,8 +5,7 @@ use crate::{
     profile::Profile,
 };
 use anyhow::{ensure, Result};
-use flexinput_core::Signal;
-use flexinput_engine::eval::eval_pure;
+use flexinput_engine::eval::VectorResponseCurve;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -113,7 +112,7 @@ impl StickCurves {
 
 struct NativeCurve {
     tuning: Tuning,
-    params: HashMap<String, Value>,
+    curve: Option<VectorResponseCurve>,
     last: Option<([i16; 2], [i16; 2])>,
 }
 
@@ -135,11 +134,9 @@ impl NativeCurve {
         };
         Some(Self {
             tuning: c.tuning,
-            params: if table.is_null() {
-                HashMap::new()
-            } else {
-                HashMap::from([("points".into(), table)])
-            },
+            curve: (!table.is_null()).then(|| {
+                VectorResponseCurve::from_params(&HashMap::from([("points".into(), table)]))
+            }),
             last: None,
         })
     }
@@ -155,19 +152,7 @@ impl NativeCurve {
             }
         }
         let v = Vec2::new(axis_from_i16(*x), axis_from_i16(*y));
-        let shaped = if self.params.is_empty() {
-            v
-        } else if let Some(Signal::Vec2(out)) = eval_pure(
-            "module.vec_response_curve",
-            0,
-            &[Some(Signal::Vec2(v))],
-            &self.params,
-            1,
-        ) {
-            out
-        } else {
-            v
-        };
+        let shaped = self.curve.as_ref().map_or(v, |curve| curve.apply(v));
         let out = self.tuning.apply(shaped);
         let output = [axis_to_i16(out.x), axis_to_i16(out.y)];
         self.last = Some((input, output));
@@ -182,8 +167,8 @@ pub(crate) struct PadCurves {
 
 impl PadCurves {
     pub fn right_changed(&self, next: &Self) -> bool {
-        self.right.as_ref().map(|c| (&c.params, c.tuning))
-            != next.right.as_ref().map(|c| (&c.params, c.tuning))
+        self.right.as_ref().map(|c| (&c.curve, c.tuning))
+            != next.right.as_ref().map(|c| (&c.curve, c.tuning))
     }
 
     pub fn new(profile: &Profile) -> Self {

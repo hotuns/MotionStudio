@@ -82,6 +82,10 @@ impl Signals {
     }
 
     pub fn watch(&mut self) {
+        if !self.watching() {
+            self.gyro.clear();
+            self.rumble.clear();
+        }
         self.until = Some(Instant::now() + Duration::from_secs(4));
     }
 
@@ -95,7 +99,10 @@ impl Signals {
             })
     }
 
+    fn watching(&self) -> bool { self.until.is_some_and(|end| Instant::now() < end) }
+
     pub fn motors(&mut self, values: [f32; 2]) {
+        if !self.watching() { return; }
         if self.rumble.len() == MOTOR_POINTS {
             self.rumble.pop_front();
         }
@@ -143,6 +150,7 @@ impl Signals {
             self.older = None;
             self.gyro.clear();
         }
+        if !self.watching() { return; }
         if self.gyro.len() == SAMPLES {
             self.gyro.pop_front();
         }

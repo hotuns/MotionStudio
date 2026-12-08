@@ -167,6 +167,44 @@ fn xinput_read_live(slot: u32) -> Option<xinput_ffi::XINPUT_STATE> {
     }
 }
 
+/// Raw headless seam for the XInput provider used by GilrsBackend::poll.
+/// Preserves the hardware packet counter and signed integer axes. The consumer
+/// supplies its own event clock, hotplug owner and ordered digital edge queue.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NativeXInput {
+    pub packet: u32,
+    pub buttons: u16,
+    pub sticks: [i16; 4],
+    pub triggers: [u8; 2],
+}
+
+impl NativeXInput {
+    pub fn sign_ok(a: f32, b: i16) -> bool {
+        (a > 0.3 && b > 8000) || (a < -0.3 && b < -8000) || (a.abs() <= 0.3 && b.abs() <= 12000)
+    }
+
+    pub fn connected() {
+        #[cfg(windows)]
+        request_xinput_probe();
+    }
+
+    pub fn read(slot: u32) -> Option<Self> {
+        #[cfg(windows)]
+        {
+            let state = xinput_read_live(slot)?;
+            let gp = state.gamepad;
+            Some(Self {
+                packet: state.dw_packet_number,
+                buttons: gp.w_buttons,
+                sticks: [gp.s_thumb_lx, gp.s_thumb_ly, gp.s_thumb_rx, gp.s_thumb_ry],
+                triggers: [gp.b_left_trigger, gp.b_right_trigger],
+            })
+        }
+        #[cfg(not(windows))]
+        { None }
+    }
+}
+
 /// Look for controllers in the empty XInput slots: right away, then a few more
 /// times over the next seconds — XInput can give a newly arrived pad its slot a
 /// moment after Windows reports the device — and then not again until the next
@@ -1129,9 +1167,7 @@ impl DeviceBackend for GilrsBackend {
                 }
             }
             // Coarse stick-sign agreement (a slot in deadzone matches a centered pad).
-            let sign_ok = |a: f32, b: i16| {
-                (a > 0.3 && b > 8000) || (a < -0.3 && b < -8000) || (a.abs() <= 0.3 && b.abs() <= 12000)
-            };
+            let sign_ok = NativeXInput::sign_ok;
             for (dev, xmask, lx, ly) in &xi_corr {
                 let active = *xmask != 0 || lx.abs() > 0.3 || ly.abs() > 0.3;
                 if !active { continue; }

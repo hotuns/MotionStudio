@@ -954,6 +954,7 @@ dependencies = [
  "flexinput-core",
  "glam",
  "puffin",
+ "serde",
  "serde_json",
  "smallvec",
  "uuid",
@@ -2238,7 +2239,7 @@ dependencies = [
 
 [[package]]
 name = "motion-core"
-version = "0.19.24"
+version = "0.19.25"
 dependencies = [
  "anyhow",
  "cc",
@@ -2263,12 +2264,13 @@ dependencies = [
 
 [[package]]
 name = "motion-engine"
-version = "0.19.24"
+version = "0.19.25"
 dependencies = [
  "anyhow",
  "motion-core",
  "serde",
  "serde_json",
+ "smallvec",
  "toml 0.8.23",
  "windows-sys 0.61.2",
 ]
@@ -2285,7 +2287,7 @@ dependencies = [
 
 [[package]]
 name = "motion-studio"
-version = "0.19.24"
+version = "0.19.25"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

@@ -16,6 +16,7 @@ pub struct IoPass {
 }
 
 pub struct IoSchedule {
+    clock_input: bool,
     next_poll: Instant,
     next_output: Instant,
     last_flush: Instant,
@@ -25,11 +26,22 @@ pub struct IoSchedule {
 impl IoSchedule {
     pub fn new(now: Instant) -> Self {
         Self {
+            clock_input: true,
             next_poll: now,
             next_output: now,
             last_flush: now,
             sync_work: Duration::from_micros(800),
         }
+    }
+
+    /// Input wakes this consumer through EngineSync. Keep native output
+    /// timing, including the rate-dependent slack, without a second poll timer.
+    pub fn output_only(now: Instant) -> Self {
+        Self { clock_input: false, ..Self::new(now) }
+    }
+
+    fn wake_at(&self, output: Instant) -> Instant {
+        if self.clock_input { self.next_poll.min(output) } else { output }
     }
 
     pub fn display_after(&self, out_interval: Duration) -> Instant {
@@ -55,10 +67,10 @@ impl IoSchedule {
         };
         IoPass {
             started: t0,
-            input_due: t0 + slack >= self.next_poll,
+            input_due: self.clock_input && t0 + slack >= self.next_poll,
             output_due: t0 + slack + lead >= self.next_output,
             display_tick: tick,
-            wake: self.next_poll.min(
+            wake: self.wake_at(
                 self.next_output
                     .checked_sub(lead)
                     .unwrap_or(self.next_output),
@@ -91,11 +103,10 @@ impl IoSchedule {
         }
         if let Some(t) = next_tick {
             self.next_output = t;
-            self.next_poll
-                .min(t.checked_sub(pass.lead).unwrap_or(t))
+            self.wake_at(t.checked_sub(pass.lead).unwrap_or(t))
                 .min(now + Duration::from_millis(1))
         } else {
-            self.next_poll.min(self.next_output)
+            self.wake_at(self.next_output)
         }
     }
 }

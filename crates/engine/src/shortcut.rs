@@ -98,11 +98,11 @@ impl PadShortcutEdges {
     }
 
     /// Reuse precomputed controls when checking several shortcuts for one event.
-    pub fn update_with_held(
+    pub fn update_with_held<S: AsRef<str>>(
         &mut self,
         binding: Option<&PadShortcut>,
-        pressed: &[String],
-        released: &[String],
+        pressed: &[S],
+        released: &[S],
         extra: &[Option<&str>],
         enabled: bool,
         snapshot: bool,
@@ -120,7 +120,8 @@ impl PadShortcutEdges {
         let held = if self.down { released } else { pressed };
         let down = !self.parts.is_empty()
             && self.parts.iter().all(|part| {
-                held.contains(part) || extra.iter().flatten().any(|input| *input == part.as_str())
+                held.iter().any(|pin| pin.as_ref() == part.as_str())
+                    || extra.iter().flatten().any(|input| *input == part.as_str())
             });
         let pressed = !changed && !snapshot && enabled && self.enabled && down && !self.down;
         self.down = down;

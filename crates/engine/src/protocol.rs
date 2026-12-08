@@ -6,8 +6,8 @@ use std::{
     path::PathBuf,
 };
 
-// v42 adds independent gyro and thumb game-response routing to strict profiles.
-pub const PROTOCOL_VERSION: u32 = 44;
+// v45 adds the mapping sample clock and the pad history subscription.
+pub const PROTOCOL_VERSION: u32 = 45;
 pub const MAX_MESSAGE: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -45,6 +45,7 @@ pub struct Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     WatchSignals,
+    WatchOutput,
     Start {
         config: Box<RunConfig>,
     },
@@ -154,6 +155,8 @@ pub struct OutputInterval {
     pub previous_flush_us: u64,
     pub polls: u64,
     pub sdl_poll_us: u64,
+    #[serde(default)]
+    pub capture_handoff_us: u64,
     pub input_work_us: u64,
     pub input_events: u64,
     pub gyro_samples: u64,
@@ -162,8 +165,46 @@ pub struct OutputInterval {
     pub output_prepare_us: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaptureStats {
+    pub xinput_slot: Option<u32>,
+    pub xinput_packets: u64,
+    pub xinput_axis_events: u64,
+    pub xinput_fallbacks: u64,
+    pub xinput_read_max_us: u64,
+    pub stick_pairs: u64,
+    pub mapping_hz: u32,
+    pub mapping_ticks: u64,
+    pub mapping_skipped_ticks: u64,
+    pub output_wait_misses: u64,
+    pub output_wait_skips: u64,
+    pub output_wait_max_us: u64,
+    pub output_handoff_max_us: u64,
+    pub output_no_new_frame: u64,
+    pub status_build_max_us: u64,
+    pub writer_snapshot_max_us: u64,
+    /// Chronological overlap only. It does not imply the UI caused a delay.
+    pub long_intervals_with_status: u64,
+    pub long_intervals_with_writer_snapshot: u64,
+    pub queue_peak_events: usize,
+    pub handoff_max_us: u64,
+    pub stale_resyncs: u64,
+    pub poll_timeouts: u64,
+    /// Components of the single slowest completed SDL poll.
+    pub slowest_update_us: u64,
+    pub slowest_flush_us: u64,
+    pub slowest_watchdog_us: u64,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Stats {
+    #[serde(default)]
+    pub capture: CaptureStats,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub io_rates: Option<crate::timing::IoRates>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pad_button_edges: Vec<crate::output::PadButtonEdge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gyro_quality: Option<GyroQuality>,
     pub gyro_events: u64,
@@ -199,6 +240,10 @@ pub struct Stats {
     pub output_overrun_p99_us: u64,
     #[serde(default)]
     pub sdl_poll_max_us: u64,
+    #[serde(default)]
+    pub sdl_polls: u64,
+    #[serde(default)]
+    pub sdl_poll_total_us: u64,
     #[serde(default)]
     pub feedback_tick_max_us: u64,
     pub mouse_counts: [i64; 2],

@@ -1,6 +1,6 @@
 [package]
 name = "motion-engine"
-version = "0.19.24"
+version = "0.19.25"
 edition = "2021"
 license = "MIT"
 publish = false
@@ -10,6 +10,7 @@ motion-core = { path = "../engine" }
 anyhow = "1"
 serde.workspace = true
 serde_json.workspace = true
+smallvec.workspace = true
 toml = "0.8"
 
 [target.'cfg(windows)'.dependencies]

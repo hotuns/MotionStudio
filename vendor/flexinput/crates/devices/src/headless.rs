@@ -7,6 +7,7 @@ pub mod gilrs_backend;
 pub mod gyro;
 pub mod identification;
 pub mod layouts;
+pub mod own_thread;
 pub mod raw;
 pub mod raw_hid;
 pub mod sdl_backend;

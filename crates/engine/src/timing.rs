@@ -3,7 +3,8 @@ use crate::profile::TimestampSource;
 pub use flexinput_virtual::display_clock;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
-pub use {flexinput_engine::HrWaiter, flexinput_virtual::io_schedule};
+pub use flexinput_engine::{EngineSync, EngineWait, HrWaiter, SampleRateMode, TickClock, WaitResult, prepare_engine_thread};
+pub use flexinput_virtual::io_schedule;
 
 pub const MAX_GAP_NS: u64 = 50_000_000;
 pub const MAX_EVENT_AGE_NS: u64 = 100_000_000;
@@ -15,6 +16,8 @@ pub struct IoRates {
     pub polling_hz: u32,
     /// Zero uses the input polling rate.
     pub output_hz: u32,
+    pub sample_rate_mode: SampleRateMode,
+    pub sample_rate_hz: u32,
 }
 
 impl Default for IoRates {
@@ -22,6 +25,8 @@ impl Default for IoRates {
         Self {
             polling_hz: 500,
             output_hz: 500,
+            sample_rate_mode: SampleRateMode::default(),
+            sample_rate_hz: flexinput_engine::SAMPLE_RATE_HZ_DEFAULT,
         }
     }
 }
@@ -35,6 +40,10 @@ impl IoRates {
         anyhow::ensure!(
             self.output_hz == 0 || (60..=4000).contains(&self.output_hz),
             "固定输出频率需为 60–4000 Hz"
+        );
+        anyhow::ensure!(
+            (flexinput_engine::SAMPLE_RATE_HZ_MIN..=flexinput_engine::SAMPLE_RATE_HZ_MAX).contains(&self.sample_rate_hz),
+            "映射计算频率需为 125–8000 Hz"
         );
         Ok(())
     }

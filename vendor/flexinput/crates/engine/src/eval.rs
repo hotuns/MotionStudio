@@ -426,7 +426,54 @@ if snap.module_id == NET_RECV_ID {
     computed
 }
 
+/// Headless rotation-only RWS. The host has no source suppression, bound
+/// turns or calibration wires on this node. Drive the original rate input
+/// and read output zero exactly as a five-output processing.rws node does.
+pub fn rws_rotation_mouse(rotation: Vec2, state: &mut NodeState, params: &HashMap<String, Value>, dt: f32) -> Vec2 {
+    let inputs = [Some(Signal::Vec2(rotation)), None, None];
+    match compute_rws(&inputs, state, params, dt).first() {
+        Some(Some(Signal::Vec2(delta))) => *delta,
+        _ => Vec2::ZERO,
+    }
+}
+
 // ── Main graph tick ───────────────────────────────────────────────────────────
+
+/// Run the same physical-source stage as a graph tick, without evaluating
+/// wires, sinks or display nodes. Keep state and cache private to this graph.
+/// The returned bus is independent of the cached base, so a headless consumer
+/// may mask contacts or derive additional pins without changing the next tick.
+pub fn preprocess_device_sources<S: std::hash::BuildHasher>(
+    graph: &ProcessingGraph,
+    state: &mut HashMap<usize, NodeState>,
+    dev_sigs: &HashMap<(String, String), Signal, S>,
+    dt: f32,
+    out: &mut TickOutput,
+    dev_sigs_owned: &mut BusMap,
+) {
+    {
+        puffin::profile_scope!("preprocess_dev_sigs");
+        if !out.same_input || device_params(graph).preprocessing_has_state {
+            // A snapped digital trigger lets go past its hysteresis and debounce,
+            // so it carries where it stands from tick to tick.
+            let carry = state.entry(MACRO_CARRY_UID).or_default();
+            let snaps = carry.digital_triggers.get_or_insert_with(Default::default);
+            out.dev_base.clear();
+            preprocess_dev_sigs_into(graph, dev_sigs, &mut out.dev_base, snaps, dt);
+        }
+        dev_sigs_owned.clone_from(&out.dev_base);
+    }
+    // Device-level stick rebound filter (opt-in per device.source): on the
+    // calibrated sticks, before anything — the source-block snapshot included —
+    // reads them.
+    {
+        let carry = state.entry(MACRO_CARRY_UID).or_default();
+        let st = carry.stick_rebound.get_or_insert_with(Default::default);
+        filter_stick_rebound(graph, dev_sigs_owned, st, dt);
+    }
+    // Calibrated trackpads: reach, outer deadzone and offset.
+    filter_trackpads(graph, dev_sigs_owned);
+}
 
 /// Evaluate one tick into `out`. The caller owns `out` and is expected to
 /// reuse the same `TickOutput` across ticks — we `.clear()` at the top so
@@ -453,28 +500,7 @@ pub fn eval_graph_tick<S: std::hash::BuildHasher>(
     // values. Avoids the prior leak where AutoMap pulled raw dev_sigs and
     // bypassed the source node's params.
     let mut dev_sigs_owned: BusMap = std::mem::take(&mut out.dev_scratch);
-    {
-        puffin::profile_scope!("preprocess_dev_sigs");
-        if !out.same_input || device_params(graph).preprocessing_has_state {
-            // A snapped digital trigger lets go past its hysteresis and debounce,
-            // so it carries where it stands from tick to tick.
-            let carry = state.entry(MACRO_CARRY_UID).or_default();
-            let snaps = carry.digital_triggers.get_or_insert_with(Default::default);
-            out.dev_base.clear();
-            preprocess_dev_sigs_into(graph, dev_sigs, &mut out.dev_base, snaps, dt);
-        }
-        dev_sigs_owned.clone_from(&out.dev_base);
-    }
-    // Device-level stick rebound filter (opt-in per device.source): on the
-    // calibrated sticks, before anything — the source-block snapshot included —
-    // reads them.
-    {
-        let carry = state.entry(MACRO_CARRY_UID).or_default();
-        let st = carry.stick_rebound.get_or_insert_with(Default::default);
-        filter_stick_rebound(graph, &mut dev_sigs_owned, st, dt);
-    }
-    // Calibrated trackpads: reach, outer deadzone and offset.
-    filter_trackpads(graph, &mut dev_sigs_owned);
+    preprocess_device_sources(graph, state, dev_sigs, dt, out, &mut dev_sigs_owned);
     // Apply the Virtual Menu SOURCE-BLOCK (one tick stale): zero every pointer
     // pin an open menu asked to block last tick, so those analog inputs reach
     // ONLY the menu's navigation — not a mouse mapping, another module, or a

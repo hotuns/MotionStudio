@@ -461,7 +461,7 @@ impl Sink for HidMaestroSink {
         stats.hid_gamepad = self
             .pad_diagnostics
             .as_ref()
-            .map(pad_diagnostics::PadDiagnostics::snapshot);
+            .map(|diagnostics| std::sync::Arc::new(diagnostics.snapshot()));
         stats
     }
     fn mouse_trace(&self) -> Option<Vec<crate::output::MouseTracePoint>> {

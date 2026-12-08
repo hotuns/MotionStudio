@@ -84,6 +84,14 @@
   "请先开始观察或映射": "Start monitoring or mapping first",
   "应用设备校准失败，输出已暂停：{0}": "Could not apply device calibration; output paused: {0}",
   "正在恢复手柄输入，请稍后重新开始转角测量": "Controller input is recovering. Restart angle measurement once it is ready.",
+  "DualSense 反馈队列积压，已停止输出": "Output stopped because the DualSense feedback queue filled up.",
+  "手柄采集队列积压，已停止输出": "Output stopped because the controller input queue filled up.",
+  "单次手柄采集超出输入队列容量": "A single controller poll exceeded the input queue capacity.",
+  "无法创建手柄采集线程": "Could not start the controller capture thread.",
+  "手柄采集初始化超时或中断": "Controller capture initialization timed out or was interrupted.",
+  "手柄采集线程超时或已退出": "The controller capture thread timed out or exited.",
+  "手柄采集线程已退出": "The controller capture thread has stopped.",
+  "手柄采集线程意外退出": "The controller capture thread stopped unexpectedly.",
   "手柄输入积压，当前转角测量已中断，请重新测量": "A controller input backlog interrupted the angle measurement. Measure again.",
   "转角测量需要先保存配置并启用映射输出": "Save the profile and enable mapping output before measuring angles",
   "引擎未运行": "Engine idle",
@@ -98,5 +106,6 @@
   "连接尚未就绪，稍后重试：{0}": "Connection is not ready; retrying shortly: {0}",
   "引擎退出": "Engine exiting",
   "上次隐藏恢复未完成：{0}": "Previous hiding recovery is incomplete: {0}",
-  "输出已暂停：{0}": "Output paused: {0}"
+  "输出已暂停：{0}": "Output paused: {0}",
+  "映射计算频率需为 125–8000 Hz": "Mapping rate must be 125–8000 Hz"
 }

@@ -145,9 +145,9 @@
     {
       "path": "crates/engine/Cargo.toml",
       "upstreamSha256": "8255d81d0f99f3fa433e8a897a928e1accf76a72241411a6fab086747b8b249b",
-      "vendoredSha256": "349e48cb6ccbda9f1ab09b500c2a5463afb907abd309c324e34ef2a469f26539",
+      "vendoredSha256": "63f1daed8a642f6fbbdf5238a6b3b1f76a7d2e3f795dfa52ad9a868a4e1efe5e",
       "modified": true,
-      "patch": "Headless SDK entry/dependencies expose the original HrWaiter and pure curve/filter module; no GUI, provider thread or JSM interpreter."
+      "patch": "Headless SDK entry/dependencies expose the original HrWaiter and pure curve/filter module; no GUI, provider thread or JSM interpreter. Enable workspace serde for the native SampleRateMode settings enum."
     },
     {
       "path": "crates/engine/src/eval/activation.rs",
@@ -166,8 +166,9 @@
     {
       "path": "crates/engine/src/eval/compute.rs",
       "upstreamSha256": "3ed24755ca0c32a1a19fdaee65f94eab6f89833d2e8a7a6ee3255c58f76d1843",
-      "vendoredSha256": "3ed24755ca0c32a1a19fdaee65f94eab6f89833d2e8a7a6ee3255c58f76d1843",
-      "modified": false
+      "vendoredSha256": "afcdb56c2c521d17ae0b1f11dc4ca0deb32269d63c73485ace4f9c83f73f3fc7",
+      "modified": true,
+      "patch": "Extract reusable parameters and the original radial calculation of module.vec_response_curve."
     },
     {
       "path": "crates/engine/src/eval/config.rs",
@@ -430,8 +431,9 @@
     {
       "path": "crates/engine/src/eval.rs",
       "upstreamSha256": "84acf0ba3fdf4917dcb8b2846198c8745e17be073b50c2cef9dc8a2077b771dd",
-      "vendoredSha256": "44ae1b9dd4ef869342229ff01b4b68eebdfb46d5ad34761ff4b91b357e6673fd",
-      "modified": true
+      "vendoredSha256": "9661597a0b8a863cd5961ea6c60840326e5a8aacdfa9c10099dbe27462225508",
+      "modified": true,
+      "patch": "Share native device preprocessing with headless physical sources that need no identity sink. Expose the original RWS rotation input and mouse displacement to fixed headless patches."
     },
     {
       "path": "crates/engine/src/graph.rs",
@@ -467,8 +469,9 @@
     {
       "path": "crates/engine/src/thread.rs",
       "upstreamSha256": "50125c37d272736aa9493d3d4e771463be4412a6de283b344198404e52bc3a4d",
-      "vendoredSha256": "50125c37d272736aa9493d3d4e771463be4412a6de283b344198404e52bc3a4d",
-      "modified": false
+      "vendoredSha256": "a299f93a842ee2b8fa5cff465ccc427a6daba0a0f0db68fa78686512cd64ed27",
+      "modified": true,
+      "patch": "Include the extracted EngineSync implementation shared with the headless entry. Include the shared TickClock extraction with the original timing and phase logic."
     },
     {
       "path": "crates/engine/src/thread_priority.rs",
@@ -478,10 +481,10 @@
     },
     {
       "path": "crates/engine/src/headless.rs",
-      "vendoredSha256": "bd7e1f4d7b9d9d503e9c4dea61ccead1f0c1d13782f2e00cd7826bcf21fc9ad8",
+      "vendoredSha256": "9521a9f220b4e12296b4ff94132ffa8aa8de76b2c43343f868cc0801bf6c43f5",
       "added": true,
       "modified": true,
-      "patch": "Headless SDK entry/dependencies expose the original HrWaiter and pure curve/filter module; no GUI, provider thread or JSM interpreter.",
+      "patch": "Headless SDK entry/dependencies expose the original HrWaiter and pure curve/filter module; no GUI, provider thread or JSM interpreter. Expose the shared EngineSync and a headless wait_input wrapper for the original kick wait. Expose shared TickClock, processing tick helpers, engine fences, sample rate modes and the bounded I/O wait.",
       "notes": "Re-export the original curve implementation from the now-compiled JSM module."
     },
     {
@@ -774,10 +777,10 @@
     {
       "path": "crates/devices/src/gilrs_backend.rs",
       "upstreamSha256": "733c08a33194b2b09209e0d971412da3c5c1d6ae9f00e92696aaebd68324b7a3",
-      "vendoredSha256": "4c85ecd69cfc9c5843d2e4cf3d04784f3c65252dc67a7693a374d4399e6b7684",
+      "vendoredSha256": "a4356ec7b5a17f7c8555a1e912af10e980be8b242470ffccbb9c3e785699bcd5",
       "upstreamGitBlob": "b7944d679191d4bedbd495d87718c5db5e04344a",
       "modified": true,
-      "patch": "Studio headless provider: remove audio/network/radio startup dependencies; add timestamped event seam before aggregation, selected-device sensor lifecycle, shared SDL linkage and safe test gates. Native parsers remain available but the live provider is SDL."
+      "patch": "Studio headless provider: remove audio/network/radio startup dependencies; add timestamped event seam before aggregation, selected-device sensor lifecycle, shared SDL linkage and safe test gates. Native parsers remain available but the live provider is SDL. Expose guarded native XInput live reads and background slot discovery. Share the existing stick-sign predicate with the SDL correlation adapter."
     },
     {
       "path": "crates/devices/src/gyro.rs",
@@ -789,10 +792,10 @@
     },
     {
       "path": "crates/devices/src/headless.rs",
-      "vendoredSha256": "a737f0ce2e48ae8b5a3ddb79d0ba35509b9df569603c2acf10dabfbe62d577fa",
+      "vendoredSha256": "db479a1ca4f5a84c58819d52e6b42956e7195ff053ee344accebc55e99dddcc0",
       "added": true,
       "modified": true,
-      "patch": "Studio headless API/build entry or raw timestamped event extension over the original SdlBackend; no alternative device protocol parser."
+      "patch": "Studio headless API/build entry or raw timestamped event extension over the original SdlBackend; no alternative device protocol parser. Expose the native OwnThread worker bootstrap for raw event sessions."
     },
     {
       "path": "crates/devices/src/identification.rs",
@@ -818,10 +821,10 @@
     },
     {
       "path": "crates/devices/src/raw.rs",
-      "vendoredSha256": "f9386397380a10352aa73bf20fb1a4cf37fe46ed2de901183a57ae13ef699a55",
+      "vendoredSha256": "da3c00daa304907c94af173aadb9303a9619e468015b9f2690388ca249ebd087",
       "added": true,
       "modified": true,
-      "patch": "Timestamped SDL touch down/motion/up DTOs added to the existing selected-device FIFO; gyro sample/order/overflow contracts unchanged. RawDevice carries the optional Windows container ID during discovery."
+      "patch": "Timestamped SDL touch down/motion/up DTOs added to the existing selected-device FIFO; gyro sample/order/overflow contracts unchanged. RawDevice carries the optional Windows container ID during discovery. Exchange the timestamped FIFO under a single lock and preserve the sticky overflow guard."
     },
     {
       "path": "crates/devices/src/raw_hid.rs",
@@ -841,10 +844,10 @@
     },
     {
       "path": "crates/devices/src/sdl_raw.rs",
-      "vendoredSha256": "d6b3bdc07234aaa8b80508df3d62d4bf7206533fdfd42b03b322b5bf21dd0063",
+      "vendoredSha256": "5555a6d82e1fb1271e40f3b7fd2a16be1144e944fe0869868fe5126bb5ac84d0",
       "added": true,
       "modified": true,
-      "patch": "Expose original DeviceBackend::send and LedOut::due on the selected OpenPad; cancellation drops pending colors. Surface capabilities and reuse original read_touchpad_fingers for snapshots. No sampled input poll or extra handles. Expose FIFO dequeue separately from the existing SDL update for the I/O deadline loop. Read the pinned SDL container ID property from the existing discovery handle. Stage paired event rumble with shared signal conversion for a single SDL write."
+      "patch": "Expose original DeviceBackend::send and LedOut::due on the selected OpenPad; cancellation drops pending colors. Surface capabilities and reuse original read_touchpad_fingers for snapshots. No sampled input poll or extra handles. Expose FIFO dequeue separately from the existing SDL update for the I/O deadline loop. Read the pinned SDL container ID property from the existing discovery handle. Stage paired event rumble with shared signal conversion for a single SDL write. Time update, flush and IMU watchdog stages of the existing event pump. Expose batch exchange for the selected SDL raw FIFO."
     },
     {
       "path": "crates/devices/src/spike.rs",
@@ -944,11 +947,11 @@
     },
     {
       "path": "crates/virtual/src/io_schedule.rs",
-      "vendoredSha256": "eba46eec1d8dd355cd76bf8ed907bcad83903578e779e379d57ac7dac1e2f5b8",
+      "vendoredSha256": "997d31c1695773507ecba01d1b446032c0ac063720bb9dbf72f51fbe70e75feb",
       "added": true,
       "modified": true,
       "derivedFrom": "crates/ui/src/app/threads.rs::start_io_thread at c69f53ad3bca4ed34ef5f2d63509addaa7c767be",
-      "patch": "Extract native I/O priority and absolute poll/output deadlines, adaptive lead, late dispatch and high-resolution wake selection for the headless runtime."
+      "patch": "Extract native I/O priority and absolute poll/output deadlines, adaptive lead, late dispatch and high-resolution wake selection for the headless runtime. Support independent SDL capture and output-only deadlines with the existing slack and display timing."
     },
     {
       "path": "crates/virtual/src/display_clock.rs",
@@ -1151,6 +1154,37 @@
       "upstreamGitBlob": "e26c0fda217a47978a23bb71ef3fca444a32935d",
       "vendoredSha256": "f132c367ac91041c1ee68132e0f4df3698089e25f0a8a182a6ebbcbf6b4b9216",
       "modified": false
+    },
+    {
+      "path": "crates/devices/src/own_thread.rs",
+      "upstreamSha256": "f48fb058c9a53fab93317f74d9eeb6280425eb97d2fd6712894a7c786d2175d7",
+      "vendoredSha256": "5d23c3b28243bfb8d44342fe4740e27b8d4a593610e792f591637ad015f32b34",
+      "modified": true,
+      "patch": "Factor the native worker launch, priority and job channel into spawn_worker for both OwnThread and timestamped input sessions."
+    },
+    {
+      "path": "crates/engine/src/engine_sync.rs",
+      "added": true,
+      "derivedFrom": "crates/engine/src/thread.rs::EngineSync at c69f53ad3bca4ed34ef5f2d63509addaa7c767be",
+      "vendoredSha256": "8bda915b5bae34ce10bd079614b8f8ce8e1cf8d9f69b222b38031334cc66963e",
+      "modified": true,
+      "patch": "Share the original EngineSync and its native event lifetime across the full and headless entries."
+    },
+    {
+      "path": "crates/engine/src/tick_clock.rs",
+      "added": true,
+      "derivedFrom": "crates/engine/src/thread.rs::TickClock at c69f53ad3bca4ed34ef5f2d63509addaa7c767be",
+      "vendoredSha256": "9200435f859a0c425704cf3c10851d418abef782d7be25ddc0221fa4dc0294b7",
+      "modified": true,
+      "patch": "Share the original TickClock with public headless visibility."
+    },
+    {
+      "path": "crates/engine/src/headless_schedule.rs",
+      "added": true,
+      "derivedFrom": "crates/engine/src/thread.rs::spawn_processing_thread, crates/ui/src/app/threads.rs::spawn_io_thread and crates/ui/src/settings.rs::SampleRateMode at c69f53ad3bca4ed34ef5f2d63509addaa7c767be",
+      "vendoredSha256": "e670725f6c66dfa59b0e2808b9568c2c8861e5304d1e3f2e8147304b029be12f",
+      "modified": true,
+      "patch": "Expose native priority, engine kick and consumption, fixed step limits, sample settings and I/O wait backoff for the typed event host."
     }
   ],
   "port": "Motion Studio headless adapter with native SDL raw events, physical-source processing, optional JSM aim/Flick evaluation and native gamepad devices. Studio owns the editable configuration, bindings and output lifecycle."

@@ -1,0 +1,769 @@
+//! SDL handles and all device I/O live on FlexInput's input worker.
+//! Only completed, timestamped polls cross into the mapping/output loop.
+use anyhow::{anyhow, ensure, Context, Result};
+use motion_core::{
+    dualsense_relay::Effect,
+    engine::InputEvent,
+    feedback::FeedbackPlan,
+    haptics::transport::Factory,
+    sdl::{spawn_worker, Device, Sdl},
+    timing::{io_schedule::IoSchedule, EngineSync, HrWaiter, MAX_EVENT_AGE_NS},
+};
+use smallvec::SmallVec;
+use std::{
+    collections::VecDeque,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex, TryLockError,
+    },
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+// FlexInput's own raw FIFO holds 4096 events. Also bound empty timer polls
+// (at 4 kHz the stale-input guard fires before 512 polls can accumulate).
+const MAX_EVENTS: usize = 4096;
+const MAX_POLLS: usize = 512;
+// Only discovery and explicit setup wait for a device reply.
+const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) type Samples = SmallVec<[InputEvent; 8]>;
+type Job = Box<dyn FnOnce(&mut Worker) -> Result<()> + Send>;
+
+pub(super) struct Batch {
+    pub native: super::native_xinput::Read,
+    pub watermark: u64,
+    pub completed: Instant,
+    pub stages: [Duration; 3],
+    pub events: Samples,
+    pub baseline: Option<Vec<InputEvent>>,
+    pub peak: usize,
+}
+
+#[derive(Default)]
+struct Queue {
+    polls: VecDeque<Batch>,
+    events: usize,
+    error: Option<anyhow::Error>,
+}
+
+impl Queue {
+    fn push(&mut self, mut batch: Batch) -> Result<()> {
+        ensure!(
+            self.events + batch.events.len() <= MAX_EVENTS && self.polls.len() < MAX_POLLS,
+            "手柄采集队列积压，已停止输出"
+        );
+        self.events += batch.events.len();
+        batch.peak = self.events;
+        self.polls.push_back(batch);
+        Ok(())
+    }
+
+    fn pop(&mut self) -> Option<Batch> {
+        let batch = self.polls.pop_front()?;
+        self.events -= batch.events.len();
+        Some(batch)
+    }
+
+    fn discard(&mut self) {
+        self.polls.clear();
+        self.events = 0;
+    }
+}
+
+// A delayed SDL call must neither stall output nor accumulate old motor
+// commands. Preserve stop-before-start ordering and independent light updates.
+#[derive(Default)]
+struct Feedback {
+    stop: bool,
+    plan: Option<FeedbackPlan>,
+    effects: SmallVec<[Effect; 2]>,
+}
+
+impl Feedback {
+    fn merge(&mut self, plan: FeedbackPlan) {
+        let pending = self.plan.get_or_insert_with(FeedbackPlan::default);
+        if plan.clear_lightbar {
+            pending.clear_lightbar = true;
+            pending.lightbar = None;
+        }
+        pending.lightbar = plan.lightbar.or(pending.lightbar);
+        pending.rumble = plan.rumble.or(pending.rumble);
+    }
+}
+
+// During live output the native I/O schedule is the single polling clock.
+// A late SDL owner coalesces wake requests, never the raw events it drains.
+#[derive(Clone)]
+pub(super) struct PollDriver {
+    kick: Arc<EngineSync>,
+    enabled: Arc<AtomicBool>,
+}
+impl PollDriver {
+    pub fn set(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Release);
+        self.request();
+    }
+    pub fn request(&self) { self.kick.input_published(); }
+}
+
+struct Shared {
+    driver: PollDriver,
+    ready: Arc<EngineSync>,
+    queue: Mutex<Queue>,
+    feedback: Mutex<Feedback>,
+    feedback_pending: AtomicBool,
+    resync: AtomicBool,
+    connected: AtomicBool,
+    pending: AtomicBool,
+    failed: AtomicBool,
+    stopping: AtomicBool,
+}
+
+impl Shared {
+    fn new(ready: Arc<EngineSync>) -> Self {
+        Self {
+            ready,
+            driver: PollDriver { kick: EngineSync::new(), enabled: Arc::new(AtomicBool::new(false)) },
+            queue: Mutex::new(Queue {
+                polls: VecDeque::with_capacity(MAX_POLLS),
+                ..Default::default()
+            }),
+            feedback: Mutex::default(),
+            feedback_pending: AtomicBool::new(false),
+            resync: AtomicBool::new(false),
+            connected: AtomicBool::new(false),
+            pending: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
+        }
+    }
+
+    fn disconnect(&self) {
+        self.connected.store(false, Ordering::Release);
+        self.ready.input_published();
+    }
+
+    fn pop(&self) -> Option<Batch> {
+        // Never wait on the device thread, even if it was descheduled
+        // between pushing a batch and releasing the queue lock.
+        let mut queue = match self.queue.try_lock() {
+            Ok(queue) => queue,
+            Err(TryLockError::WouldBlock) => return None,
+            Err(TryLockError::Poisoned(error)) => error.into_inner(),
+        };
+        let batch = queue.pop();
+        self.pending
+            .store(!queue.polls.is_empty(), Ordering::Release);
+        batch
+    }
+}
+
+struct Worker {
+    xinput: super::native_xinput::XInput,
+    sdl: Sdl,
+    shared: Arc<Shared>,
+    interval: Option<Duration>,
+    schedule: IoSchedule,
+    native_active: bool,
+}
+
+impl Worker {
+    fn start(&mut self, sensors: bool, gyro: bool, hz: u32) -> Result<Vec<InputEvent>> {
+        self.interval = None;
+        let result = self.sdl.set_sensors(sensors, gyro);
+        if !self.sdl.is_connected() {
+            self.shared.disconnect();
+            return Ok(Vec::new());
+        }
+        result?;
+        self.sdl.poll_events()?;
+        for event in self.sdl.drain_events()? {
+            if matches!(event, InputEvent::Disconnected { .. }) {
+                self.shared.disconnect();
+                return Ok(Vec::new());
+            }
+        }
+        if !self.sdl.is_connected() {
+            self.shared.disconnect();
+            return Ok(Vec::new());
+        }
+        // One owner establishes the snapshot boundary before a new poll can
+        // start. Old profile events cannot cross into the new session.
+        let baseline = self.sdl.snapshot();
+        self.xinput.seed(&baseline);
+        let mut queue = self.shared.queue.lock().unwrap();
+        queue.discard();
+        self.shared.resync.store(false, Ordering::Release);
+        self.shared.pending.store(false, Ordering::Release);
+        self.schedule = IoSchedule::new(Instant::now());
+        self.interval = Some(Duration::from_nanos(1_000_000_000 / u64::from(hz)));
+        Ok(baseline)
+    }
+
+    fn capture(&mut self) -> Result<()> {
+        let fresh_baseline = self.shared.resync.load(Ordering::Acquire);
+        let watermark = Sdl::now_ns();
+        let stages = self.sdl.poll_timed()?;
+        let mut events = Samples::new();
+        for event in self.sdl.drain_events()? {
+            if matches!(event, InputEvent::Disconnected { .. }) {
+                self.interval = None;
+                self.shared.disconnect();
+                return Ok(());
+            }
+            ensure!(events.len() < MAX_EVENTS, "单次手柄采集超出输入队列容量");
+            events.push(event);
+        }
+        if !self.sdl.is_connected() {
+            self.interval = None;
+            self.shared.disconnect();
+            return Ok(());
+        }
+        // Never recover from the poll that stalled. The next poll, including
+        // its snapshot, must itself be fresh. No SDL call holds a queue lock.
+        let timely = || Sdl::now_ns().saturating_sub(watermark) <= MAX_EVENT_AGE_NS;
+        let baseline = (fresh_baseline && timely())
+            .then(|| self.sdl.snapshot())
+            .filter(|_| timely());
+        let native = if let Some(seed) = &baseline {
+            self.xinput.seed(seed);
+            Default::default()
+        } else {
+            self.xinput.poll(&mut events, Sdl::now_ns)
+        };
+        let mut queue = self.shared.queue.lock().unwrap();
+        if baseline.is_some() {
+            events.clear();
+            self.shared.resync.store(false, Ordering::Release);
+        }
+        queue.push(Batch {
+            native,
+            watermark,
+            completed: Instant::now(),
+            stages,
+            events,
+            baseline,
+            peak: 0,
+        })?;
+        self.shared.pending.store(true, Ordering::Release);
+        drop(queue);
+        self.shared.ready.input_published();
+        Ok(())
+    }
+
+    fn feedback(&mut self) -> Result<()> {
+        if self.shared.stopping.load(Ordering::Acquire)
+            || !self.shared.connected.load(Ordering::Acquire)
+        {
+            return Ok(());
+        }
+        if !self.shared.feedback_pending.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let pending = {
+            let mut feedback = self.shared.feedback.lock().unwrap();
+            self.shared.feedback_pending.store(false, Ordering::Release);
+            std::mem::take(&mut *feedback)
+        };
+        for effect in pending.effects {
+            self.sdl.send_dualsense_effect(&effect.report)?;
+            self.native_active = effect.active;
+        }
+        if pending.stop {
+            self.sdl.stop_feedback();
+        }
+        if let Some(plan) = pending.plan {
+            self.sdl.feedback(&plan);
+        }
+        Ok(())
+    }
+
+    fn run(&mut self, jobs: mpsc::Receiver<Job>) -> Result<()> {
+        let waiter = HrWaiter::new();
+        let mut served = 0;
+        while !self.shared.stopping.load(Ordering::Acquire) {
+            if self.interval.is_none() {
+                let Ok(job) = jobs.recv() else { break };
+                job(self)?;
+                continue;
+            }
+            while let Ok(job) = jobs.try_recv() {
+                job(self)?;
+            }
+            let Some(interval) = self.interval else {
+                continue;
+            };
+            let driver = &self.shared.driver;
+            if driver.enabled.load(Ordering::Acquire) {
+                let request = driver.kick.published_frame();
+                if served == request {
+                    driver.kick.wait_input(Duration::from_millis(5), &waiter);
+                } else {
+                    served = request;
+                    self.capture()?;
+                    self.feedback()?;
+                }
+                continue;
+            }
+            let now = Instant::now();
+            // Reuse the native absolute-deadline and late-poll policy. Both
+            // slots use the capture interval. No device output runs here.
+            let pass = self
+                .schedule
+                .begin(now, interval, interval, None, Duration::ZERO);
+            if pass.input_due {
+                self.capture()?;
+                self.feedback()?;
+            }
+            let wake = self.schedule.finish(pass, Instant::now(), None);
+            waiter.wait(wake.saturating_duration_since(Instant::now()));
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Capture {
+    jobs: Option<mpsc::Sender<Job>>,
+    worker: Option<JoinHandle<()>>,
+    closed: mpsc::Receiver<()>,
+    shared: Arc<Shared>,
+    pub current: smallvec::IntoIter<[InputEvent; 8]>,
+    last_poll: Instant,
+    #[cfg(test)]
+    mock_clock: Option<u64>,
+}
+
+impl Capture {
+    pub fn load(path: &Path, ready: Arc<EngineSync>) -> Result<Self> {
+        let path = path.to_owned();
+        let shared = Arc::new(Shared::new(ready));
+        let owner = Arc::clone(&shared);
+        let (init, result) = mpsc::sync_channel(1);
+        let (exited, closed) = mpsc::channel();
+        let (jobs, worker) = spawn_worker(
+            "SDL",
+            |_| {},
+            move |jobs| {
+                // Disconnect only after the worker and all its SDL handles drop.
+                let _exited = exited;
+                let sdl = match Sdl::load(&path) {
+                    Ok(sdl) => sdl,
+                    Err(error) => {
+                        let _ = init.send(Err(error));
+                        return;
+                    }
+                };
+                let mut worker = Worker {
+                    sdl,
+                    shared: owner.clone(),
+                    interval: None,
+                    schedule: IoSchedule::new(Instant::now()),
+                    native_active: false,
+                    xinput: Default::default(),
+                };
+                if init.send(Ok(())).is_err() {
+                    return;
+                }
+                if let Err(error) = worker.run(jobs) {
+                    owner.queue.lock().unwrap().error = Some(error);
+                    owner.failed.store(true, Ordering::Release);
+                    owner.ready.input_published();
+                }
+                if owner.connected.load(Ordering::Acquire) {
+                    if worker.native_active {
+                        let _ = worker.sdl.send_dualsense_effect(&Effect::reset().report);
+                    }
+                    // Do not replay queued nonzero rumble after a fault or teardown.
+                    let pending = std::mem::take(&mut *owner.feedback.lock().unwrap());
+                    if pending.stop
+                        || pending
+                            .plan
+                            .as_ref()
+                            .is_some_and(|plan| plan.rumble.is_some())
+                    {
+                        worker.sdl.stop_feedback();
+                    } else if pending.plan.is_some_and(|plan| plan.clear_lightbar) {
+                        worker.sdl.feedback(&FeedbackPlan {
+                            clear_lightbar: true,
+                            ..Default::default()
+                        });
+                    }
+                }
+            },
+        );
+        let worker = worker.context("无法创建手柄采集线程")?;
+        result
+            .recv_timeout(SETUP_TIMEOUT)
+            .context("手柄采集初始化超时或中断")??;
+        Ok(Self {
+            jobs: Some(jobs),
+            worker: Some(worker),
+            closed,
+            shared,
+            current: Samples::new().into_iter(),
+            last_poll: Instant::now(),
+            #[cfg(test)]
+            mock_clock: None,
+        })
+    }
+
+    // Request/reply is for discovery and explicit setup only. Live input,
+    // feedback, output deadlines and F12 never wait for a worker reply.
+    fn call<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Worker) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.post(move |worker| {
+            let _ = tx.send(f(worker));
+            Ok(())
+        })?;
+        rx.recv_timeout(SETUP_TIMEOUT)
+            .context("手柄采集线程超时或已退出")?
+    }
+
+    fn post(&self, f: impl FnOnce(&mut Worker) -> Result<()> + Send + 'static) -> Result<()> {
+        self.jobs
+            .as_ref()
+            .unwrap()
+            .send(Box::new(f))
+            .map_err(|_| anyhow!("手柄采集线程已退出"))
+    }
+
+    pub fn driver(&self) -> PollDriver { self.shared.driver.clone() }
+
+    pub fn devices(&self) -> Result<Vec<Device>> {
+        self.call(|worker| worker.sdl.devices())
+    }
+
+    pub fn select(&self, id: u32, gyro: bool, sensors: bool) -> Result<Device> {
+        self.call(move |worker| {
+            let device = worker.sdl.select(id, gyro, sensors)?;
+            worker.xinput = super::native_xinput::XInput::select(&device);
+            worker.shared.connected.store(true, Ordering::Release);
+            Ok(device)
+        })
+    }
+
+    pub fn pause(&mut self) -> Result<()> {
+        self.current = Samples::new().into_iter();
+        self.post(|worker| {
+            worker.interval = None;
+            worker.feedback()?;
+            Ok(())
+        })
+    }
+
+    pub fn start(&mut self, sensors: bool, gyro: bool, hz: u32) -> Result<Vec<InputEvent>> {
+        let snapshot = self.call(move |worker| worker.start(sensors, gyro, hz))?;
+        self.current = Samples::new().into_iter();
+        self.last_poll = Instant::now();
+        Ok(snapshot)
+    }
+
+    pub fn set_sensors(&self, enabled: bool, gyro: bool) -> Result<()> {
+        self.post(move |worker| worker.sdl.set_sensors(enabled, gyro))
+    }
+
+    pub fn haptic_factory(&self, device: &Device) -> Result<Factory> {
+        let device = device.clone();
+        self.call(move |worker| {
+            worker.feedback()?;
+            worker.sdl.haptic_factory(&device)
+        })
+    }
+
+    pub fn feedback(&self, plan: FeedbackPlan) {
+        let mut pending = self.shared.feedback.lock().unwrap();
+        pending.merge(plan);
+        self.shared.feedback_pending.store(true, Ordering::Release);
+    }
+
+    pub fn stop_feedback(&self) {
+        let mut pending = self.shared.feedback.lock().unwrap();
+        pending.stop = true;
+        pending.plan = None;
+        self.shared.feedback_pending.store(true, Ordering::Release);
+    }
+
+    pub fn effect_writer(&self) -> impl Fn(Effect) -> Result<()> + 'static {
+        let shared = Arc::clone(&self.shared);
+        move |effect| {
+            let mut pending = shared.feedback.lock().unwrap();
+            // Native reports are incremental. Preserve ordered trigger, grip
+            // and speaker changes. A release supersedes unplayed active data.
+            if !effect.active && pending.effects.iter().any(|e| e.active) {
+                // A superseded report may itself have contained a trigger-off
+                // transition. Reset both sides before applying the release.
+                pending.effects.clear();
+                pending.effects.push(Effect::reset());
+            }
+            ensure!(
+                pending.effects.len() < 256,
+                "DualSense 反馈队列积压，已停止输出"
+            );
+            pending.effects.push(effect);
+            shared.feedback_pending.store(true, Ordering::Release);
+            Ok(())
+        }
+    }
+
+    pub fn now_ns(&self) -> u64 {
+        #[cfg(test)]
+        if let Some(now) = self.mock_clock {
+            return now;
+        }
+        Sdl::now_ns()
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.shared.connected.load(Ordering::Acquire)
+    }
+
+    pub fn pending(&self) -> bool {
+        self.shared.pending.load(Ordering::Acquire)
+    }
+
+    pub fn check(&self) -> Result<()> {
+        if self.shared.failed.load(Ordering::Acquire) {
+            if let Some(error) = self.shared.queue.lock().unwrap().error.take() {
+                return Err(error);
+            }
+        }
+        ensure!(
+            !self.worker.as_ref().is_some_and(JoinHandle::is_finished),
+            "手柄采集线程意外退出"
+        );
+        Ok(())
+    }
+
+    pub fn next(&mut self) -> Option<Batch> {
+        let mut batch = self.shared.pop()?;
+        self.last_poll = batch.completed;
+        self.current = std::mem::take(&mut batch.events).into_iter();
+        Some(batch)
+    }
+
+    pub fn overdue(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.last_poll) > Duration::from_nanos(MAX_EVENT_AGE_NS)
+    }
+
+    pub fn request_baseline(&mut self) {
+        self.current = Samples::new().into_iter();
+        let mut queue = self.shared.queue.lock().unwrap();
+        queue.discard();
+        self.shared.pending.store(false, Ordering::Release);
+        self.shared.resync.store(true, Ordering::Release);
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        let Some(worker) = self.worker.take() else {
+            return;
+        };
+        self.shared.stopping.store(true, Ordering::Release);
+        self.jobs.take();
+        // Bound teardown even if a driver is wedged. FlexInput retains its
+        // exclusive SDL claim until the owner has actually released the DLL.
+        if matches!(
+            self.closed.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ) {
+            let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(test)]
+impl Capture {
+    // Deterministic producer with no controller, SDL DLL or OS input.
+    pub(super) fn simulated(now: Instant) -> Self {
+        let shared = Arc::new(Shared::new(EngineSync::new()));
+        shared.connected.store(true, Ordering::Release);
+        Self {
+            jobs: None,
+            worker: None,
+            closed: mpsc::channel().1,
+            shared,
+            current: Samples::new().into_iter(),
+            last_poll: now,
+            mock_clock: Some(1),
+        }
+    }
+
+    pub(super) fn simulate_poll(&self, events: &[InputEvent], baseline: Option<Vec<InputEvent>>) {
+        let mut queue = self.shared.queue.lock().unwrap();
+        if baseline.is_some() {
+            assert!(self.shared.resync.load(Ordering::Acquire));
+            self.shared.resync.store(false, Ordering::Release);
+        }
+        queue
+            .push(Batch {
+                native: Default::default(),
+                watermark: self.now_ns(),
+                completed: Instant::now(),
+                stages: [Duration::ZERO; 3],
+                events: events.iter().cloned().collect(),
+                baseline,
+                peak: 0,
+            })
+            .unwrap();
+        self.shared.pending.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use motion_core::timing::SampleTime;
+
+    fn batch(watermark: u64, events: Samples) -> Batch {
+        Batch {
+            native: Default::default(),
+            watermark,
+            completed: Instant::now(),
+            stages: [Duration::ZERO; 3],
+            events,
+            baseline: None,
+            peak: 0,
+        }
+    }
+
+    #[test]
+    fn polls_keep_all_button_edges_both_gyro_clocks_and_empty_watermarks() {
+        let mut queue = Queue::default();
+        let time = SampleTime {
+            host_ns: 200,
+            sensor_ns: 140,
+        };
+        let button = |down| InputEvent::Button {
+            time,
+            index: 1,
+            down,
+        };
+        let gyro = |stamp| InputEvent::Gyro {
+            time: SampleTime {
+                host_ns: 200,
+                sensor_ns: stamp,
+            },
+            value: [0.1, 0.2, 0.3],
+        };
+        queue
+            .push(batch(
+                199,
+                [
+                    button(true),
+                    gyro(141),
+                    button(false),
+                    gyro(142),
+                    button(true),
+                ]
+                .into_iter()
+                .collect(),
+            ))
+            .unwrap();
+        queue.push(batch(201, Samples::new())).unwrap();
+        let poll = queue.pop().unwrap();
+        assert_eq!(poll.peak, 5);
+        let mut events = poll.events.into_iter();
+        for (down, stamp) in [(true, 141), (false, 142)] {
+            assert!(
+                matches!(events.next(), Some(InputEvent::Button { index: 1, down: value, .. }) if value == down)
+            );
+            assert!(
+                matches!(events.next(), Some(InputEvent::Gyro { time, .. }) if time.host_ns == 200 && time.sensor_ns == stamp)
+            );
+        }
+        assert!(matches!(
+            events.next(),
+            Some(InputEvent::Button {
+                index: 1,
+                down: true,
+                ..
+            })
+        ));
+        assert_eq!(queue.pop().unwrap().watermark, 201);
+        assert_eq!(queue.events, 0);
+        assert!(queue.pop().is_none());
+    }
+
+    #[test]
+    fn backlog_limits_fail_without_overwriting_earlier_edges() {
+        let mut queue = Queue::default();
+        let button = || InputEvent::Button {
+            time: SampleTime {
+                host_ns: 1,
+                sensor_ns: 0,
+            },
+            index: 1,
+            down: true,
+        };
+        queue
+            .push(batch(1, (0..MAX_EVENTS).map(|_| button()).collect()))
+            .unwrap();
+        assert!(queue
+            .push(batch(2, [button()].into_iter().collect()))
+            .is_err());
+        assert_eq!(queue.pop().unwrap().events.len(), MAX_EVENTS);
+        for i in 0..MAX_POLLS {
+            queue.push(batch(i as u64, Samples::new())).unwrap();
+        }
+        assert!(queue.push(batch(5000, Samples::new())).is_err());
+        queue.discard();
+        assert!(queue.pop().is_none());
+        assert_eq!(queue.events, 0);
+    }
+
+    #[test]
+    fn native_feedback_keeps_order_and_discards_old_commands_on_release() {
+        let capture = Capture::simulated(Instant::now());
+        let submit = capture.effect_writer();
+        for byte in [10, 20] {
+            submit(Effect {
+                report: [byte; 47],
+                active: true,
+            })
+            .unwrap();
+        }
+        {
+            let feedback = capture.shared.feedback.lock().unwrap();
+            assert_eq!(
+                feedback
+                    .effects
+                    .iter()
+                    .map(|e| e.report[2])
+                    .collect::<Vec<_>>(),
+                [10, 20]
+            );
+        }
+        submit(Effect::reset()).unwrap();
+        let pending = capture.shared.feedback.lock().unwrap();
+        assert!(!pending.effects.is_empty());
+        assert!(pending.effects.iter().all(|e| !e.active));
+    }
+
+    #[test]
+    fn pending_feedback_coalesces_independent_updates_after_a_stop() {
+        let capture = Capture::simulated(Instant::now());
+        capture.feedback(FeedbackPlan {
+            rumble: Some([1.; 2]),
+            ..Default::default()
+        });
+        capture.stop_feedback();
+        capture.feedback(FeedbackPlan {
+            lightbar: Some([0.5; 3]),
+            ..Default::default()
+        });
+        capture.feedback(FeedbackPlan {
+            rumble: Some([0.2; 2]),
+            ..Default::default()
+        });
+        let pending = capture.shared.feedback.lock().unwrap();
+        assert!(pending.stop);
+        let plan = pending.plan.as_ref().unwrap();
+        assert_eq!(plan.lightbar, Some([0.5; 3]));
+        assert_eq!(plan.rumble, Some([0.2; 2]));
+    }
+}

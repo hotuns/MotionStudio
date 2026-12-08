@@ -32,7 +32,7 @@ export default function DevicePage({ snapshot, devicePath, device, active, busy,
     if (!('__TAURI_INTERNALS__' in window)) return;
     let disposed = false;
     const subscription = listen<Status>('engine-status', ({ payload }) => {
-      if (!disposed) setSample({ status: payload, received: performance.now(), restartCount });
+      if (!disposed && !document.hidden) setSample({ status: payload, received: performance.now(), restartCount });
     });
     // Snapshot polling also covers engines that stop publishing or a missing event bridge.
     void subscription.catch(() => {});
@@ -127,6 +127,28 @@ export default function DevicePage({ snapshot, devicePath, device, active, busy,
           {stats?.queue_max_us != null && <div><dt>事件等待峰值</dt><dd>{stats.queue_max_us} μs</dd></div>}
           {stats?.gyro_host_gap_max_us != null && <div><dt>陀螺仪到达间隔峰值</dt><dd>{stats.gyro_host_gap_max_us} μs</dd></div>}
           {stats?.sdl_poll_max_us != null && <div><dt>SDL 轮询耗时峰值</dt><dd>{stats.sdl_poll_max_us} μs</dd></div>}
+          {stats?.capture && <>
+            <div><dt>摇杆输入后端</dt><dd>{stats.capture.xinput_slot == null ? 'SDL' : 'XInput #' + (stats.capture.xinput_slot + 1)}</dd></div>
+            {!!stats.capture.xinput_packets && <>
+              <div><dt>XInput 变化包数</dt><dd>{stats.capture.xinput_packets}</dd></div>
+              <div><dt>回退到 SDL 次数</dt><dd>{stats.capture.xinput_fallbacks ?? 0}</dd></div>
+              <div><dt>XInput 读取耗时峰值</dt><dd>{stats.capture.xinput_read_max_us ?? 0} μs</dd></div>
+            </>}
+            <div><dt>界面状态生成耗时峰值</dt><dd>{stats.capture.status_build_max_us ?? 0} μs</dd></div>
+            {!!stats.capture.mapping_hz && <>
+              <div><dt>映射计算频率</dt><dd>{stats.capture.mapping_hz} Hz</dd></div>
+              <div><dt>跳过的计算步数</dt><dd>{stats.capture.mapping_skipped_ticks ?? 0}</dd></div>
+              <div><dt>等待映射超时次数</dt><dd>{stats.capture.output_wait_misses ?? 0}</dd></div>
+              <div><dt>映射到输出等待峰值</dt><dd>{stats.capture.output_handoff_max_us ?? 0} μs</dd></div>
+              <div><dt>长间隔中与界面状态生成重叠</dt><dd>{stats.capture.long_intervals_with_status ?? 0} / {stats.output_long_intervals ?? 0}</dd></div>
+              <div><dt>长间隔中包含输出快照</dt><dd>{stats.capture.long_intervals_with_writer_snapshot ?? 0} / {stats.output_long_intervals ?? 0}</dd></div>
+              <div><dt>输出快照耗时峰值</dt><dd>{stats.capture.writer_snapshot_max_us ?? 0} μs</dd></div>
+            </>}
+            <div><dt>采集到映射等待峰值</dt><dd>{stats.capture.handoff_max_us} μs</dd></div>
+            <div><dt>待映射事件数峰值</dt><dd>{stats.capture.queue_peak_events}</dd></div>
+            <div><dt>采集超时次数</dt><dd>{stats.capture.poll_timeouts}</dd></div>
+            <div><dt>输入重新同步次数</dt><dd>{stats.capture.stale_resyncs}</dd></div>
+          </>}
           {status?.output_gamepad && stats?.feedback_tick_max_us != null && <div><dt>反馈处理耗时峰值</dt><dd>{stats.feedback_tick_max_us} μs</dd></div>}
           {stats?.input_full_batches != null && <div><dt>达到单轮事件上限次数</dt><dd>{stats.input_full_batches}</dd></div>}
           {status?.emitting && stats?.output_intervals != null && <>

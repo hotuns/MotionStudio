@@ -7,7 +7,7 @@ pub use jsm::{preview_flick, FlickPreview};
 
 use crate::profile::{
     input_pin, Action, GamepadTarget, GyroActivationMode, GyroOutput, Profile, StickRegion,
-    StickZones, TimestampSource, Trigger, AXES, BUTTON_PINS, DIRECTIONS, PAD_PINS, STICK_ZONE_PINS,
+    StickZones, TimestampSource, Trigger, AXES, BUTTON_PINS, DIRECTIONS, STICK_ZONE_PINS,
 };
 use crate::timing::{SampleClock, SampleTime, MAX_GAP_NS};
 use crate::{
@@ -21,7 +21,7 @@ use flexinput_core::{
     PinMapExt, SigMap, Signal,
 };
 use flexinput_engine::{
-    eval::{sample_curve, PressCompetition, TickOutput},
+    eval::{rws_rotation_mouse, sample_curve, PressCompetition, TickOutput, VectorResponseCurve},
     eval_graph_tick,
     graph::SinkTarget,
     NodeSnap, NodeState, ProcessingGraph,
@@ -33,7 +33,6 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::controller_input::{NativeInput, StickDirections, SOURCE, TRIGGER_STAGE_PINS};
 const ACTIONS: &str = "studio.actions";
-const PAD: &str = "studio.pad";
 const GYRO: &str = "studio.gyro";
 const GYRO_AIM: &str = "aim_output";
 
@@ -372,6 +371,10 @@ impl ActionPins {
         }).collect()
     }
     fn hold(&self, pad: &mut Option<PadState>, held: &mut BTreeSet<String>) {
+        self.hold_pad(pad);
+        held.extend(self.keys.iter().cloned());
+    }
+    fn hold_pad(&self, pad: &mut Option<PadState>) {
         if let Some(pad) = pad {
             for pin in &self.pad {
                 pad.set(pin, Signal::Bool(true));
@@ -382,7 +385,6 @@ impl ActionPins {
                 }
             }
         }
-        held.extend(self.keys.iter().cloned());
     }
 }
 
@@ -468,9 +470,22 @@ fn same_competitors(action: &Action, old: &[Action], new: &[Action]) -> bool {
         })
 }
 
+// Validated analog destinations each have exactly one physical source. Keep
+// those direct wires separate so a moving stick cannot invalidate unrelated
+// button conditions. Thresholds, chords and directions remain graph inputs.
+struct TriggerWire {
+    input: String,
+    output: String,
+    digital: &'static str,
+    hold_back: crate::chord_wait::AnalogHoldBack,
+}
+
 // Only this graph is combinational. Physical calibration, trigger stages, press
 // competition and action timers run outside it, including on unchanged ticks.
 struct ControlGraph {
+    stick_wires: Vec<(Stick, Stick)>,
+    trigger_wires: Vec<TriggerWire>,
+    repeats: Vec<usize>,
     runner: GraphRunner,
     inputs: Vec<(String, Option<Signal>)>,
     last_block: Option<Stick>,
@@ -478,9 +493,28 @@ struct ControlGraph {
 }
 
 impl ControlGraph {
-    fn new(nodes: Vec<NodeSnap>) -> Self {
-        // The single source is node 0. Include direct analog pad wires as well
-        // as the inputs to button conditions. Ignore unwired stick noise.
+    fn new(nodes: Vec<NodeSnap>, profile: &Profile, actions: &[Action]) -> Self {
+        let mut stick_wires = Vec::new();
+        let mut trigger_wires = Vec::new();
+        if profile.virtual_gamepad != GamepadTarget::None {
+            for binding in profile.gamepad_bindings.iter().flatten().filter(|b| b.is_analog()) {
+                let input = binding.input.trim();
+                if let Some(output) = pad_binding::stick(&binding.output) {
+                    stick_wires.push((pad_binding::stick(input).expect("validated stick"), output));
+                } else {
+                    trigger_wires.push(TriggerWire {
+                        input: input.into(),
+                        output: binding.output.clone(),
+                        digital: pad_binding::trigger_button(&binding.output).expect("validated trigger"),
+                        hold_back: Default::default(),
+                    });
+                }
+            }
+        }
+        let repeats = actions.iter().enumerate()
+            .filter_map(|(i, action)| action.repeat_ms.is_some().then_some(i))
+            .collect();
+        // The single source is node 0. Ignore unwired stick noise.
         let mut used = vec![false; nodes[0].output_pin_ids.len()];
         for node in &nodes {
             let wires = node.sink_target.iter().flat_map(|sink| sink.multi_sources.iter().flatten());
@@ -493,7 +527,7 @@ impl ControlGraph {
         let inputs = nodes[0].output_pin_ids.iter().zip(used)
             .filter_map(|(pin, used)| used.then(|| (pin.clone(), None)))
             .collect();
-        Self { runner: GraphRunner::new(nodes), inputs, last_block: None, valid: false }
+        Self { stick_wires, trigger_wires, repeats, runner: GraphRunner::new(nodes), inputs, last_block: None, valid: false }
     }
 
     fn evaluate(&mut self, signals: &mut SigMap, blocked: Option<Stick>) {
@@ -581,61 +615,7 @@ fn controls(profile: &Profile, actions: &[Action]) -> (ControlGraph, Vec<PressCo
         });
         nodes.push(n);
     }
-    if profile.virtual_gamepad != GamepadTarget::None {
-        let mut pad_pins: Vec<String> = PAD_PINS.iter().map(|s| s.to_string()).collect();
-        if matches!(profile.virtual_gamepad, GamepadTarget::DualShock4 | GamepadTarget::DualSense) {
-            pad_pins.push("btn_touchpad".into());
-            pad_pins.extend(["btn_lt_dig".into(), "btn_rt_dig".into()]);
-        }
-        let mut sources = vec![Vec::new(); pad_pins.len()];
-        let source_pin = |name: &str| {
-            (
-                0,
-                pins.iter().position(|pin| pin == name).expect("source pin"),
-            )
-        };
-        let mut wire = |output: &str, source| {
-            if let Some(index) = pad_pins.iter().position(|pin| pin == output) {
-                sources[index].push(source);
-            }
-        };
-        for binding in profile
-            .gamepad_bindings
-            .iter()
-            .flatten()
-            .filter(|binding| binding.is_analog())
-        {
-            let input = binding.input.trim();
-            let output = binding.output.as_str();
-            if let Some(output_stick) = pad_binding::stick(output) {
-                let input_stick = pad_binding::stick(input).expect("validated stick binding");
-                for (input, output) in pad_binding::stick_pins(input_stick)
-                    .into_iter()
-                    .zip(pad_binding::stick_pins(output_stick))
-                {
-                    wire(output, source_pin(input));
-                }
-                continue;
-            }
-            let output_pin = pad_binding::output_pin(output).expect("validated analog trigger");
-            let output_trigger = pad_binding::trigger_button(output);
-            let from = source_pin(input_pin(input).expect("validated analog trigger"));
-            wire(output_pin, from);
-            if let Some(digital) = output_trigger {
-                // The DS4 digital bit uses the same calibrated signal as its travel.
-                wire(digital, from);
-            }
-        }
-        let mut n = node(nodes.len(), "device.sink", 0);
-        n.sink_target = Some(SinkTarget {
-            device_id: PAD.into(),
-            pin_ids: pad_pins,
-            multi_sources: sources,
-            ..Default::default()
-        });
-        nodes.push(n);
-    }
-    (ControlGraph::new(nodes), competitions)
+    (ControlGraph::new(nodes, profile, actions), competitions)
 }
 
 fn gyro_graph(profile: &Profile) -> GraphRunner {
@@ -691,7 +671,7 @@ pub struct Engine {
     input: NativeInput,
     base_input: Option<NativeInput>,
     action_pins: Vec<ActionPins>,
-    stick_mouse_graph: GraphRunner,
+    stick_mouse: StickMouseRate,
     source_has_mic_button: bool,
     touchpad: crate::touchpad::NativeTouchpad,
     gyro_signals: SigMap,
@@ -712,10 +692,12 @@ pub struct Engine {
     motion_held: BTreeSet<String>,
     motion_pad: Vec<(String, f32)>,
     controls_held: BTreeSet<String>,
+    keys_dirty: bool,
+    held_revision: u64,
+    pending_wheel: bool,
     mapped_actions: Vec<Action>,
     action_states: Vec<ActionState>,
     chord_wait: crate::chord_wait::ChordWait,
-    analog_hold_back: Vec<crate::chord_wait::AnalogHoldBack>,
     action_time_ns: u64,
     rotated_stick: Option<(Stick, Vec2)>,
     turn_stick: f32,
@@ -854,30 +836,30 @@ struct PendingTurn {
 
 // Legacy exponent is configuration converted to an upstream vector-response
 // curve. The original RWS integrates its output; Studio owns no mouse filter.
-fn stick_mouse_graph(profile: &Profile) -> GraphRunner {
-    let m = &profile.stick_mouse;
-    let mut src = source(vec![format!("{}_stick", m.stick)], 0.);
-    src.node_uid = 0;
-    let mut curve = node(1, "module.vec_response_curve", 1);
-    curve.input_sources = vec![Some((0, 0))];
-    curve.params.insert("points".into(), json!(m.response_table()));
-    let mut rate = node(2, "processing.rws", 5);
-    rate.input_sources = vec![Some((1, 0)), None, None];
-    rate.params = HashMap::from([
-        ("scale".into(), json!(m.speed / BUS_GYRO_DPS)),
-        ("rws".into(), json!(1.)),
-        ("flick_enabled".into(), json!(false)),
-        ("stick_aim_enabled".into(), json!(false)),
-    ]);
-    let mut sink = node(3, "device.sink", 0);
-    sink.input_sources = vec![Some((2, 0))];
-    sink.sink_target = Some(SinkTarget {
-        device_id: "studio.stick_mouse".into(),
-        pin_ids: vec!["mouse_move".into()],
-        multi_sources: vec![vec![(2, 0)]],
-        ..Default::default()
-    });
-    GraphRunner::new(vec![src, curve, rate, sink])
+struct StickMouseRate {
+    curve: VectorResponseCurve,
+    params: HashMap<String, serde_json::Value>,
+    state: Box<NodeState>,
+}
+impl StickMouseRate {
+    fn new(profile: &Profile) -> Self {
+        let m = &profile.stick_mouse;
+        Self {
+            curve: VectorResponseCurve::from_params(&HashMap::from([
+                ("points".into(), json!(m.response_table())),
+            ])),
+            params: HashMap::from([
+                ("scale".into(), json!(m.speed / BUS_GYRO_DPS)),
+                ("rws".into(), json!(1.)),
+                ("flick_enabled".into(), json!(false)),
+                ("stick_aim_enabled".into(), json!(false)),
+            ]),
+            state: Default::default(),
+        }
+    }
+    fn tick(&mut self, stick: Vec2, dt: f32) -> Vec2 {
+        rws_rotation_mouse(self.curve.apply(stick), &mut self.state, &self.params, dt)
+    }
 }
 impl Engine {
     /// Bounded UI snapshot, built at status cadence instead of per input sample.
@@ -924,7 +906,8 @@ impl Engine {
         for pin in BUTTON_PINS {
             signals.set_pin(SOURCE, pin, Signal::Bool(false));
         }
-        for pin in AXES.iter().chain(DIRECTIONS).chain(STICK_ZONE_PINS.iter().flatten()) {
+        // Direction and zone pins are derived after physical calibration.
+        for pin in AXES {
             signals.set_pin(SOURCE, pin, Signal::Float(0.0));
         }
         for stick in ["left_stick", "right_stick"] {
@@ -937,15 +920,12 @@ impl Engine {
             input: NativeInput::new(&profile),
             base_input: separate.then(|| NativeInput::new(&profile)),
             action_pins: ActionPins::compile(&mapped_actions),
-            stick_mouse_graph: stick_mouse_graph(&profile),
+            stick_mouse: StickMouseRate::new(&profile),
             source_has_mic_button: false,
             touchpad: crate::touchpad::NativeTouchpad::new(profile.touchpad.clone()),
             raw_signals,
             controls,
             chord_wait: crate::chord_wait::ChordWait::new(&mapped_actions),
-            analog_hold_back: (0..profile.gamepad_bindings.as_ref().map_or(0, Vec::len))
-                .map(|_| Default::default())
-                .collect(),
             mapped_actions,
             action_states: competitions
                 .into_iter()
@@ -986,6 +966,9 @@ impl Engine {
             motion_held: BTreeSet::new(),
             motion_pad: vec![],
             controls_held: BTreeSet::new(),
+            keys_dirty: true,
+            held_revision: 0,
+            pending_wheel: false,
             rotated_stick: None,
             turn_stick: 0.,
             flick_snapshot_blocked: false,
@@ -1027,6 +1010,9 @@ impl Engine {
             profile.input.parameters(&profile) != self.profile.input.parameters(&self.profile)
                 || profile.trigger_stages != self.profile.trigger_stages;
         if input_changed {
+            // Optional native pins disappear when leaving a digital-trigger layer.
+            self.signals.remove_pin(SOURCE, "btn_lt_dig");
+            self.signals.remove_pin(SOURCE, "btn_rt_dig");
             if self.base_input.is_some() {
                 self.input.configure(&profile);
             } else {
@@ -1038,7 +1024,7 @@ impl Engine {
         if serde_json::to_value(&profile.stick_mouse)?
             != serde_json::to_value(&self.profile.stick_mouse)?
         {
-            self.stick_mouse_graph = stick_mouse_graph(&profile);
+            self.stick_mouse = StickMouseRate::new(&profile);
         }
         let directions_changed = [
             profile.input.lstick_directions != self.profile.input.lstick_directions
@@ -1124,10 +1110,8 @@ impl Engine {
                 })
                 .collect();
             self.chord_wait.reconfigure(&actions);
-            self.analog_hold_back = (0..profile.gamepad_bindings.as_ref().map_or(0, Vec::len))
-                .map(|_| Default::default())
-                .collect();
             self.controls = controls;
+            self.keys_dirty = true;
             self.action_pins = ActionPins::compile(&actions);
             self.mapped_actions = actions;
         }
@@ -1277,9 +1261,13 @@ impl Engine {
         }
         // Borrow the same processed values for layer activation and shortcuts.
         // Keep the editable control bus separate from the physical input bus.
-        flexinput_core::recycle_keys(&mut self.signals);
-        for ((source, pin), &value) in &self.input.signals {
-            self.signals.set_pin(source, pin, value);
+        // Physical pins have stable names. Overwrite their values in place,
+        // including any inputs masked on the previous tick. Derived directions,
+        // zones and gestures are all rewritten below.
+        for (pin, &value) in self.input.signals.pins_of(SOURCE) {
+            if pin != "__gyro_mult" {
+                self.signals.set_pin(SOURCE, pin, value);
+            }
         }
         // Evaluate native swipe gestures before actions/layers on every FIFO
         // control edge and drained input tick, independently of mouse routing.
@@ -1349,8 +1337,7 @@ impl Engine {
     }
     pub fn processed_axes(&self) -> [f32; 6] {
         let mut axes: [f32; 6] = std::array::from_fn(|i| {
-            input_pin(AXES[i])
-                .and_then(|pin| self.input.signals.get_pin(SOURCE, pin))
+            self.input.signals.get_pin(SOURCE, AXES[i])
                 .map_or(0., |signal| signal.as_float())
         });
         axes[1] = -axes[1];
@@ -1382,7 +1369,7 @@ impl Engine {
         if let Some(base) = &mut self.base_input {
             base.reset();
         }
-        self.stick_mouse_graph.state.clear();
+        self.stick_mouse.state = Default::default();
         self.raw_sticks = [Vec2::ZERO; 2];
         for value in self.raw_signals.values_mut() {
             *value = value.zeroed();
@@ -1390,9 +1377,11 @@ impl Engine {
         self.clock.reset();
         self.controls.runner.state.clear();
         self.controls.valid = false;
+        self.keys_dirty = true;
+        self.pending_wheel = false;
         self.chord_wait.reset();
-        for state in &mut self.analog_hold_back {
-            *state = Default::default();
+        for wire in &mut self.controls.trigger_wires {
+            wire.hold_back = Default::default();
         }
         for state in &mut self.action_states {
             *state = ActionState {
@@ -1449,7 +1438,10 @@ impl Engine {
                 right_x: axis_to_i16(self.turn_stick),
                 ..Default::default()
             });
-            self.frame.held.clear();
+            if !self.frame.held.is_empty() {
+                self.frame.held.clear();
+                self.held_revision = self.held_revision.wrapping_add(1);
+            }
             self.frame.scroll = [0; 2];
             return;
         }
@@ -1501,15 +1493,20 @@ impl Engine {
         if self.motion_held.is_empty() && self.touchpad.held.is_empty() {
             if self.frame.held != self.controls_held {
                 self.frame.held.clone_from(&self.controls_held);
+                self.held_revision = self.held_revision.wrapping_add(1);
             }
             return;
         }
-        self.frame.held = self
+        let combined = self
             .controls_held
             .union(&self.motion_held)
             .cloned()
             .chain(self.touchpad.held.iter().cloned())
             .collect();
+        if self.frame.held != combined {
+            self.frame.held = combined;
+            self.held_revision = self.held_revision.wrapping_add(1);
+        }
     }
     fn clear_gyro_motion(&mut self) {
         self.frame.imu = ImuState::Off;
@@ -1743,44 +1740,29 @@ impl Engine {
                     signals.get_pin(SOURCE, pin).map_or(0.0, |v| v.as_float())
                 }
             });
-        self.controls_held.clear();
         if let Some(pad) = &mut self.physical_pad {
             *pad = PadState::default();
-            for (pin, &value) in self.controls.runner.result.sink_outputs.pins_of(PAD) {
-                pad.set(pin, value);
-            }
-        }
-        // Analog travel and DS4's digital trigger bit share chord hold-back.
-        // Digital mappings are composed afterwards.
-        if let Some(pad) = &mut self.physical_pad {
-            for (binding, state) in self
-                .profile
-                .gamepad_bindings
-                .iter()
-                .flatten()
-                .zip(&mut self.analog_hold_back)
-            {
-                if !binding.is_analog() || pad_binding::stick(&binding.output).is_some() {
+            for &(input, output) in &self.controls.stick_wires {
+                if blocked == Some(input) {
                     continue;
                 }
-                let pin = input_pin(binding.input.trim()).unwrap();
-                let value = self
-                    .signals
-                    .get_pin(SOURCE, pin)
-                    .map_or(0.0, |v| v.as_float());
-                let value = state.sample(
-                    value,
-                    self.chord_wait.analog(binding.input.trim()),
-                    self.action_time_ns,
+                for (source, target) in pad_binding::stick_pins(input).into_iter()
+                    .zip(pad_binding::stick_pins(output))
+                {
+                    if let Some(&value) = signals.get_pin(SOURCE, source) {
+                        pad.set(target, value);
+                    }
+                }
+            }
+            // The travel and DS digital bit use the same delayed value.
+            // Compose button actions only after routing the analog levels.
+            for wire in &mut self.controls.trigger_wires {
+                let raw = signals.get_pin(SOURCE, &wire.input).map_or(0., |v| v.as_float());
+                let value = wire.hold_back.sample(
+                    raw, self.chord_wait.analog(&wire.input), self.action_time_ns,
                 );
-                pad.set(
-                    pad_binding::output_pin(&binding.output).unwrap(),
-                    Signal::Float(value),
-                );
-                pad.set(
-                    pad_binding::trigger_button(&binding.output).unwrap(),
-                    Signal::Float(value),
-                );
+                pad.set(&wire.output, Signal::Float(value));
+                pad.set(wire.digital, Signal::Float(value));
             }
         }
         for (i, (action, state)) in self
@@ -1801,13 +1783,16 @@ impl Engine {
             let pins = &self.action_pins[i];
             let condition = get(&pins.condition) && !disposition.rejected;
             let raw = get(&pins.raw);
+            let was_active = state.active;
             let active = state.recognize(action, condition, raw, disposition, allow_toggle, self.action_time_ns);
+            self.keys_dirty |= was_active != active && !pins.keys.is_empty();
             if active {
-                pins.hold(&mut self.physical_pad, &mut self.controls_held);
+                pins.hold_pad(&mut self.physical_pad);
             }
             let rising = !state.active;
             if active && rising && allow_toggle {
                 if let Some(delta) = pins.wheel {
+                    self.pending_wheel = true;
                     for (i, d) in delta.into_iter().enumerate() {
                         self.frame.scroll[i] += d;
                         state.pending_scroll[i] += d;
@@ -1822,6 +1807,17 @@ impl Engine {
             }
             state.raw = raw;
             state.active = active;
+        }
+        // Keep held keys across axis reports. Rebuild the union on an edge
+        // so two actions sharing a key still release it only after both end.
+        if self.keys_dirty {
+            self.controls_held.clear();
+            for (pins, state) in self.action_pins.iter().zip(&self.action_states) {
+                if state.active {
+                    self.controls_held.extend(pins.keys.iter().cloned());
+                }
+            }
+            self.keys_dirty = false;
         }
         let gyro = &self.profile.gyro;
         let toggle = gyro.activation_mode == GyroActivationMode::Toggle;
@@ -1857,9 +1853,8 @@ impl Engine {
             self.gyro_stick = Vec2::ZERO;
             self.frame.imu = ImuState::Off;
             self.rotated_stick = None;
-        } else {
-            self.update_pad();
         }
+        // Compose once below, after rotation and flick gating have settled.
         self.last_paused = paused;
         self.active = active;
         if let Some((stick, _)) = self.rotated_stick {
@@ -1917,8 +1912,32 @@ impl Engine {
     fn clear_frame_deltas(&mut self) {
         self.frame.mouse_delta = [0.0; 2];
         self.frame.scroll = [0; 2];
-        for state in &mut self.action_states {
-            state.pending_scroll = [0; 2];
+        if std::mem::take(&mut self.pending_wheel) {
+            for state in &mut self.action_states {
+                state.pending_scroll = [0; 2];
+            }
+        }
+    }
+    /// Stage only the first component of a verified, adjacent same-report
+    /// stick vector. The second component commits both through process().
+    pub fn stage_stick_axis(&mut self, index: u8, value: i16, host_ns: u64) {
+        debug_assert!(index < 4);
+        self.store_axis(AXES[index as usize], index, value, host_ns, true);
+    }
+    fn store_axis(&mut self, pin: &str, index: u8, value: i16, now_ns: u64, allow_toggle: bool) {
+        if allow_toggle {
+            self.begin_flick_axis(index, now_ns);
+        }
+        let mut v = axis_from_i16(value);
+        if index == 1 || index == 3 {
+            v = -v;
+        } // SDL: down +; Flex/XInput: up +.
+        if index >= 4 {
+            v = v.max(0.0);
+        }
+        self.set_raw_input(pin, Signal::Float(v));
+        if index < 4 {
+            self.raw_sticks[index as usize / 2][index as usize % 2] = v;
         }
     }
     fn process_event(&mut self, event: &InputEvent, allow_toggle: bool) -> &Frame {
@@ -1934,20 +1953,7 @@ impl Engine {
             }
             InputEvent::Axis { index, value, .. } => {
                 if let Some(pin) = AXES.get(index as usize) {
-                    if allow_toggle {
-                        self.begin_flick_axis(index, now_ns);
-                    }
-                    let mut v = axis_from_i16(value);
-                    if index == 1 || index == 3 {
-                        v = -v;
-                    } // SDL: down +; Flex/XInput: up +.
-                    if index >= 4 {
-                        v = v.max(0.0);
-                    }
-                    self.set_raw_input(pin, Signal::Float(v));
-                    if index < 4 {
-                        self.raw_sticks[index as usize / 2][index as usize % 2] = v;
-                    }
+                    self.store_axis(pin, index, value, now_ns, allow_toggle);
                     self.refresh_sticks(now_ns as f64 / 1e9, allow_toggle);
                     let f = &self.profile.gyro.motion.flick;
                     if !allow_toggle && f.enabled && self.stick_value_radial(f.stick).length() >= self.jsm.flick_threshold() {
@@ -2038,6 +2044,11 @@ impl Engine {
         self.touchpad.contacts
     }
     fn advance_touch(&mut self, now_ns: u64, snapshot: bool) {
+        // Normal control ticks already composed the pad in eval_controls.
+        // Snapshots still have to baseline contacts when the device changes.
+        if !snapshot && (!self.profile.touchpad.enabled || self.passes_touch()) {
+            return;
+        }
         let now_ns = if now_ns == 0 {
             (self.stick_time * 1e9) as u64
         } else {
@@ -2596,10 +2607,18 @@ impl Engine {
     /// whether the frame contains an output change to dispatch now.
     pub fn advance_input(&mut self, now_ns: u64) -> bool {
         self.clear_frame_deltas();
-        let previous_held = std::mem::take(&mut self.frame.held);
+        // The watermark is read before pumping SDL. A control report in that
+        // poll may already have advanced controls, touch and action timers to
+        // a later instant. Do not evaluate the graph twice at zero elapsed time.
+        if now_ns != 0 && now_ns <= self.action_time_ns {
+            self.observe_flick_sample();
+            self.flick_axis_packet = None;
+            return false;
+        }
+        let previous_held = self.held_revision;
         let previous_pad = self.frame.pad;
         self.tick_input(now_ns);
-        self.frame.held != previous_held
+        self.held_revision != previous_held
             || self.frame.pad != previous_pad
             || self.frame.scroll != [0; 2]
             || self.frame.mouse_delta != [0.; 2]
@@ -2671,12 +2690,10 @@ impl Engine {
             self.update_pad();
             return &self.frame;
         }
-        for ((action, pins), state) in self
-            .mapped_actions
-            .iter()
-            .zip(&self.action_pins)
-            .zip(&mut self.action_states)
-        {
+        for &i in &self.controls.repeats {
+            let action = &self.mapped_actions[i];
+            let pins = &self.action_pins[i];
+            let state = &mut self.action_states[i];
             if !state.active || !state.repeat_armed {
                 continue;
             }
@@ -2687,6 +2704,7 @@ impl Engine {
                     let count = (state.elapsed / period).floor() as i32;
                     state.elapsed %= period;
                     if let Some(delta) = pins.wheel {
+                        self.pending_wheel = true;
                         for (i, d) in delta.into_iter().enumerate() {
                             self.frame.scroll[i] += d * count;
                             state.pending_scroll[i] += d * count;
@@ -2694,6 +2712,16 @@ impl Engine {
                     }
                 }
             }
+        }
+        // A pure controller profile already composed its absolute state on
+        // the input edge. Still process timeouts and repeats above, and keep
+        // the native mixer running for gated gyro and standalone flick.
+        if !self.profile.gyro.enabled && !self.profile.gyro.flick_available()
+            && self.measuring.is_none() && self.jsm.right.is_none()
+            && self.turns.is_empty() && self.turn_stick_owed == 0. && self.turn_stick == 0.
+        {
+            self.advance_stick_mouse(dt);
+            return &self.frame;
         }
         if self.measuring.is_none() && !self.profile.gyro.uses_sensor_passthrough() {
             self.advance_jsm_output(dt);
@@ -2708,24 +2736,25 @@ impl Engine {
         if self.measuring.is_some() || !options.enabled {
             return;
         }
-        let blocked = self.flick_source_block();
-        self.stick_mouse_graph
-            .eval_with_stick_block(&mut self.signals, blocked, dt);
-        if let Some(Signal::Vec2(delta)) = self
-            .stick_mouse_graph
-            .result
-            .sink_outputs
-            .get_pin("studio.stick_mouse", "mouse_move")
-        {
-            let tuning = self.profile.stick_curves.tuning(options.stick == "left");
-            let full = options.speed * dt;
-            let delta = if full > 0. && tuning != Default::default() {
-                tuning.apply(*delta / full) * full
-            } else {
-                *delta
-            };
-            self.frame.mouse_delta[0] += f64::from(delta.x);
-            self.frame.mouse_delta[1] -= f64::from(delta.y);
+        let left = options.stick == "left";
+        let (stick, pin) = if left {
+            (Stick::Left, "left_stick")
+        } else {
+            (Stick::Right, "right_stick")
+        };
+        // Use the editable bus, which already reflects calibration, handoff
+        // masks and measurement. The native RWS integrator still runs per tick.
+        let input = match self.signals.get_pin(SOURCE, pin) {
+            Some(Signal::Vec2(v)) if self.flick_source_block() != Some(stick) => *v,
+            _ => Vec2::ZERO,
+        };
+        let mut delta = self.stick_mouse.tick(input, dt);
+        let tuning = self.profile.stick_curves.tuning(left);
+        let full = options.speed * dt;
+        if full > 0. && tuning != Default::default() {
+            delta = tuning.apply(delta / full) * full;
         }
+        self.frame.mouse_delta[0] += f64::from(delta.x);
+        self.frame.mouse_delta[1] -= f64::from(delta.y);
     }
 }
