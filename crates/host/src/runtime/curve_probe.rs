@@ -198,13 +198,16 @@ impl Runtime {
     }
 
     pub(super) fn curve_output_pass(&mut self) -> Result<()> {
-        if let Some(probe) = self.curve_probe.filter(|p| p.deadline.is_some()) {
-            if probe.deadline.is_some_and(|end| Instant::now() >= end) {
-                return self.finish_curve_probe(true);
-            }
-            return self.emit_curve_frame(probe.right_x);
+        let Some(probe) = self.curve_probe else {
+            return Ok(());
+        };
+        if probe.deadline.is_some_and(|end| Instant::now() >= end) {
+            return self.finish_curve_probe(true);
         }
-        Ok(())
+        // The probe owns output even while waiting for the next push or for
+        // the stick to recenter. Keep publishing neutral frames so the live
+        // writer can distinguish those waits from a stalled mapping thread.
+        self.emit_curve_frame(probe.deadline.map_or(0, |_| probe.right_x))
     }
 
     pub(super) fn expire_curve_probe(&mut self) -> Result<()> {

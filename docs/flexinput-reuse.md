@@ -26,6 +26,8 @@ The pinned `crates/engine/src/eval/modules/jsm/cal.rs::drive` supports angle cal
 
 Studio uses the player's short / on-target / overshoot feedback to narrow one travel interval at a time. The draft enforces increasing travel, preserves accepted neighbors and saves a piecewise response through the existing profile writer only after explicit review. The full-stick calibration, original physical-stick correction switch and upstream sources and hashes are unchanged.
 
+With the live scheduler at FlexInput revision `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, Studio's curve probe publishes a neutral pad state on each mapping pass between trials and while waiting for recentering. This keeps Studio's 100 ms publication watchdog active during those waits and uses the existing `crates/engine/src/headless_schedule.rs::EngineWait` handoff and `crates/virtual/src/io_schedule.rs` output cadence. The probe publishes a deflected state only during an active trial.
+
 ## Protocol 39 and driver management
 
 This section supersedes older backend selection notes in this history. The pinned FlexInput revision remains `c69f53ad3bca4ed34ef5f2d63509addaa7c767be` (0.16.9).

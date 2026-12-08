@@ -741,9 +741,12 @@ impl Runtime {
         self.status.state = "idle".into();
         self.status.message = message.into();
         if let Err(error) = &result {
-            // Joining a failed haptics worker returns its already reported error.
+            // Cleanup can return the same output or haptics worker failure.
             let detail = format!("{error:#}");
-            if message.strip_prefix("Haptic output failed: ") != Some(detail.as_str()) {
+            let reported = message.strip_prefix("输出已暂停：")
+                .or_else(|| message.strip_prefix("Haptic output failed: "))
+                .unwrap_or(message);
+            if reported != detail {
                 self.status.message = format!("{message}；{detail}");
             }
         }
