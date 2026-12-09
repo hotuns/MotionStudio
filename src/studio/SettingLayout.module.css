@@ -10,8 +10,15 @@
 .section[open] > summary::before { transform: rotate(90deg); }
 .section > summary > strong { font-size: 13px; font-weight: 600; }
 .summary { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
-.sectionBody { container: settings-body / inline-size; padding: 8px 16px 14px; min-width: 0; }
-.inheritance { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 6px; min-height: 22px; color: var(--text-muted); font-size: 11px; }
+.sectionBody { --setting-label-col: 13rem; container: settings-body / inline-size; padding: 6px 18px 14px; min-width: 0; }
+.sectionBody > .field + .field,
+.sectionBody > .fieldGrid + .field,
+.sectionBody > .field + .fieldGrid,
+.sectionBody .field > .field + div,
+.sectionBody .field > .field + .field {
+  border-top: 1px solid color-mix(in srgb, var(--panel-border) 45%, transparent);
+}
+.inheritance { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: -2px 0 8px; min-height: 20px; color: var(--text-muted); font-size: 11px; }
 .inheritance span[data-overridden=true] { color: var(--accent); }
 .inheritance button { min-height: 24px; padding: 2px 5px; font-size: 11px; }
 .fieldLabel { position: relative; display: flex; align-items: center; justify-self: stretch; gap: 6px; min-width: 0; font-size: 13px; font-weight: 550; line-height: 1.45; color: var(--text-strong); overflow-wrap: anywhere; }
@@ -44,6 +51,38 @@
 .row { display: grid; justify-items: start; gap: 6px; min-width: 0; margin: 0; padding-block: 9px; font-size: 13px; }
 .row > select { width: min(100%, 24rem); min-height: 34px; }
 .row > :last-child { min-width: 0; max-width: 100%; }
+@container (min-width: 30rem) {
+  .row {
+    grid-template-columns: var(--setting-label-col, 13rem) minmax(0, 1fr);
+    align-items: center;
+    gap: 8px 20px;
+    padding-block: 11px;
+  }
+  .row > select { width: min(100%, 20rem); }
+  .range {
+    grid-template-columns: var(--setting-label-col, 13rem) minmax(10rem, 18rem) auto;
+    align-items: center;
+    gap: 6px 14px;
+    max-inline-size: none;
+    padding-block: 11px;
+  }
+  .range > .fieldLabel { grid-column: auto; }
+  .range[data-slider=false] {
+    grid-template-columns: var(--setting-label-col, 13rem) auto;
+  }
+  .sectionBody :global(.studio-field) {
+    display: grid;
+    grid-template-columns: var(--setting-label-col, 13rem) minmax(0, 24rem);
+    align-items: center;
+    gap: 8px 20px;
+    max-inline-size: none;
+    margin-block: 0;
+    padding-block: 11px;
+  }
+  .inheritance {
+    margin-inline-start: calc(var(--setting-label-col, 13rem) + 14px);
+  }
+}
 .shared { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; }
 .shared > .field { flex: 1 1 300px; }
 .sharedActions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

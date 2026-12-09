@@ -58,3 +58,9 @@ dialog.editorDialog { width: min(1080px,calc(100vw - 40px)); }
 .layerChoices :is(select,small,p){grid-column:1/-1}
 .layerChoices button[aria-pressed=true]{outline:2px solid var(--accent)}
 .outputTools,.tabs{flex-wrap:wrap}
+.reuseBar { display: grid; gap: 6px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--panel-border); border-radius: var(--control-radius); background: var(--bg-2); }
+.reuseBar > span { font-size: 11px; color: var(--text-muted); }
+.reuseChips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 92px; overflow-y: auto; }
+.reuseChip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid var(--border-1); border-radius: 999px; background: var(--bg-input); color: var(--text-strong); font: inherit; font-size: 11px; cursor: pointer; }
+.reuseChip:hover:not(:disabled), .reuseChip[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); }
+.reuseChip kbd { padding: 1px 4px; border-radius: 4px; background: var(--bg-1); border: 1px solid var(--border-1); font: 600 10px/1.3 inherit; color: var(--text-muted); }

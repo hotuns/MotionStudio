@@ -12,6 +12,7 @@ import {
   type Profile,
   type Status,
 } from '../types';
+import {actionTemplates} from './action-templates';
 import {triggerNames} from './BindingFields';
 import Controller, {pressedControllerButtons} from './Controller';
 import {ControllerLayoutPicker, useControllerLayout} from './ControllerLayoutPicker';
@@ -44,6 +45,11 @@ type Props = {
   onOpen: (entry: OverviewEntry) => void;
   onAdd: (input: string) => void;
   onQuickBind: (control: string, output: string, existingIndex: number | null) => void;
+  onAssignPending?: (actionIndex: number, control: string) => void;
+  onRenameAction?: (index: number, name: string) => void;
+  onApplyTemplate?: (templateId: string) => void;
+  onBatch?: (floating?: boolean) => void;
+  onOpenGameActions?: () => void;
   onQuickGamepadBind: (control: string, targetControl: string, existingIndex: number | null) => void;
   onRemoveAction: (index: number) => void;
   onRemoveGamepad: (index: number) => void;
@@ -103,6 +109,11 @@ export function SimpleMappingView({
   onOpen,
   onAdd,
   onQuickBind,
+  onAssignPending,
+  onRenameAction,
+  onApplyTemplate,
+  onBatch,
+  onOpenGameActions,
   onQuickGamepadBind,
   onRemoveAction,
   onRemoveGamepad,
@@ -112,6 +123,8 @@ export function SimpleMappingView({
 }: Props) {
   const layout = useControllerLayout(device);
   const [selected, setSelected] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [assigningIndex, setAssigningIndex] = useState<number | null>(null);
   const [showExtensions, setShowExtensions] = useState(false);
   const split = (device?.touchpads ?? 0) >= 2;
   const virtual = profile.virtual_gamepad !== 'none';
@@ -204,7 +217,7 @@ export function SimpleMappingView({
   // Only list customized mappings (in virtual gamepad mode, skip default 1:1 passthrough buttons).
   const customControls = useMemo(() => {
     const seen = new Set<string>();
-    const list: {control: string; output: string}[] = [];
+    const list: {control: string; name?: string; output: string}[] = [];
     for (const entry of entries) {
       if (virtual && isPassthroughEntry(entry)) continue;
       for (const control of entry.controls) {
@@ -213,14 +226,27 @@ export function SimpleMappingView({
         const items = entries.filter(item => item.controls.includes(control) && !(virtual && isPassthroughEntry(item)));
         if (!items.length) continue;
         const first = entrySummary(items[0]);
+        const cName = controlName(control);
+        const cleanName =
+          first.title && first.title !== first.output && first.title !== cName ? first.title : undefined;
         list.push({
           control,
+          name: cleanName,
           output: items.length > 1 ? `${first.output} (+${items.length - 1})` : first.output,
         });
       }
     }
     return list;
   }, [entries, virtual, layout, split, profile]);
+
+  const controlHints = useMemo(() => {
+    const hints = new Map<string, string>();
+    for (const item of customControls) {
+      const label = controlName(item.control);
+      hints.set(item.control, item.name ? `${label} · ${item.name} (${item.output})` : `${label} · ${item.output}`);
+    }
+    return hints;
+  }, [customControls, layout, split]);
 
   function startKeyRecord() {
     if (!selected || blocked) return;
@@ -237,16 +263,44 @@ export function SimpleMappingView({
 
   const defaultInput = selected ? defaultInputForControl(selected) : '';
   const isStick = selected === 'left_stick' || selected === 'right_stick';
+  const unassignedActions = useMemo(
+    () =>
+      profile.actions
+        .map((action, index) => ({action, index}))
+        .filter(({action}) => !action.input.trim()),
+    [profile.actions],
+  );
+  const activeAssigning =
+    assigningIndex !== null && profile.actions[assigningIndex] && !profile.actions[assigningIndex].input.trim()
+      ? {index: assigningIndex, action: profile.actions[assigningIndex]}
+      : null;
+
+  function handleSelectControl(control: string) {
+    if (locked) return;
+    if (activeAssigning && onAssignPending) {
+      const nextPending = unassignedActions.find(item => item.index !== activeAssigning.index)?.index ?? null;
+      onAssignPending(activeAssigning.index, defaultInputForControl(control));
+      setAssigningIndex(nextPending);
+      setSelected(null);
+      return;
+    }
+    setSelected(current => (current === control ? null : control));
+  }
+
+  const hoverReadout = hovered ? controlHints.get(hovered) ?? controlName(hovered) : null;
 
   return (
     <div className={styles.workspace} data-pad-zone="mapping-simple">
-      <div className={styles.stage}>
+      <div className={styles.stage} data-assigning={!!activeAssigning}>
         <div className={styles.stageTop}>
           <ControllerLayoutPicker />
           {layerName && (
             <span className={styles.layerBadge}>
               <strong translate="no">{layerName}</strong>
             </span>
+          )}
+          {hoverReadout && pressed.length === 0 && (
+            <span className={styles.hoverReadout} translate="no">{hoverReadout}</span>
           )}
           {pressed.length > 0 && (
             <div className={styles.pressed}>
@@ -257,16 +311,32 @@ export function SimpleMappingView({
           )}
         </div>
 
+        {activeAssigning && (
+          <div className={styles.assignBanner} role="status">
+            <span>
+              {t('正在分配「{0}」— 点一下下方手柄按键即可绑定').replace(
+                '{0}',
+                `${activeAssigning.action.name} (${actionOutputLabel(activeAssigning.action.output, profile.virtual_gamepad, profile.layers, activeAssigning.action.cycle)})`,
+              )}
+            </span>
+            <button type="button" className="ghost-btn" onClick={() => setAssigningIndex(null)}>
+              取消
+            </button>
+          </div>
+        )}
+
         <div className={styles.controllerWrap}>
           <Controller
             device={device}
             status={status}
             layout={layout}
             bindingCounts={counts}
+            controlHints={controlHints}
             showAllControls
             showBindingCounts={false}
             selectedControl={selected}
-            onSelectControl={locked ? undefined : control => setSelected(current => (current === control ? null : control))}
+            onSelectControl={locked ? undefined : handleSelectControl}
+            onHoverControl={setHovered}
           />
         </div>
 
@@ -276,7 +346,7 @@ export function SimpleMappingView({
               {extensionControls.map(control => {
                 const count = counts.get(control) ?? 0;
                 const active = !!status?.buttons[buttonNames.indexOf(control)];
-                const name = controllerInputLabel(control, layout, split);
+                const name = controlHints.get(control) ?? controllerInputLabel(control, layout, split);
                 return (
                   <button
                     key={control}
@@ -287,7 +357,9 @@ export function SimpleMappingView({
                     aria-label={name}
                     title={name}
                     disabled={locked}
-                    onClick={() => setSelected(current => (current === control ? null : control))}
+                    onMouseEnter={() => setHovered(control)}
+                    onMouseLeave={() => setHovered(current => (current === control ? null : current))}
+                    onClick={() => handleSelectControl(control)}
                   >
                     <span>{extensionLegends[control]}</span>
                     {count > 0 && <span className={styles.pillDot} aria-hidden="true" />}
@@ -306,12 +378,93 @@ export function SimpleMappingView({
       <aside className={styles.inspector} aria-label="单键映射设置">
         {!selected ? (
           <div className={styles.overviewList}>
-            <div className={styles.heroPrompt}>
-              <h3>点一下左侧手柄按键</h3>
-              <p className={styles.hint}>
-                {virtual ? '未改动的按键默认直通，点任意按键即可单独修改。' : '选中按键后，按一下键盘或鼠标就能完成改键。'}
-              </p>
-            </div>
+            {unassignedActions.length > 0 ? (
+              <div className={styles.pendingHero}>
+                <div className={styles.pendingHeroHead}>
+                  <h3>待分配的游戏动作</h3>
+                  <span className={styles.pendingCountBadge}>{unassignedActions.length}</span>
+                </div>
+                <p className={styles.hint}>点选一个动作，再点左侧手柄按键即可快速绑定。</p>
+                <div className={styles.pendingChips}>
+                  {unassignedActions.map(({action, index}) => (
+                    <button
+                      key={index}
+                      type="button"
+                      className={styles.pendingChip}
+                      aria-pressed={activeAssigning?.index === index}
+                      disabled={locked}
+                      onClick={() => setAssigningIndex(current => (current === index ? null : index))}
+                    >
+                      <span translate="no">{action.name}</span>
+                      <kbd>{actionOutputLabel(action.output, profile.virtual_gamepad, profile.layers, action.cycle)}</kbd>
+                    </button>
+                  ))}
+                </div>
+                <div className={styles.pendingHeroActions}>
+                  {onBatch && (
+                    <button type="button" className="primary-btn" disabled={locked} onClick={() => onBatch()}>
+                      拿起手柄连续绑定
+                    </button>
+                  )}
+                  {onOpenGameActions && (
+                    <button type="button" className="ghost-btn" disabled={locked} onClick={onOpenGameActions}>
+                      编辑动作列表
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : !virtual && customControls.length === 0 ? (
+              <div className={styles.starterBox}>
+                <div className={styles.heroPrompt}>
+                  <h3>快速开始配置键位</h3>
+                  <p className={styles.hint}>先列出游戏里的动作再分配给手柄，日后换键位更省心；也可以直接点左侧手柄逐个改键。</p>
+                </div>
+                {onApplyTemplate && (
+                  <div className={styles.starterSection}>
+                    <span className={styles.starterLabel}>1. 一键套用常用游戏动作模板</span>
+                    <div className={styles.starterRow}>
+                      {actionTemplates.map(group => (
+                        <button
+                          key={group.id}
+                          type="button"
+                          className="secondary-btn"
+                          disabled={locked || !canAdd}
+                          onClick={() => {
+                            const startAt = profile.actions.length;
+                            onApplyTemplate(group.id);
+                            setAssigningIndex(startAt);
+                          }}
+                        >
+                          {t(group.label)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {onBatch && (
+                  <div className={styles.starterSection}>
+                    <span className={styles.starterLabel}>2. 边看游戏按键设置边录</span>
+                    <button type="button" className="secondary-btn" disabled={locked} onClick={() => onBatch(true)}>
+                      悬浮窗对照游戏录入
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className={styles.heroPrompt}>
+                <div className={styles.heroRow}>
+                  <h3>点一下左侧手柄按键</h3>
+                  {onOpenGameActions && (
+                    <button type="button" className="ghost-btn" disabled={locked} onClick={onOpenGameActions}>
+                      管理动作
+                    </button>
+                  )}
+                </div>
+                <p className={styles.hint}>
+                  {virtual ? '未改动的按键默认直通，点任意按键即可单独修改。' : '选中按键后，按一下键盘或鼠标就能完成改键。'}
+                </p>
+              </div>
+            )}
 
             {customControls.length > 0 ? (
               <div className={styles.customBlock}>
@@ -326,9 +479,12 @@ export function SimpleMappingView({
                       type="button"
                       className={styles.quickItem}
                       disabled={locked}
+                      onMouseEnter={() => setHovered(item.control)}
+                      onMouseLeave={() => setHovered(current => (current === item.control ? null : current))}
                       onClick={() => setSelected(item.control)}
                     >
                       <span className={styles.quickControl}>{controlName(item.control)}</span>
+                      {item.name && <span className={styles.quickName} translate="no">{item.name}</span>}
                       <span className={styles.quickArrow} aria-hidden="true">→</span>
                       <kbd>{item.output}</kbd>
                     </button>
@@ -359,6 +515,20 @@ export function SimpleMappingView({
 
             {isDirectMode ? (
               <div className={styles.directEditor}>
+                {directBinding && onRenameAction && (
+                  <label className={styles.nameField}>
+                    <span>动作名称</span>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={directBinding.value.name}
+                      placeholder={t('动作名称（如：换弹、跳跃）')}
+                      disabled={locked}
+                      onChange={event => onRenameAction(directBinding.index, event.target.value)}
+                    />
+                  </label>
+                )}
+
                 <button
                   type="button"
                   className={styles.captureCard}
@@ -417,6 +587,26 @@ export function SimpleMappingView({
                       ))}
                     </select>
                   </label>
+                )}
+
+                {onAssignPending && unassignedActions.length > 0 && (
+                  <div className={styles.pendingAssign}>
+                    <span>分配待绑定游戏动作</span>
+                    <div className={styles.pendingChips}>
+                      {unassignedActions.map(({action, index}) => (
+                        <button
+                          key={index}
+                          type="button"
+                          className={styles.pendingChip}
+                          disabled={locked}
+                          onClick={() => onAssignPending(index, defaultInput)}
+                        >
+                          <span translate="no">{action.name}</span>
+                          <kbd>{actionOutputLabel(action.output, profile.virtual_gamepad, profile.layers, action.cycle)}</kbd>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 )}
 
                 <div className={styles.detailActions}>
@@ -513,6 +703,26 @@ export function SimpleMappingView({
                     </button>
                   );
                 })}
+                {onAssignPending && unassignedActions.length > 0 && (
+                  <div className={styles.pendingAssign}>
+                    <span>分配待绑定游戏动作</span>
+                    <div className={styles.pendingChips}>
+                      {unassignedActions.map(({action, index}) => (
+                        <button
+                          key={index}
+                          type="button"
+                          className={styles.pendingChip}
+                          disabled={locked}
+                          onClick={() => onAssignPending(index, defaultInput)}
+                        >
+                          <span translate="no">{action.name}</span>
+                          <kbd>{actionOutputLabel(action.output, profile.virtual_gamepad, profile.layers, action.cycle)}</kbd>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className={styles.detailActions}>
                   <button type="button" className="secondary-btn" disabled={locked || !canAdd} onClick={() => onAdd(defaultInput)}>
                     添加动作

@@ -164,9 +164,7 @@ pub(crate) async fn edit_game_library(
             }
             LibraryEdit::SetRules { id, switching } => {
                 let game = game_mut(&mut next, &id)?;
-                if !game.use_game_rules {
-                    return Err("请先启用游戏专用规则".into());
-                }
+                game.use_game_rules = true;
                 game.switching = Some(switching);
             }
             LibraryEdit::Ungroup { id } => {

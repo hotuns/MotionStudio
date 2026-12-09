@@ -1,7 +1,7 @@
 import {useEffect, useState} from 'react';
+import {t} from '../i18n';
 import {loadCommunityCatalog, type CommunityProfile} from '../profile-sharing';
 import {gamepadNames} from './Controls';
-import {OptionPicker} from './OptionPicker';
 import {StudioIcon} from './StudioIcon';
 import styles from './ProfileManager.module.css';
 
@@ -49,10 +49,10 @@ export function CommunityProfiles({onChoose, onContribute, blocked, embedded = f
           onChange={event => setQuery(event.target.value)}/>
         <span>{rows.length} / {entries.length}</span>
       </label>
-      <OptionPicker label="输出方式" value={output} onChange={setOutput} groups={[{options:[
-        {value: '', label: '所有输出方式'},
-        ...Object.entries(gamepadNames).map(([value, label]) => ({value, label})),
-      ]}]}/>
+      <select className={styles.outputFilter} aria-label="输出方式" value={output} onChange={event => setOutput(event.currentTarget.value)}>
+        <option value="">所有输出方式</option>
+        {Object.entries(gamepadNames).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+      </select>
     </div>
     {loading && <p className="studio-muted" role="status">正在读取社区配置…</p>}
     {error && <p className="studio-note studio-error" role="alert">{error}</p>}

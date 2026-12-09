@@ -60,6 +60,7 @@ export const settingsCatalog: SettingTarget[] = [
   ...group('motion','motion-idle','gyro.motion.',[['idle_axis','死区作用轴']]),
   ...group('motion','motion-brake','gyro.motion.',[['brake_axis','刹车作用轴']]),
   ...group('motion','motion-filters','gyro.motion.',[['script_axis','屏幕坐标脚本作用轴']]),
+  ...group('motion','motion-bindings','gyro.motion.',[['bindings','体感动作','倾斜 甩动 探头']]),
   ...group('motion','motion-filters','gyro.',[['timestamp_source','采样时钟'], ['motion.custom_filters','自定义滤波']]),
   ...group('motion','motion-ds4-filters','gyro.ds4_imu_filter.',[
     ['smoothing_ms','直通平滑时间'], ['noise_gate','直通噪声抑制倍率'], ['use_custom_filters','直通应用原始角速度脚本','Rhai'],
@@ -105,6 +106,7 @@ export const settingsCatalog: SettingTarget[] = [
     ['standalone','关闭体感时也启用'], ['enable_input','按住启用（不设置则常开）'], ['pause_input','按住暂停快速转向','按住暂停拨动 暂停摇杆瞄准'], ['suppress','原始摇杆输出'],
   ]),
   ...group('flick','flick-aim','gyro.motion.flick.',[['aim_sensitivity','摇杆瞄准倍率'], ['max_dps','连续瞄准基础转速'], ['vertical_ratio','摇杆纵向比例']]),
+  ...group('flick','flick-turns','gyro.motion.',[['turns','定角转身','180度 一键转身']]),
   ...group('triggers','trigger-stages','trigger_stages.',[
     ['left_mode','左扳机全拉模式'], ['right_mode','右扳机全拉模式'], ['soft_threshold','轻拉阈值','随扳机移动触发轻拉'], ['skip_delay_ms','快速全拉时间窗'],
   ]),

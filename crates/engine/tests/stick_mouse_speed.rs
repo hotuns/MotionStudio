@@ -50,7 +50,7 @@ fn one_second(speed: f32, exponent: f32, deflection: f32, hz: u64) -> i64 {
 
 #[test]
 fn full_stick_speed_reaches_the_configured_counts_per_second_at_each_output_rate() {
-    for speed in [1000., 4000., 10000.] {
+    for speed in [1000., 4000., 10000., 100000.] {
         for hz in [60, 125, 250, 500, 1000, 2000] {
             let total = one_second(speed, 4., 1., hz);
             assert!(

@@ -7,6 +7,7 @@ import {useLanguage} from '../i18n';
 import styles from './MotionControls.module.css';
 import {FilterAxisChoice, MotionControlSettings, MotionBehavior, AccelerationSettings, StabilitySettings, MotionChoice, MotionOutputChoice, MotionCalibrationSettings} from './AdvancedMotion';
 import {CustomFilters} from './CustomFilters';
+import {MotionActionList} from './MotionActionList';
 import {gyroInputs} from '../types';
 import {GyroBindingInput} from './GyroBindingInput';
 import {SettingField, SettingLabel, SettingSection, settingStyles, useSettingUiMode} from './SettingLayout';
@@ -79,7 +80,7 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
                   }}>{label}</button>)}
             </div>
           </div></SettingField>
-          <div className={settingStyles.fieldGrid}>
+          <div className={activation === 'toggle' ? settingStyles.fieldGrid : undefined}>
             {activation!=='always'&&<GyroBindingInput field="activation" value={gyro.activation} passTouch={passTouch}
               blocked={activation==='toggle' ? gyro.pause_input : null} split={split} locked={bindingLocked}
               onChange={value=>update(draft=>{
@@ -124,6 +125,9 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
     </>}
     <MotionCalibrationSettings profile={profile} update={update}
       canMeasure={canMeasure} onOpenCalibration={onOpenCalibration}/>
+    {!passthrough && (pro || gyro.motion.bindings.length > 0) && (
+      <MotionActionList kind="motion" profile={profile} blocked={bindingLocked} update={update}/>
+    )}
     {pro && gyro.enabled&&<>
       <SettingSection key={passthrough?'ds4':'aim'} id={passthrough?'motion-ds4-filters':'motion-filters'}
         title={passthrough?'直通滤波':'采样与自定义滤波'} defaultOpen={passthrough} lazy={!passthrough}

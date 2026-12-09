@@ -8,13 +8,13 @@ export function GameGroups({games, groups, value, onChange}: {
 }) {
   const row = (id:string, name:string, count:number) => <button key={id} type="button" aria-pressed={id === value}
     onClick={() => onChange(id)} className={styles.game}>
-    <StudioIcon name={id ? 'games' : 'folder'} size={16}/>
+    <StudioIcon name={id === '' ? 'overview' : id === allGamesValue ? 'profiles' : 'games'} size={16}/>
     <span translate={id && id !== allGamesValue ? 'no' : undefined} title={name}>{name}</span><small>{count}</small>
   </button>;
   return <nav className={styles.games} aria-label="按游戏浏览">
     {games.length > 0 && row(allGamesValue, '全部游戏', [...groups.values()].reduce((count, rows) => count + rows.length, 0))}
+    {row('', '桌面', groups.get('')?.length ?? 0)}
     {games.map(game => row(game.id, game.name, groups.get(game.id)?.length ?? 0))}
-    {row('', '未归类', groups.get('')?.length ?? 0)}
   </nav>;
 }
 
@@ -24,7 +24,7 @@ export function GameDestination({games, value, onChange, allowNew = false, disab
 }) {
   return <><label className={styles.destination}>所属游戏
     <select value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
-      <option value="">未归类</option>
+      <option value="">桌面</option>
       {games.map(game => <option key={game.id} value={game.id} translate="no">{game.name}</option>)}
       {allowNew && <option value={newGameValue}>新建游戏…</option>}
     </select>

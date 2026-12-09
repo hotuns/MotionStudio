@@ -1,9 +1,5 @@
 .page, .wizard { display: grid; gap: var(--section-gap); color: var(--text-strong); font-size: 13px; }
 .page { --profile-navigation-offset: calc(var(--profile-navigation-height, 0px) + var(--section-gap)); width: 100%; min-width: 0; container: profile / inline-size; }
-.page[data-layout='settings'] {
-  max-inline-size: var(--page-max-width);
-  margin-inline: auto;
-}
 .tabPanel { display: grid; gap: var(--section-gap); min-width: 0; }
 .tabPanel > :global(fieldset.studio-content) { display: grid; align-content: start; gap: 12px; }
 .tabPanel :where(button, input, select, textarea, summary, a[href], [tabindex]):not(dialog *) {
@@ -55,6 +51,7 @@
 .configTabs button:hover:not(:disabled) { background: var(--bg-btn-hover); }
 .configTabs button[aria-current='page'] { color: var(--accent); border-color: var(--panel-border); background: var(--bg-2); box-shadow: var(--panel-shadow); }
 .configTabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tabBadge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 700; line-height: 1; }
 .actionTools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .toolbar, .toolbar > div, .wizardHeader, .wizardFooter, .filters, .dialog header, .dialog footer { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .page button, .wizard button, .dialog button { min-height: 32px; font-size: 12px; }
@@ -77,10 +74,10 @@
   .configTabs { gap: 1px; }
   .configTabs button { padding-inline: 5px; }
 }
-.links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 12px; color: var(--text-mid); }
-.links > div { display: flex; align-items: center; gap: 5px 10px; flex-wrap: wrap; }
-.links button { color: var(--accent); padding: 2px 6px; }
-.links [data-warning=true] { color: var(--warn-text); }
+.links { display: grid; gap: 8px; font-size: 12px; color: var(--text-mid); }
+.links > div { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--panel-border); border-left: 3px solid var(--accent); border-radius: var(--control-radius); background: var(--bg-2); line-height: 1.55; }
+.links button { color: var(--accent); padding: 2px 8px; min-height: 28px; }
+.links [data-warning=true] { border-left-color: var(--warn-accent); background: var(--warn-bg); color: var(--warn-text); }
 .progress { margin-left: auto; display: grid; gap: 5px; text-align: right; } .progress strong { font-size: 24px; } .progress small, .progress span { color: var(--text-muted); font-size: 12px; font-weight: 400; }
 .empty { padding: 22px; max-width: 780px; } .empty h2 { margin-top: 10px; } .empty p { max-width: 620px; line-height: 1.6; }
 .tableCard { min-width: 0; padding: 0; overflow: hidden; scroll-margin-block-start: var(--profile-navigation-offset); } .tableScroll { overflow-x: auto; }

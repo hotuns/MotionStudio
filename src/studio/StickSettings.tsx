@@ -2,7 +2,6 @@ import {memo, useMemo} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {useLanguage} from '../i18n';
 import {Range,Toggle} from './Controls';
-import {OptionPicker} from './OptionPicker';
 import {MotionChoice,type MotionUpdate} from './AdvancedMotion';
 import {bezierFromKnots} from '../bezier';
 import {StickReboundSettings,StickDirectionSettings,StickCalibrationSettings} from './ControllerInputSettings';
@@ -15,7 +14,7 @@ import {useCurvePreview} from './useCurvePreview';
 import {SettingField,SettingLabel,SettingSection,settingStyles,useSettingUiMode} from './SettingLayout';
 import styles from './MotionControls.module.css';
 
-const stickChoices=[{options:[{value:'left',label:'左摇杆'},{value:'right',label:'右摇杆'}]}];
+const stickChoices: readonly (readonly [string, string])[] = [['left', '左摇杆'], ['right', '右摇杆']];
 
 const linearResponse: ResponsePoint[] = [[0,0],[1,1]];
 function StickMouseCurve({stick, update}: {stick: Profile['stick_mouse']; update: MotionUpdate}) {
@@ -101,12 +100,10 @@ export const StickSettings = memo(function StickSettings({profile,update,onMappi
       <Toggle label="启用摇杆鼠标" value={stick.enabled}
         onChange={value=>update(draft=>{freezeInputDeadzones(draft);draft.stick_mouse.enabled=value;})}/>
       {stick.enabled&&<>
-        <SettingField label="摇杆鼠标使用的摇杆"><div className="studio-field"><SettingLabel label="摇杆鼠标使用的摇杆"/>
-          <OptionPicker label="摇杆鼠标使用的摇杆" value={stick.stick} groups={stickChoices}
-            onChange={value=>update(draft=>{freezeInputDeadzones(draft);draft.stick_mouse.stick=value;})}/>
-        </div></SettingField>
+        <MotionChoice label="摇杆鼠标使用的摇杆" settingPath="stick_mouse.stick" value={stick.stick} options={stickChoices}
+          onChange={value=>update(draft=>{freezeInputDeadzones(draft);draft.stick_mouse.stick=value;})}/>
         <div className={settingStyles.fieldGrid}>
-          <Range label="摇杆指针速度" settingPath="stick_mouse.speed" value={stick.speed} min={100} max={10000} step={100} unit=" 点/秒"
+          <Range label="摇杆指针速度" settingPath="stick_mouse.speed" value={stick.speed} min={100} max={100000} step={100} unit=" 点/秒"
             onChange={value=>update(draft=>{draft.stick_mouse.speed=value;})}/>
           {!stick.response_points && stick.response_model!=='bezier' && <Range label="摇杆鼠标响应" value={stick.exponent} min={1} max={4} step={0.1}
             onChange={value=>update(draft=>{draft.stick_mouse.exponent=value;})} help="1 表示线性；数值越大，轻推摇杆越慢、更容易精细瞄准。"/>}

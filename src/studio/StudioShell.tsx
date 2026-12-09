@@ -4,7 +4,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { StudioIcon, type StudioIconName } from './StudioIcon';
 import { Dialog } from './Controls';
-import {CurrentProfilePicker} from './CurrentProfilePicker';
+import {CurrentProfilePicker, type PickerProfileItem} from './CurrentProfilePicker';
 import type {LibraryGame} from '../types';
 import type {CommunityProfile} from '../profile-sharing';
 import {gameTabs, type GameTab} from './game-tabs';
@@ -48,11 +48,16 @@ type Props = {
   layerControls?: ReactNode;
   controllerNavigation: ReactNode;
   profileId: string;
-  profiles: { id: string; name: string }[];
+  activeProfileId?: string | null;
+  editingActive: boolean;
+  profiles: PickerProfileItem[];
   games: LibraryGame[];
   onSelectProfile: (id: string) => void;
   onChooseCommunity: (profile: CommunityProfile, gameId:string) => void;
   onNewProfile: (gameId?:string) => void;
+  onRenameCurrent?: (name: string) => void;
+  onDuplicateCurrent?: (name: string) => Promise<void> | void;
+  onCopyCurrentCode?: () => void;
   onImportJsm: () => void;
   onGamepad: () => void;
   gamepadOn: boolean;
@@ -236,8 +241,20 @@ export function StudioShell(props: Props) {
             <h1 className={styles.srOnly}>{heading.label}</h1>
             <div className={styles.profileSelect} data-profile-picker>
               <StudioIcon name="profiles" size={18} /><span>当前配置</span>
-              <CurrentProfilePicker value={props.profileId} profiles={props.profiles} games={props.games} disabled={blocked}
-                onSelect={props.onSelectProfile} onChooseCommunity={props.onChooseCommunity} onCreate={props.onNewProfile}/>
+              <CurrentProfilePicker
+                value={props.profileId}
+                activeId={props.activeProfileId}
+                profiles={props.profiles}
+                games={props.games}
+                disabled={blocked}
+                onSelect={props.onSelectProfile}
+                onChooseCommunity={props.onChooseCommunity}
+                onCreate={props.onNewProfile}
+                onOpenLibrary={() => props.onNavigate('profiles')}
+                onRenameCurrent={props.onRenameCurrent}
+                onDuplicateCurrent={props.onDuplicateCurrent}
+                onCopyCurrentCode={props.onCopyCurrentCode}
+              />
               {props.dirty && <span className={styles.dirtyDot} title="有未保存的修改" />}
             </div>
             <UiModeSwitch mode={props.uiMode} onChange={props.onUiMode} disabled={props.capturing} />
@@ -283,12 +300,33 @@ export function StudioShell(props: Props) {
           {props.pending && <div className={styles.pendingBar}>
             <div className={styles.editState} role="status">
               <span className={styles.dirtyDot} />
-              <strong>{props.dirty ? '有未保存的修改' : '当前配置尚未应用'}</strong>
+              <strong>
+                {props.dirty
+                  ? props.editingActive
+                    ? '有未保存的修改'
+                    : '有未保存的修改（与运行中的配置不同）'
+                  : '已切换编辑配置，尚未应用'}
+              </strong>
             </div>
             <div className={styles.footerActions}>
               {props.dirty && <button type="button" className="ghost-btn" disabled={blocked} onClick={props.onDiscard}>撤销修改</button>}
-              {props.dirty && <button type="button" className="secondary-btn" disabled={!props.canSave || outputBlocked} onClick={props.onSave}>保存配置<kbd>Ctrl S</kbd></button>}
-              <button type="button" className="primary-btn" disabled={!props.canApply || outputBlocked} onClick={props.onApply}>应用修改<kbd>Ctrl ↵</kbd></button>
+              {props.dirty && props.editingActive ? (
+                <button
+                  type="button"
+                  className="primary-btn"
+                  disabled={(!props.canApply && !props.canSave) || outputBlocked}
+                  onClick={props.canApply ? props.onApply : props.onSave}
+                >
+                  {props.outputOn ? '保存并应用' : '保存配置'}<kbd>Ctrl S</kbd>
+                </button>
+              ) : (
+                <>
+                  {props.dirty && <button type="button" className="secondary-btn" disabled={!props.canSave || outputBlocked} onClick={props.onSave}>仅保存<kbd>Ctrl S</kbd></button>}
+                  <button type="button" className="primary-btn" disabled={!props.canApply || outputBlocked} onClick={props.onApply}>
+                    {props.dirty ? '保存并切换应用' : '切换并应用'}<kbd>Ctrl ↵</kbd>
+                  </button>
+                </>
+              )}
             </div>
           </div>}
           <div className={styles.footerRow}>

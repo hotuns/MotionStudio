@@ -6,6 +6,7 @@ import styles from './ControllerStatusSvg.module.css';
 
 type ControllerStatusSvgProps = {
   bindingCounts?: ReadonlyMap<string, number>
+  controlHints?: ReadonlyMap<string, string>
   showBindingCounts?: boolean
   device?: (Pick<OverlayDevice,'buttons'> & ControllerIdentity) | null
   layout?: ControllerLayout
@@ -13,11 +14,13 @@ type ControllerStatusSvgProps = {
   status?: Pick<OverlayStatus,'buttons'|'axes'> | null
   selectedControl?: string | null
   onSelectControl?: (control: string) => void
+  onHoverControl?: (control: string | null) => void
 }
 
 type SharedControlProps = {
   bound?: boolean
   onSelect?: () => void
+  onHover?: (hovered: boolean) => void
   pressed?: boolean
   selected?: boolean
   title?: string
@@ -89,9 +92,10 @@ const join = (...parts: Array<string | false | null | undefined>) => parts.filte
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
-function controlInteraction(onSelect?: () => void, title?: string) {
-  if (!onSelect) return {};
-  return {role: 'button', tabIndex: 0, 'aria-label': title, onClick: onSelect,
+function controlInteraction(onSelect?: () => void, title?: string, onHover?: (hovered: boolean) => void) {
+  const hoverProps = onHover ? {onMouseEnter: () => onHover(true), onMouseLeave: () => onHover(false)} : {};
+  if (!onSelect) return hoverProps;
+  return {role: 'button', tabIndex: 0, 'aria-label': title, onClick: onSelect, ...hoverProps,
     onKeyDown: (event: KeyboardEvent<SVGGElement>) => {
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(); }
     }};
@@ -120,10 +124,11 @@ function ButtonBubble({
   bound = false,
   selected = false,
   onSelect,
+  onHover,
   title,
 }: ButtonBubbleProps) {
   return (
-    <g className={onSelect ? styles.interactive : undefined} {...controlInteraction(onSelect, title)}>
+    <g className={onSelect ? styles.interactive : undefined} {...controlInteraction(onSelect, title, onHover)}>
       {title && <title>{title}</title>}
       <circle
         className={join(
@@ -162,10 +167,11 @@ function PathButton({
   bound = false,
   selected = false,
   onSelect,
+  onHover,
   title,
 }: PathButtonProps) {
   return (
-    <g className={onSelect ? styles.interactive : undefined} {...controlInteraction(onSelect, title)}>
+    <g className={onSelect ? styles.interactive : undefined} {...controlInteraction(onSelect, title, onHover)}>
       {title && <title>{title}</title>}
       <path
         className={join(
@@ -212,12 +218,13 @@ function TriggerPath({
   bound = false,
   selected = false,
   onSelect,
+  onHover,
   title,
 }: TriggerPathProps) {
   const fillValue = clamp(value, 0, 1)
 
   return (
-    <g className={onSelect ? styles.interactive : undefined} {...controlInteraction(onSelect, title)}>
+    <g className={onSelect ? styles.interactive : undefined} {...controlInteraction(onSelect, title, onHover)}>
       {title && <title>{title}</title>}
       <path
         className={join(
@@ -246,13 +253,14 @@ function Stick({
   bound = false,
   selected = false,
   onSelect,
+  onHover,
   title,
 }: StickProps) {
   const knobX = cx + clamp(x, -1, 1) * 27
   const knobY = cy + 16 + clamp(-y, -1, 1) * 27
 
   return (
-    <g className={onSelect ? styles.interactive : undefined} {...controlInteraction(onSelect, title)}>
+    <g className={onSelect ? styles.interactive : undefined} {...controlInteraction(onSelect, title, onHover)}>
       {title && <title>{title}</title>}
       <circle
         className={join(styles.stickBase, bound && styles.stickBaseBound, selected && styles.stickBaseSelected)}
@@ -286,6 +294,7 @@ export function pressedControllerButtons(status?: ControllerStatusSvgProps['stat
 
 export default function Controller({
   bindingCounts,
+  controlHints,
   showBindingCounts = true,
   showAllControls = false,
   layout,
@@ -293,16 +302,19 @@ export default function Controller({
   status,
   selectedControl,
   onSelectControl,
+  onHoverControl,
 }: ControllerStatusSvgProps) {
   // Live button state uses the runtime input IDs. Mapping counts group the
   // different inputs produced by a physical trigger, stick or touchpad.
   const pressed = pressedControllerButtons(status);
   const [leftStickX, leftStickY, rightStickX, rightStickY, leftTrigger, rightTrigger] = status?.axes ?? [0, 0, 0, 0, 0, 0];
   const isPs = (layout ?? detectedLayout(device)) === 'ps';
-  const mapping = (control: string): SharedControlProps => ({
+  const mapping = (control: string, fallbackTitle?: string): SharedControlProps => ({
     bound: bindingCounts?.has(control),
     selected: control === selectedControl,
     onSelect: (showAllControls || bindingCounts?.has(control)) && onSelectControl ? () => onSelectControl(control) : undefined,
+    onHover: onHoverControl ? hovered => onHoverControl(hovered ? control : null) : undefined,
+    title: controlHints?.get(control) ?? fallbackTitle,
   })
   const extensions = extensionControls.filter(control => device?.buttons.includes(control) || pressed.has(control) || bindingCounts?.has(control) || selectedControl === control);
   const dpadTransform = isPs ? 'translate(-132 -158)' : undefined;
@@ -326,8 +338,7 @@ export default function Controller({
           labelY={46}
           value={leftTrigger}
           pressed={pressed.has('left_trigger')}
-          {...mapping('left_trigger')}
-          title="Left trigger"
+          {...mapping('left_trigger', 'Left trigger')}
         />
         <PathButton
           d={GENERIC_PATHS.leftBumper}
@@ -336,8 +347,7 @@ export default function Controller({
           labelX={270}
           labelY={107}
           pressed={pressed.has('left_shoulder')}
-          {...mapping('left_shoulder')}
-          title="Left bumper"
+          {...mapping('left_shoulder', 'Left bumper')}
         />
 
         <TriggerPath
@@ -350,8 +360,7 @@ export default function Controller({
           labelY={46}
           value={rightTrigger}
           pressed={pressed.has('right_trigger')}
-          {...mapping('right_trigger')}
-          title="Right trigger"
+          {...mapping('right_trigger', 'Right trigger')}
         />
         <PathButton
           d={GENERIC_PATHS.rightBumper}
@@ -360,8 +369,7 @@ export default function Controller({
           labelX={860}
           labelY={107}
           pressed={pressed.has('right_shoulder')}
-          {...mapping('right_shoulder')}
-          title="Right bumper"
+          {...mapping('right_shoulder', 'Right bumper')}
         />
 
         <g transform={dpadTransform}>
@@ -371,8 +379,7 @@ export default function Controller({
             labelX={410}
             labelY={450}
             pressed={pressed.has('dpad_up')}
-            {...mapping('dpad_up')}
-            title="D-pad up"
+            {...mapping('dpad_up', 'D-pad up')}
           />
           <PathButton
             d={GENERIC_PATHS.dpadLeft}
@@ -380,8 +387,7 @@ export default function Controller({
             labelX={355}
             labelY={505}
             pressed={pressed.has('dpad_left')}
-            {...mapping('dpad_left')}
-            title="D-pad left"
+            {...mapping('dpad_left', 'D-pad left')}
           />
           <PathButton
             d={GENERIC_PATHS.dpadRight}
@@ -389,8 +395,7 @@ export default function Controller({
             labelX={465}
             labelY={505}
             pressed={pressed.has('dpad_right')}
-            {...mapping('dpad_right')}
-            title="D-pad right"
+            {...mapping('dpad_right', 'D-pad right')}
           />
           <PathButton
             d={GENERIC_PATHS.dpadDown}
@@ -398,8 +403,7 @@ export default function Controller({
             labelX={410}
             labelY={560}
             pressed={pressed.has('dpad_down')}
-            {...mapping('dpad_down')}
-            title="D-pad down"
+            {...mapping('dpad_down', 'D-pad down')}
           />
         </g>
         <g transform={isPs ? "translate(-92 -97)" : undefined}>
@@ -410,8 +414,7 @@ export default function Controller({
             labelY={300}
             pressed={pressed.has('back')}
             compact
-            {...mapping('back')}
-            title={isPs ? "Share / Create" : "View / Back"}
+            {...mapping('back', isPs ? 'Share / Create' : 'View / Back')}
           />
         </g>
 
@@ -422,8 +425,7 @@ export default function Controller({
             radius={34.957}
             label={isPs ? "△" : "Y"}
             pressed={pressed.has('north')}
-            {...mapping('north')}
-            title="North face button"
+            {...mapping('north', 'North face button')}
           />
           <ButtonBubble
             cx={900}
@@ -431,8 +433,7 @@ export default function Controller({
             radius={34.957}
             label={isPs ? "○" : "B"}
             pressed={pressed.has('east')}
-            {...mapping('east')}
-            title="East face button"
+            {...mapping('east', 'East face button')}
           />
           <ButtonBubble
             cx={830}
@@ -440,8 +441,7 @@ export default function Controller({
             radius={34.957}
             label={isPs ? "×" : "A"}
             pressed={pressed.has('south')}
-            {...mapping('south')}
-            title="South face button"
+            {...mapping('south', 'South face button')}
           />
           <ButtonBubble
             cx={760}
@@ -449,8 +449,7 @@ export default function Controller({
             radius={34.957}
             label={isPs ? "□" : "X"}
             pressed={pressed.has('west')}
-            {...mapping('west')}
-            title="West face button"
+            {...mapping('west', 'West face button')}
           />
         </g>
         <g transform={isPs ? "translate(92 -97)" : undefined}>
@@ -461,8 +460,7 @@ export default function Controller({
             labelY={300}
             pressed={pressed.has('start')}
             compact
-            {...mapping('start')}
-            title={isPs ? "Options" : "Menu / Start"}
+            {...mapping('start', isPs ? 'Options' : 'Menu / Start')}
           />
         </g>
 
@@ -473,8 +471,7 @@ export default function Controller({
           x={leftStickX}
           y={-leftStickY}
           pressed={pressed.has('left_stick_click')}
-          {...mapping('left_stick')}
-          title="Left stick"
+          {...mapping('left_stick', 'Left stick')}
         />
         <Stick
           label={isPs ? 'R3' : 'RS'}
@@ -483,8 +480,7 @@ export default function Controller({
           x={rightStickX}
           y={-rightStickY}
           pressed={pressed.has('right_stick_click')}
-          {...mapping('right_stick')}
-          title="Right stick"
+          {...mapping('right_stick', 'Right stick')}
         />
 
         <ButtonBubble
@@ -493,8 +489,7 @@ export default function Controller({
           radius={28}
           label={isPs ? "PS" : "⌂"}
           pressed={pressed.has('guide')}
-          {...mapping('guide')}
-          title="Home / Guide button"
+          {...mapping('guide', 'Home / Guide button')}
         />
         {(isPs || showAllControls || device?.buttons.includes('touchpad') || pressed.has('touchpad') || bindingCounts?.has('touchpad') || selectedControl === 'touchpad') && (
           <PathButton
@@ -504,8 +499,7 @@ export default function Controller({
             labelY={isPs ? 212 : 251}
             pressed={pressed.has('touchpad')}
             compact
-            {...mapping('touchpad')}
-            title="触摸板"
+            {...mapping('touchpad', '触摸板')}
           />
         )}
         {bindingCounts && showBindingCounts && <g aria-hidden="true">{BINDING_BADGES.map(([control, x, y]) => {

@@ -4,10 +4,11 @@ import {nativeSmoothing} from '../motion-presets';
 import {gyroInputLabel,type Action,type GamepadBinding,type Profile,type ProfileLayer} from '../types';
 import {triggerNames} from './BindingFields';
 import {actionOutputLabel,gamepadControlLabel,virtualGamepadControls} from './GamepadBindingEditor';
-import type {PatchLayer} from './LayerConditions';
 import {settingsCatalog} from './settings-catalog';
 import {motionActionLabels} from './MotionActionEditor';
 import styles from './LayerToolbar.module.css';
+
+export type PatchLayer = (apply: (layer: ProfileLayer, profile: Profile) => void) => void;
 
 const extraLabels:Record<string,string>={
   gamepad_bindings:'虚拟手柄映射',stick_deadzone:'摇杆死区',

@@ -9,6 +9,7 @@ import {Range, Toggle} from './Controls';
 import {SettingField, SettingLabel, SettingSection, settingStyles} from './SettingLayout';
 import {FlickReleaseCurve} from './StabilityCurves';
 import {FlickPreview} from './FlickPreview';
+import {MotionActionList} from './MotionActionList';
 import type {GameTab} from './game-tabs';
 import styles from './MotionControls.module.css';
 import layout from './FlickStickSettings.module.css';
@@ -47,11 +48,14 @@ export const FlickStickSettings = memo(function FlickStickSettings({profile,upda
     lastMode.current=next;
     set({enabled:next!=='aim',only:next==='flick_only',rotate_only:next==='rotate_only',stick_aim:next==='aim'});
   };
-  if(isSensorOutput(g.output))return <section className={layout.unavailable} data-setting-section="flick-main">
-    <strong>传感器直通期间停用快速转向</strong>
-    <p>切换到鼠标或虚拟右摇杆体感输出后，可继续使用已保存的快速转向设置。</p>
-    <button type="button" className="secondary-btn" onClick={()=>onTab('motion')}>前往体感设置</button>
-  </section>;
+  if(isSensorOutput(g.output))return <div className={settingStyles.page}>
+    <section className={layout.unavailable} data-setting-section="flick-main">
+      <strong>传感器直通期间停用快速转向</strong>
+      <p>切换到鼠标或虚拟右摇杆体感输出后，可继续使用已保存的快速转向设置。</p>
+      <button type="button" className="secondary-btn" onClick={()=>onTab('motion')}>前往体感设置</button>
+    </section>
+    <MotionActionList kind="turn" profile={profile} update={update}/>
+  </div>;
   return <div className={settingStyles.page}>
     <section className={styles.gyroHeader} data-enabled={enabled} data-setting-section="flick-main" aria-label="快速转向">
       <div className={styles.gyroMaster}>
@@ -139,7 +143,7 @@ export const FlickStickSettings = memo(function FlickStickSettings({profile,upda
             <div className={styles.curveCalibration}>
               {shared?<p className={styles.hint}>快速转向和体感使用同一种输出，共用转角校准结果。</p>:toStick
                 ?<Range label="游戏满杆角速度" value={g.stick_full_scale_dps} min={30} max={1440} step={1} unit=" °/s" slider={false} onChange={v=>update(p=>{p.gyro.stick_full_scale_dps=v;})}/>
-                :<Range label="基础鼠标计数" value={g.counts_per_degree} min={1} max={100} step={0.5} unit=" /°" slider={false} onChange={v=>update(p=>{p.gyro.counts_per_degree=v;})}/>}
+                :<Range label="每度鼠标移动量" settingPath="gyro.counts_per_degree" value={g.counts_per_degree} min={1} max={100} step={0.5} unit=" /°" slider={false} onChange={v=>update(p=>{p.gyro.counts_per_degree=v;})}/>}
               <button type="button" className="secondary-btn" disabled={!canMeasure||(!g.enabled&&!f.standalone)||(toStick&&profile.virtual_gamepad==='none')}
                 onClick={onFlickCalibration}>{toStick?'校准快速转向（虚拟右摇杆）':'校准快速转向（鼠标）'}</button>
             </div>
@@ -148,5 +152,6 @@ export const FlickStickSettings = memo(function FlickStickSettings({profile,upda
       </div>
       <FlickPreview key={f.stick} profile={profile} axes={axes} mode={mode} onSticks={()=>onTab('sticks')}/>
     </div>
+    <MotionActionList kind="turn" profile={profile} update={update}/>
   </div>;
 });

@@ -1,6 +1,6 @@
-import { chordParts, targetFrom, targetValue, type Entry, type GameEdit, type Settings, type Shortcut, type ShortcutRule, type Status, type Target } from '../types';
+import { chordParts, targetFrom, targetValue, type Entry, type GameEdit, type GameSwitching, type Settings, type Shortcut, type ShortcutRule, type Status, type Target } from '../types';
 import {gameOf} from '../game-library';
-import gameStyles from './GameGroups.module.css';
+import {StudioIcon} from './StudioIcon';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {t} from '../i18n';
@@ -34,32 +34,114 @@ export function ScopedSwitchSettings({gameId, onEdit, ...props}: SwitchProps & {
   const {settings, busy, entries} = props;
   const games = settings.games ?? [];
   const game = games.find(item=>item.id === scope);
-  const local = game?.use_game_rules ? game.switching : null;
-  const running = props.status && !props.status.ui_navigation && props.status.state !== 'idle' && gameOf(games,props.status.profile_id ?? undefined);
+  const runningProfileId = props.status && !props.status.ui_navigation && props.status.state !== 'idle' ? props.status.profile_id ?? undefined : undefined;
+  const runningGame = runningProfileId ? gameOf(games, runningProfileId) : undefined;
+  const runningDesktop = !!runningProfileId && !runningGame;
+  const desktopCount = entries.filter(entry => !gameOf(games, entry.id)).length;
+  const desktopHasRules = settings.cursor_enabled || shortcutRules(settings).length > 0;
   const choose = (id:string) => {setScope(id);setError('');};
+
+  const gamePolicy: GameSwitching | null = game
+    ? (game.use_game_rules && game.switching
+        ? game.switching
+        : {
+            cursor_enabled: false,
+            cursor_debounce_ms: settings.cursor_debounce_ms ?? 250,
+            cursor_shown: targetFrom('none'),
+            cursor_hidden: targetFrom('none'),
+            shortcut_rules: [],
+          })
+    : null;
+  const gameEntries = game ? entries.filter(entry => game.profile_ids.includes(entry.id)) : entries;
+
   return <>
-    {games.length > 0 && <section className={styles.panel}>
-      <div className={styles.heading}><div><h4>切换规则范围</h4>
-        <p>运行时按正在使用的配置所属游戏选择规则。</p></div>
-        {running && <span><span>引擎使用中</span> · <strong translate="no">{running.name}</strong></span>}
-      </div>
-      <div className={gameStyles.actions}>
-        <label className={gameStyles.destination}>编辑规则
-          <select value={game?.id ?? ''} disabled={busy} onChange={e=>choose(e.target.value)}>
-            <option value="">全局规则</option>
-            {games.map(g=><option key={g.id} value={g.id} translate="no">{g.name}</option>)}
-          </select>
-        </label>
-        {game && <label className={gameStyles.check}><input type="checkbox" checked={game.use_game_rules} disabled={busy}
-          onChange={e=>void onEdit({kind:'enable_rules',id:game.id,enabled:e.target.checked}).catch(e=>setError(String(e)))}/>使用游戏专用规则</label>}
-      </div>
-      {game && !local && <p className={styles.hint}>此游戏使用全局规则。 <button type="button" className="secondary-btn" onClick={()=>choose('')}>编辑全局规则</button></p>}
-      {local && <p className={styles.hint}>快捷键和光标切换都使用此游戏的专用规则。关闭后可恢复全局规则。</p>}
-      {error && <p role="alert" className={styles.error}>{error}</p>}
-    </section>}
     <section className={styles.panel}>
       <div className={styles.heading}>
-        <div><h4>游戏内配置提示</h4><p>切换后在右下角显示配置名称。映射在后台发生异常时，也会提醒一次。</p></div>
+        <div>
+          <h4>按游戏配置自动切换</h4>
+          <p>自动切换规则属于各自的游戏：在同一个游戏的多套配置（如战斗 / 菜单 / 载具）之间切换。</p>
+        </div>
+        {runningProfileId && (
+          <span className={styles.runningTag}>
+            <span className={styles.liveDot} aria-hidden="true"/>
+            <span>运行中</span> · <strong translate={runningGame ? 'no' : undefined}>{runningGame?.name ?? '桌面'}</strong>
+          </span>
+        )}
+      </div>
+      <div className={styles.gamePills} role="group" aria-label="选择游戏">
+        <button
+          type="button"
+          className={styles.gamePill}
+          aria-pressed={!game}
+          disabled={busy}
+          onClick={() => choose('')}
+        >
+          {runningDesktop && <span className={styles.liveDot} aria-hidden="true"/>}
+          <StudioIcon name="overview" size={14}/>
+          <span>桌面</span>
+          <small>{desktopCount}</small>
+          {desktopHasRules && <span className={styles.activeRuleDot} title={t('已启用切换规则')} aria-hidden="true"/>}
+        </button>
+        {games.map(item => {
+          const hasRules = item.use_game_rules && (!!item.switching?.cursor_enabled || (item.switching?.shortcut_rules.length ?? 0) > 0);
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={styles.gamePill}
+              aria-pressed={game?.id === item.id}
+              disabled={busy}
+              onClick={() => choose(item.id)}
+            >
+              {runningGame?.id === item.id && <span className={styles.liveDot} aria-hidden="true"/>}
+              <StudioIcon name="games" size={14}/>
+              <span translate="no">{item.name}</span>
+              <small>{item.profile_ids.length}</small>
+              {hasRules && <span className={styles.activeRuleDot} title={t('已启用切换规则')} aria-hidden="true"/>}
+            </button>
+          );
+        })}
+      </div>
+      <p className={styles.hint}>
+        {game
+          ? t('当前编辑「{0}」内的切换规则，仅在运行该游戏的配置时生效。').replace('{0}', game.name)
+          : '当前编辑「桌面」切换规则，用于桌面与通用配置之间的切换。'}
+      </p>
+      {game && gameEntries.length < 2 && (
+        <p className={styles.hint}>
+          {t('「{0}」目前只有 {1} 份配置；在该游戏下再新建一份配置（例如菜单或载具布局），就能在这里设置互相切换。')
+            .replace('{0}', game.name)
+            .replace('{1}', String(gameEntries.length))}
+        </p>
+      )}
+      {error && <p className={styles.error} role="alert">{error}</p>}
+    </section>
+
+    {!game ? (
+      <SwitchSettings key="desktop" {...props}/>
+    ) : (
+      <SwitchSettings
+        key={game.id}
+        {...props}
+        gameOnly
+        settings={{...settings, ...gamePolicy!}}
+        entries={gameEntries}
+        onChange={patch =>
+          void onEdit({
+            kind: 'set_rules',
+            id: game.id,
+            switching: {...gamePolicy!, ...patch, shortcut_rules: gamePolicy!.shortcut_rules},
+          }).catch(e => setError(String(e)))
+        }
+        onSaveRules={shortcut_rules =>
+          onEdit({kind: 'set_rules', id: game.id, switching: {...gamePolicy!, shortcut_rules}})
+        }
+      />
+    )}
+
+    <section className={styles.panel}>
+      <div className={styles.heading}>
+        <div><h4>全局提示 · 游戏内配置提示</h4><p>切换配置后在右下角短暂显示配置名称。映射在后台发生异常时，也会提醒一次。</p></div>
         <label className={styles.toggle}><input type="checkbox" aria-label="显示游戏内配置提示"
           checked={settings.overlay_enabled!==false} disabled={busy} onChange={event=>props.onChange({overlay_enabled:event.target.checked})}/>启用配置提示</label>
       </div>
@@ -76,11 +158,6 @@ export function ScopedSwitchSettings({gameId, onEdit, ...props}: SwitchProps & {
       </div>
       <p className={styles.hint}>提示会自动消失，不抢游戏焦点、不影响点击。支持窗口化和无边框全屏（独占全屏可能不显示，建议改用无边框全屏）。</p>
     </section>
-    {!game ? <SwitchSettings key="global" {...props}/> : local && <SwitchSettings key={game.id} {...props} gameOnly
-      settings={{...settings,...local}} entries={entries.filter(entry=>game.profile_ids.includes(entry.id))}
-      onChange={patch=>void onEdit({kind:'set_rules',id:game.id,switching:{...local,...patch,shortcut_rules:local.shortcut_rules}})
-        .catch(e=>setError(String(e)))}
-      onSaveRules={shortcut_rules=>onEdit({kind:'set_rules',id:game.id,switching:{...local,shortcut_rules}})}/>}
   </>;
 }
 
@@ -109,16 +186,33 @@ function SwitchSettings({ entries, settings, busy, onChange, onSaveRules, status
     finally { setRemoving(false); }
   };
   const profileLabel = (entry:Entry) => {
-    const owner = !gameOnly && gameOf(settings.games ?? [],entry.id);
-    return owner ? owner.name+' / '+entry.profile.name : entry.profile.name;
+    if (gameOnly) return entry.profile.name;
+    const owner = gameOf(settings.games ?? [], entry.id);
+    return (owner ? owner.name : t('桌面')) + ' / ' + entry.profile.name;
   };
   const profiles = {label:'游戏配置', options:entries.map(entry => ({value:entry.id, label:profileLabel(entry), localize:false as const}))};
   const targetOptions = (label: string, value: Target, onSelect: (target: Target) => void) => (
-    <div className={styles.field}>{label}
-      <OptionPicker label={label} value={targetValue(value)} disabled={locked}
-        groups={[{options:[{value:'none',label:'不切换'}, {value:'restore',label:'恢复切换前的配置'}]}, profiles]}
-        onChange={next => onSelect(targetFrom(next))}/>
-    </div>
+    <label className={styles.field}>
+      <span>{label}</span>
+      <select
+        aria-label={label}
+        value={targetValue(value)}
+        disabled={locked}
+        onChange={event => onSelect(targetFrom(event.currentTarget.value))}
+      >
+        <option value="none">不切换</option>
+        <option value="restore">恢复切换前的配置</option>
+        {entries.length > 0 && (
+          <optgroup label={t('游戏配置')}>
+            {entries.map(entry => (
+              <option key={entry.id} value={entry.id} translate="no">
+                {profileLabel(entry)}
+              </option>
+            ))}
+          </optgroup>
+        )}
+      </select>
+    </label>
   );
 
   return <div>
@@ -339,10 +433,22 @@ function ShortcutRuleEditor({initial, otherRules, profiles, busy, status, onPrep
         {recording && <p className={styles.hint} role="status">请按单键或组合键。Esc 取消录入，录入期间暂停游戏输出和自动切换。</p>}
       </section> : <PadShortcutSettings input={pad} status={status} busy={busy||saving}
         onChange={changePad} onPrepare={onPreparePad} onCapture={onPadCapture} onRecordingChange={setPadCapturing}/>}
-      <div className={styles.field}>目标配置
-        <OptionPicker label="快捷键目标配置" placeholder="选择配置" value={target||null} groups={[profiles]} disabled={locked}
-          onChange={next => { setTarget(next);setError(null); }}/>
-      </div>
+      <label className={styles.field}>
+        <span>目标配置</span>
+        <select
+          aria-label="快捷键目标配置"
+          value={target}
+          disabled={locked}
+          onChange={event => { setTarget(event.currentTarget.value); setError(null); }}
+        >
+          <option value="">选择配置</option>
+          {profiles.options.map(option => (
+            <option key={option.value} value={option.value} translate="no">
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
       <Toggle label="再次触发时返回" value={returnOnRepeat} onChange={setReturnOnRepeat} disabled={locked}
         help="开启后，再按一次同一个快捷键就能切回原来的配置。"/>
     </div>

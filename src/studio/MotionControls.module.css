@@ -100,9 +100,17 @@
 .group details { margin-top: 18px; border-top: 1px solid var(--border-1); padding-top: 14px; }
 .group summary { cursor: pointer; font-size: 13px; color: var(--text-mid); }
 .group > button { margin-top: 10px; }
-.gyroBinding { display: grid; gap: 9px; min-width: 0; margin-block: 10px; font-size: 12px; }
+.gyroBinding { display: grid; gap: 8px; min-width: 0; padding-block: 11px; font-size: 12px; }
+.bindingControls { display: grid; gap: 8px; min-width: 0; max-inline-size: 26rem; }
 .bindingHeader, .gyroKeys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-.bindingHeader { min-height: 40px; }
+.bindingHeader { min-height: 32px; align-content: start; }
+@container (min-width: 30rem) {
+  .gyroBinding {
+    grid-template-columns: var(--setting-label-col, 13rem) minmax(0, 1fr);
+    align-items: start;
+    gap: 8px 20px;
+  }
+}
 .gyroKeys { gap: 6px; }
 .gyroKey { display: flex; align-items: center; max-width: 100%; border: 1px solid var(--panel-border); border-radius: var(--control-radius); background: var(--bg-1); }
 .gyroKey > button:first-child { width: auto; min-height: 32px; margin: 0; padding: 4px 8px; background: transparent; border-color: transparent; }

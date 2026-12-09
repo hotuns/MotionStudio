@@ -1,7 +1,7 @@
 import type {Profile, TriggerStageMode, TriggerStagesConfig} from '../types';
+import {t} from '../i18n';
 import {Range, Toggle} from './Controls';
 import {SettingField,SettingLabel,SettingSection,settingStyles,useSettingUiMode} from './SettingLayout';
-import {OptionPicker} from './OptionPicker';
 import type {MotionUpdate} from './AdvancedMotion';
 import {TriggerInputSettings} from './ControllerInputSettings';
 import styles from './MotionControls.module.css';
@@ -19,11 +19,12 @@ const simpleTriggerModes: TriggerStageMode[] = ['no_full', 'no_skip', 'no_skip_e
 const stageDefaults: TriggerStagesConfig = {
   left_mode:'no_skip', right_mode:'no_skip', soft_threshold:0.25, skip_delay_ms:150,
 };
-const choicesFor = (pro: boolean, current: TriggerStageMode) => [{
-  options: (pro ? (Object.keys(triggerModes) as TriggerStageMode[])
-    : simpleTriggerModes.includes(current) ? simpleTriggerModes : [...simpleTriggerModes, current])
-    .map(value => ({value, label: triggerModes[value]})),
-}];
+const modesFor = (pro: boolean, current: TriggerStageMode): TriggerStageMode[] =>
+  pro
+    ? (Object.keys(triggerModes) as TriggerStageMode[])
+    : simpleTriggerModes.includes(current)
+      ? simpleTriggerModes
+      : [...simpleTriggerModes, current];
 
 export function TriggerSettings({profile, layerMode, update, onEditBase}: {
   profile: Profile;
@@ -48,13 +49,17 @@ export function TriggerSettings({profile, layerMode, update, onEditBase}: {
         <div className={settingStyles.fieldGrid}>
           <SettingField label="左扳机全拉模式"><div className="studio-field">
             <SettingLabel label="左扳机全拉模式"/>
-            <OptionPicker label="左扳机全拉模式" value={stage.left_mode} groups={choicesFor(pro, stage.left_mode)}
-              onChange={value => updateStages({left_mode:value as TriggerStageMode})}/>
+            <select aria-label="左扳机全拉模式" value={stage.left_mode}
+              onChange={event => updateStages({left_mode: event.currentTarget.value as TriggerStageMode})}>
+              {modesFor(pro, stage.left_mode).map(mode => <option key={mode} value={mode}>{t(triggerModes[mode])}</option>)}
+            </select>
           </div></SettingField>
           <SettingField label="右扳机全拉模式"><div className="studio-field">
             <SettingLabel label="右扳机全拉模式"/>
-            <OptionPicker label="右扳机全拉模式" value={stage.right_mode} groups={choicesFor(pro, stage.right_mode)}
-              onChange={value => updateStages({right_mode:value as TriggerStageMode})}/>
+            <select aria-label="右扳机全拉模式" value={stage.right_mode}
+              onChange={event => updateStages({right_mode: event.currentTarget.value as TriggerStageMode})}>
+              {modesFor(pro, stage.right_mode).map(mode => <option key={mode} value={mode}>{t(triggerModes[mode])}</option>)}
+            </select>
           </div></SettingField>
         </div>
         {(pro || stage.soft_threshold < 0) && <Toggle label="随扳机移动触发轻拉" value={stage.soft_threshold < 0}

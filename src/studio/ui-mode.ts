@@ -22,6 +22,7 @@ export function isSimpleStudioPage(page: string): boolean {
 
 export const simpleGameTabs: readonly GameTab[] = [
   'actions',
+  'gameActions',
   'motion',
   'sticks',
   'triggers',
@@ -54,7 +55,7 @@ export function isSimpleGameTab(tab: GameTab): boolean {
 export function isTabRelevantForProfile(tab: GameTab, profile?: Profile): boolean {
   if (!profile) return true;
   if (profile.virtual_gamepad === 'none' && (tab === 'compensation' || tab === 'feedback')) return false;
-  if (isSensorOutput(profile.gyro.output) && tab === 'flick') return false;
+  if (isSensorOutput(profile.gyro.output) && tab === 'flick' && !profile.gyro.motion.turns.length) return false;
   return true;
 }
 

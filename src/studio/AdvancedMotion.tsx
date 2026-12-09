@@ -1,4 +1,4 @@
-import {memo, useId, useLayoutEffect, useRef, useState} from 'react';
+import {memo, useContext, useId, useLayoutEffect, useRef, useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {isSensorOutput,sensorOutputLabel} from '../sensor-passthrough';
 import type { MotionConfig, Profile } from '../types';
@@ -6,7 +6,7 @@ import {useLanguage} from '../i18n';
 import {nativeSmoothing,usesJsmAim,smoothingPresets,smoothingPreset,setSmoothingPreset} from '../motion-presets';
 import {bezierFromGainPreview,bezierFromKnots} from '../bezier';
 import { Range, Toggle } from './Controls';
-import {SettingField, SettingLabel, SettingSection, settingStyles} from './SettingLayout';
+import {SettingContext, SettingField, SettingLabel, SettingSection, settingStyles} from './SettingLayout';
 import {PadInputPicker} from './PadInputPicker';
 import {padChoices} from './binding-choices';
 import { CurveEditor } from './CurveEditor';
@@ -42,8 +42,9 @@ export function FilterAxisChoice({profile,update,field,label}:Props&{field:'smoo
     onChange={v=>mutate(update,field,v)}/>;
 }
 export function ControlInput({label,value,onChange}:{label:string;value:string|null;onChange:(v:string|null)=>void}) {
+  const actions = useContext(SettingContext)?.base?.actions;
   return <SettingField label={label}><div className="studio-field"><SettingLabel label={label}/><PadInputPicker label={label} value={value??''}
-    groups={[{options:[{value:'',label:'不设置'}]}, ...padChoices()]} onChange={v=>onChange(v||null)}/></div></SettingField>;
+    groups={[{options:[{value:'',label:'不设置'}]}, ...padChoices(undefined, [], false, undefined, actions)]} onChange={v=>onChange(v||null)}/></div></SettingField>;
 }
 const sticks:[string,string][]=[['right','右摇杆'],['left','左摇杆']];
 const localSpaces = [['pitch_yaw','本地：上下抬头 + 左右平转'],['pitch_roll','本地：上下抬头 + 左右歪手柄']] as const;
@@ -202,11 +203,11 @@ function ButtonStabilitySettings({profile,update}:Props) {
       <SettingField label="触发按键" path={path+'inputs'}>
         <SettingLabel label="触发按键"/>
         {g.inputs.map((input,i)=><div key={input} className={settingStyles.row}>
-          <PadInputPicker label="触发按键" value={input} groups={padChoices(undefined,g.inputs.filter(k=>k!==input))}
+          <PadInputPicker label="触发按键" value={input} groups={padChoices(undefined,g.inputs.filter(k=>k!==input),false,undefined,profile.actions)}
             onChange={key=>{if(key&&!g.inputs.includes(key))set({inputs:g.inputs.map((k,j)=>i===j?key:k)});}}/>
           {g.inputs.length>1&&<button type="button" className="ghost-btn" onClick={()=>set({inputs:g.inputs.filter(k=>k!==input)})}>移除</button>}
         </div>)}
-        {g.inputs.length<8&&<PadInputPicker label="添加触发按键" placeholder="添加触发按键" value="" groups={padChoices(undefined,g.inputs)}
+        {g.inputs.length<8&&<PadInputPicker label="添加触发按键" placeholder="添加触发按键" value="" groups={padChoices(undefined,g.inputs,false,undefined,profile.actions)}
           onChange={key=>{if(key&&!g.inputs.includes(key))set({inputs:[...g.inputs,key]});}}/>}
       </SettingField>
       <Choice label="抑制作用轴" settingPath={path+'axis'} value={g.axis} options={filterAxes} onChange={axis=>set({axis:axis as typeof g.axis})}/>

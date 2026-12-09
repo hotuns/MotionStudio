@@ -1,0 +1,60 @@
+.dialog {
+  width: min(600px, calc(100vw - 40px));
+}
+
+.content {
+  display: grid;
+  gap: 14px;
+}
+
+.breaking {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--warn-accent) 45%, var(--panel-border));
+  border-left: 3px solid var(--warn-accent);
+  border-radius: var(--section-radius);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.breaking h3,
+.highlights h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.breaking p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: inherit;
+}
+
+.breakingTip {
+  font-weight: 550;
+}
+
+.highlights {
+  display: grid;
+  gap: 8px;
+}
+
+.highlights h3 {
+  color: var(--text-strong);
+}
+
+.highlights ul {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-mid);
+}
+
+.highlights strong {
+  color: var(--text-strong);
+}

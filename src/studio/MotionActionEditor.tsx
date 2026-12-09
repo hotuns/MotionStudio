@@ -4,6 +4,7 @@ import {t} from '../i18n';
 import {inputLabel, outputLabel, type MotionBinding, type TurnBinding} from '../types';
 import {Dialog, Range} from './Controls';
 import {OptionPicker} from './OptionPicker';
+import {SettingContext} from './SettingLayout';
 import {PadInputCaptureContext,PadInputPicker} from './PadInputPicker';
 import {outputChoices, padChoices, motionPadChoices} from './binding-choices';
 import {imuOptions, motionPadOutputs, padInputLabel} from './controller-catalog';
@@ -41,21 +42,28 @@ export function newMotionAction(kind: MotionAction['kind']): MotionAction {
 
 function MotionFields({action, onChange}: {action: MotionBinding; onChange: (patch: Partial<MotionBinding>)=>void}) {
   return <>
-    <div className="studio-field">体感输入
-      <OptionPicker label="体感输入" value={action.input}
-        groups={padChoices(imuOptions.map(([value])=>value))}
-        onChange={input=>onChange({input,range:imuOptions.find(([id])=>id===input)![2]})}/>
-    </div>
+    <label className="studio-field">体感输入
+      <select aria-label="体感输入" value={action.input}
+        onChange={event => {
+          const input = event.currentTarget.value;
+          onChange({input, range: imuOptions.find(([id]) => id === input)![2]});
+        }}>
+        {imuOptions.map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+      </select>
+    </label>
     <div className="studio-field">映射输出
       <OptionPicker label="映射输出" value={action.output}
         groups={[...outputChoices(),...motionPadChoices()]}
         onChange={output=>onChange({output})}/>
     </div>
-    <div className="studio-field">触发方式
-      <OptionPicker label="触发方式" value={action.mode} groups={[{options:[
-        {value:'hold',label:'保持'},{value:'toggle',label:'越过阈值时切换'},{value:'turbo',label:'按住连发'},
-      ]}]} onChange={mode=>onChange({mode:mode as MotionBinding['mode']})}/>
-    </div>
+    <label className="studio-field">触发方式
+      <select aria-label="触发方式" value={action.mode}
+        onChange={event => onChange({mode: event.currentTarget.value as MotionBinding['mode']})}>
+        <option value="hold">保持</option>
+        <option value="toggle">越过阈值时切换</option>
+        <option value="turbo">按住连发</option>
+      </select>
+    </label>
     <Range label="达到满量程的输入" value={action.range} min={0.01}
       max={action.input.startsWith('imu_tilt')?90:action.input.startsWith('imu_accel')?8:4000}
       step={action.input.startsWith('imu_accel')?0.05:1}
@@ -80,14 +88,17 @@ function MotionFields({action, onChange}: {action: MotionBinding; onChange: (pat
 }
 
 function TurnFields({action, onChange,inputLayout}: {inputLayout:ControllerLayout; action: TurnBinding; onChange: (patch: Partial<TurnBinding>)=>void}) {
+  const actions = useContext(SettingContext)?.base?.actions;
   return <>
     <div className="studio-field">转身按键
-      <PadInputPicker label="转身按键" value={action.input} groups={padChoices(undefined,[],false,inputLayout)} onChange={input=>onChange({input})}/>
+      <PadInputPicker label="转身按键" value={action.input} groups={padChoices(undefined,[],false,inputLayout,actions)} onChange={input=>onChange({input})}/>
     </div>
-    <div className="studio-field">转身输出
-      <OptionPicker label="转身输出" value={action.output} groups={[{options:turnOutputs}]}
-        onChange={output=>onChange({output:output as TurnBinding['output']})}/>
-    </div>
+    <label className="studio-field">转身输出
+      <select aria-label="转身输出" value={action.output}
+        onChange={event => onChange({output: event.currentTarget.value as TurnBinding['output']})}>
+        {turnOutputs.map(item => <option key={item.value} value={item.value}>{t(item.label)}</option>)}
+      </select>
+    </label>
     <Range label="转身角度（正数向右）" value={action.degrees} min={-720} max={720} step={1} unit="°"
       onChange={degrees=>onChange({degrees})}/>
     <Range label="完成时间" value={action.duration_ms} min={0} max={5000} step={1} unit=" ms"

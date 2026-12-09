@@ -852,7 +852,7 @@ impl Profile {
         let s = &self.stick_mouse;
         if !["left", "right"].contains(&s.stick.as_str())
             || !s.speed.is_finite()
-            || !(1.0..=10000.0).contains(&s.speed)
+            || !(1.0..=100000.0).contains(&s.speed)
             || !s.deadzone.is_finite()
             || !(0.0..0.95).contains(&s.deadzone)
             || !s.exponent.is_finite()

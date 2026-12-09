@@ -37,14 +37,14 @@ const baseProfile = () => ({
   },
 });
 
-test('simple mode shows 5 core game tabs and pro mode shows all 9 tabs', () => {
+test('simple mode shows 6 core game tabs and pro mode shows all 9 tabs', () => {
   assert.deepEqual(
     visibleGameTabs('simple').map(tab => tab.id),
-    ['actions', 'motion', 'sticks', 'triggers', 'feedback'],
+    ['actions', 'gameActions', 'motion', 'sticks', 'triggers', 'feedback'],
   );
   assert.equal(visibleGameTabs('pro').length, 9);
   assert.equal(isSimpleGameTab('actions'), true);
-  assert.equal(isSimpleGameTab('gameActions'), false);
+  assert.equal(isSimpleGameTab('gameActions'), true);
   assert.equal(isSimpleGameTab('flick'), false);
   assert.equal(isSimpleStudioPage('games'), true);
   assert.equal(isSimpleStudioPage('overlay'), false);
@@ -70,7 +70,7 @@ test('visibleGameTabs hides virtual-gamepad-only tabs in keyboard/mouse mode and
   const km = baseProfile();
   assert.deepEqual(
     visibleGameTabs('simple', km).map(tab => tab.id),
-    ['actions', 'motion', 'sticks', 'triggers'],
+    ['actions', 'gameActions', 'motion', 'sticks', 'triggers'],
   );
   assert.equal(visibleGameTabs('pro', km).some(tab => tab.id === 'compensation'), false);
   assert.equal(visibleGameTabs('pro', km).some(tab => tab.id === 'feedback'), false);
@@ -80,4 +80,7 @@ test('visibleGameTabs hides virtual-gamepad-only tabs in keyboard/mouse mode and
   ds.gyro.output = 'dualsense_imu';
   assert.equal(visibleGameTabs('pro', ds).some(tab => tab.id === 'flick'), false);
   assert.equal(visibleGameTabs('simple', ds).some(tab => tab.id === 'feedback'), true);
+
+  ds.gyro.motion.turns = [{name: 'Turn', input: 'right_stick_click', output: 'mouse', degrees: 180, duration_ms: 100}];
+  assert.equal(visibleGameTabs('pro', ds).some(tab => tab.id === 'flick'), true);
 });
