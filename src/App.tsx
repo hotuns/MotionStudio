@@ -943,6 +943,32 @@ export default function App() {
 
   function closeEditor() { cancelCapture(); setEditor(null); }
 
+  function deleteEditing() {
+    if (!editor || !profile || !draft) return;
+    const {index, previousPad} = editor;
+    if (previousPad !== undefined) {
+      const bindings = profile.gamepad_bindings ?? virtualGamepadControls(profile.virtual_gamepad).map(output => ({input: output, output}));
+      update(current => {
+        const next = structuredClone(current.gamepad_bindings ?? bindings);
+        next.splice(previousPad, 1);
+        current.gamepad_bindings = next;
+      });
+      closeEditor();
+      return;
+    }
+    if (index !== null) {
+      const target = profile.actions[index];
+      if (target && !editingLayer && actionUsers(draft.profile, target).length) {
+        notify('该动作正被配置层条件引用，请先在「管理层」中清除旧条件。', true);
+        return;
+      }
+      update(current => {
+        current.actions.splice(index, 1);
+      });
+      closeEditor();
+    }
+  }
+
   function finishEditing(travel:boolean) {
     if (!editor || (!travel && !editor.action.name.trim()) || !editor.action.input || !editor.action.output) return;
     const { action, index, previousPad } = editor;
@@ -1725,7 +1751,7 @@ export default function App() {
     {editor && <ActionEditor device={device} key={editingLayer+':'+String(editor.index)} action={editor.action} previousPad={editor.previousPad} isNew={editor.index===null&&editor.previousPad===undefined} profile={profile} baseActions={draft?.profile.actions} index={editor.index} split={(device?.touchpads ?? 0)>=2}
       stickRecording={gamepadRecording} canRecordStick={!!devicePath && !!snapshot?.engine_ready && !waiting && !measuring && !status?.binding_capture}
       onRecordStick={onGamepadInput=>beginCapture({kind:'pad',index:null,wholeStick:true,onGamepadInput})}
-      onChange={updateEditor} onClose={closeEditor} onSubmit={finishEditing} error={dialogError} busy={busy}
+      onChange={updateEditor} onClose={closeEditor} onSubmit={finishEditing} onDelete={deleteEditing} error={dialogError} busy={busy}
       capture={actionRecording} onCapture={(kind,outerRing,replaceOutput)=>startCapture(kind,null,outerRing,replaceOutput)} onCancelCapture={cancelCapture} onAssignEscape={assignEscapeCapture}
       layerName={draft?.profile.layers?.find(layer=>layer.id===editingLayer)?.name} navigation={navigationOn}/>}
     {deleting && <Dialog title="删除这份配置？" onClose={() => setDeleting(null)} error={dialogError} actions={<>

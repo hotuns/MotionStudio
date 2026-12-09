@@ -272,6 +272,12 @@ export function ActionMappings({
                 (draft.gamepad_bindings ??= structuredClone(gamepadBindings)).splice(index, 1);
               });
             }}
+            onRemoveMotion={(kind, index) => {
+              onUpdate(draft => {
+                if (kind === 'motion') draft.gyro.motion.bindings.splice(index, 1);
+                else draft.gyro.motion.turns.splice(index, 1);
+              });
+            }}
             onCaptureOutput={onCaptureOutput}
             onCancelCapture={onCancelCapture}
             onAssignEscape={onAssignEscape}

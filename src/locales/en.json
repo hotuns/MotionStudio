@@ -4430,6 +4430,8 @@
   "{0}已同时开启「快速转向」，普通摇杆输出仍会保留。": "{0} also has Flick Stick enabled; normal stick output is still sent.",
   "传感器直通时不会启用「快速转向」（原参数已保留）。": "Flick Stick is paused during sensor passthrough (your settings are kept).",
   "已开启「线性补偿」，右摇杆输出会自动校正游戏自带的视角加速。": "Linear Compensation is on; right-stick output automatically counters the game's built-in camera acceleration.",
+  "删除映射": "Delete mapping",
+  "该动作正被配置层条件引用，请先在「管理层」中清除旧条件。": "This action is referenced by a legacy layer condition. Clear the legacy condition in Manage Layers first.",
   "软件更新": "Software update",
   "更新来源": "Update source",
   "跟随界面语言（{0}）": "Use app language ({0})",

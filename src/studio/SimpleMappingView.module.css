@@ -519,21 +519,53 @@
 }
 
 .ruleCard {
-  display: grid;
-  gap: 6px;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
   width: 100%;
-  padding: 10px 12px;
   border: 1px solid var(--panel-border);
   border-radius: var(--control-radius);
   background: var(--bg-1);
+  overflow: hidden;
+}
+
+.ruleCard:hover {
+  border-color: var(--accent);
+}
+
+.ruleMain {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
   color: var(--text-strong);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.ruleCard:hover:not(:disabled) {
-  border-color: var(--accent);
+.ruleDeleteBtn {
+  flex-shrink: 0;
+  padding: 0 10px;
+  border: 0;
+  border-left: 1px solid var(--panel-border);
+  background: transparent;
+  color: var(--danger-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ruleDeleteBtn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger-text) 12%, transparent);
+}
+
+.ruleDeleteBtn:disabled {
+  opacity: .45;
+  cursor: default;
 }
 
 .ruleTop {

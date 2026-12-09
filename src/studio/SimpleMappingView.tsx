@@ -53,6 +53,7 @@ type Props = {
   onQuickGamepadBind: (control: string, targetControl: string, existingIndex: number | null) => void;
   onRemoveAction: (index: number) => void;
   onRemoveGamepad: (index: number) => void;
+  onRemoveMotion?: (kind: 'motion' | 'turn', index: number) => void;
   onCaptureOutput: (onOutput: (output: string) => void) => void;
   onCancelCapture: () => void;
   onAssignEscape: () => void;
@@ -117,6 +118,7 @@ export function SimpleMappingView({
   onQuickGamepadBind,
   onRemoveAction,
   onRemoveGamepad,
+  onRemoveMotion,
   onCaptureOutput,
   onCancelCapture,
   onAssignEscape,
@@ -680,27 +682,46 @@ export function SimpleMappingView({
                 {selectedEntries.map(entry => {
                   const summary = entrySummary(entry);
                   const inherited = !!layerId && !entry.layerId && entry.kind !== 'setting';
+                  const isLegacyLayer = !!layerId && !profile.layers?.find(l => l.id === layerId)?.patch;
+                  const canDelete = entry.kind !== 'setting' && !(isLegacyLayer && inherited);
                   return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      className={styles.ruleCard}
-                      disabled={locked}
-                      onClick={() => onOpen(entry)}
-                    >
-                      <div className={styles.ruleTop}>
-                        <strong translate="no">{summary.title}</strong>
-                        {(summary.badge || inherited) && (
-                          <span className={styles.ruleBadge}>
-                            {inherited ? '继承基础层' : summary.badge}
-                          </span>
-                        )}
-                      </div>
-                      <div className={styles.ruleBottom}>
-                        <kbd>{summary.output}</kbd>
-                        <span className={styles.ruleAction}>编辑 →</span>
-                      </div>
-                    </button>
+                    <div key={entry.id} className={styles.ruleCard}>
+                      <button
+                        type="button"
+                        className={styles.ruleMain}
+                        disabled={locked}
+                        onClick={() => onOpen(entry)}
+                      >
+                        <div className={styles.ruleTop}>
+                          <strong translate="no">{summary.title}</strong>
+                          {(summary.badge || inherited) && (
+                            <span className={styles.ruleBadge}>
+                              {inherited ? '继承基础层' : summary.badge}
+                            </span>
+                          )}
+                        </div>
+                        <div className={styles.ruleBottom}>
+                          <kbd>{summary.output}</kbd>
+                          <span className={styles.ruleAction}>编辑 →</span>
+                        </div>
+                      </button>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          className={styles.ruleDeleteBtn}
+                          disabled={locked}
+                          aria-label={t('删除') + ' ' + summary.title}
+                          title={t('删除')}
+                          onClick={() => {
+                            if (entry.kind === 'binding') onRemoveAction(entry.index);
+                            else if (entry.kind === 'gamepad') onRemoveGamepad(entry.index);
+                            else if (entry.kind === 'motion' || entry.kind === 'turn') onRemoveMotion?.(entry.kind, entry.index);
+                          }}
+                        >
+                          删除
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
                 {onAssignPending && unassignedActions.length > 0 && (

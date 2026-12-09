@@ -2239,7 +2239,7 @@ dependencies = [
 
 [[package]]
 name = "motion-core"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "anyhow",
  "cc",
@@ -2264,7 +2264,7 @@ dependencies = [
 
 [[package]]
 name = "motion-engine"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "anyhow",
  "motion-core",
@@ -2287,7 +2287,7 @@ dependencies = [
 
 [[package]]
 name = "motion-studio"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

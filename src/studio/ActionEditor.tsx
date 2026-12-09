@@ -32,7 +32,7 @@ const sectionForOutput=(value:string):KeyboardSection=>{
   return key?.group==='numpad'?'numpad':key?.group==='navigation'||key?.group==='modifier'&&!primaryModifiers.includes('key:'+key.name)||key?.group==='function'&&Number(key.name.slice(1))>12?'extended':'main';
 };
 
-export function ActionEditor({action,isNew,profile,baseActions,index,previousPad,stickRecording,canRecordStick,onRecordStick,onChange,onClose,onSubmit,capture,onCapture,onCancelCapture,onAssignEscape,busy,error,layerName,navigation=false,split=false,device}:{action:Action;isNew:boolean;profile?:Profile;baseActions?:Action[];index:number|null;previousPad?:number;stickRecording?:GamepadBindingRecording;canRecordStick:boolean;onRecordStick:(onInput:(input:string)=>void)=>void;onChange:(patch:Partial<Action>)=>void;onClose:()=>void;onSubmit:(travel:boolean)=>void;capture:Capture|null;onCapture:(kind:CaptureKind,outerRing?:boolean,replaceOutput?:boolean)=>void;onCancelCapture:()=>void;onAssignEscape:()=>void;busy:boolean;error?:string;layerName?:string;navigation?:boolean;split?:boolean;device?:ControllerIdentity|null}) {
+export function ActionEditor({action,isNew,profile,baseActions,index,previousPad,stickRecording,canRecordStick,onRecordStick,onChange,onClose,onSubmit,onDelete,capture,onCapture,onCancelCapture,onAssignEscape,busy,error,layerName,navigation=false,split=false,device}:{action:Action;isNew:boolean;profile?:Profile;baseActions?:Action[];index:number|null;previousPad?:number;stickRecording?:GamepadBindingRecording;canRecordStick:boolean;onRecordStick:(onInput:(input:string)=>void)=>void;onChange:(patch:Partial<Action>)=>void;onClose:()=>void;onSubmit:(travel:boolean)=>void;onDelete?:()=>void;capture:Capture|null;onCapture:(kind:CaptureKind,outerRing?:boolean,replaceOutput?:boolean)=>void;onCancelCapture:()=>void;onAssignEscape:()=>void;busy:boolean;error?:string;layerName?:string;navigation?:boolean;split?:boolean;device?:ControllerIdentity|null}) {
   const layout=useControllerLayout(device);
   const [multi,setMulti]=useState(chordParts(action.output).length>1);
   const [continuousTrigger,setContinuousTrigger]=useState(previousPad!==undefined && padLayout.triggers.includes(action.input) && padLayout.triggers.includes(action.output.slice(4)));
@@ -109,7 +109,11 @@ export function ActionEditor({action,isNew,profile,baseActions,index,previousPad
     }
   }
   return <Dialog title={isNew?'添加动作':'设置游戏动作'} className={styles.editorDialog} onClose={onClose} onSubmit={()=>{if(ready&&!locked)onSubmit(travel);}} error={error}
-    actions={<><button type="button" className="secondary-btn" data-cancel-capture onClick={onClose}>取消</button><button type="submit" className="primary-btn" disabled={locked||!ready}>完成</button></>}>
+    actions={<>
+      {!isNew && onDelete && <button type="button" className={styles.deleteBtn} disabled={locked} onClick={onDelete}>删除映射</button>}
+      <button type="button" className="secondary-btn" data-cancel-capture onClick={onClose}>取消</button>
+      <button type="submit" className="primary-btn" disabled={locked||!ready}>完成</button>
+    </>}>
     <div className={styles.identity}><label>动作名称<input aria-label="动作名称" autoFocus required value={action.name} disabled={locked||travel} onChange={event=>onChange({name:event.target.value})}/></label>
       <span className={styles.context}>编辑层：{layerName?<strong translate="no">{layerName}</strong>:<strong>基础层</strong>}</span></div>
     <div className={styles.columns}>
