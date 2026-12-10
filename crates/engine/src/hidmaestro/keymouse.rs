@@ -2,7 +2,7 @@
 //! Relative motion coalesces only between discrete input transitions. ACK waits
 //! and descriptor-sized splitting happen exclusively on this I/O worker.
 use crate::{
-    output::{KeyMousePreview, KeyMouseTrace, MouseTrace, MouseTracePoint, OutputStats},
+    output::{KeyMousePreview, KeyMouseTrace, MouseTrace, MouseTracePoint, OutputInterruption, OutputStats},
     timing::{next_output_deadline, CONTINUOUS_OUTPUT_INTERVAL},
 };
 use anyhow::{bail, Context, Result};
@@ -30,6 +30,7 @@ pub(super) trait ReportWriter: Send + 'static {
         true
     }
     fn write(&mut self, report: &[u8], delivery: Delivery) -> Result<()>;
+    fn finish_release(&mut self, _deadline: Instant) -> Result<()> { Ok(()) }
     fn finish(&mut self) -> Result<()> {
         Ok(())
     }
@@ -51,6 +52,7 @@ pub(super) enum Report {
     },
 }
 struct Pending {
+    merged: bool,
     report: Report,
     queued: Instant,
 }
@@ -64,6 +66,7 @@ struct State {
     stopped: bool,
     busy: bool,
     error: Option<String>,
+    interrupted: Option<OutputInterruption>,
     stats: OutputStats,
     mouse_trace: MouseTrace,
     key_mouse_trace: KeyMouseTrace,
@@ -94,10 +97,19 @@ impl Shared {
         let mut mouse = self.mouse.lock().unwrap_or_else(|error| error.into_inner());
         run(mouse.as_mut())
     }
+    fn interrupt(&self, s: &mut State, cause: OutputInterruption) {
+        s.generation += 1;
+        s.interrupted = Some(cause);
+        s.queue.clear();
+        s.stats.interruptions += 1;
+        s.reset = true;
+        self.wake.notify_one();
+    }
     fn error(s: &State) -> Result<()> {
         if let Some(error) = &s.error {
             bail!("{error}");
         }
+        if let Some(cause) = s.interrupted { return Err(cause.into()); }
         if s.stopped || s.closing {
             bail!("HIDMaestro 键鼠输出线程已停止");
         }
@@ -196,6 +208,7 @@ impl KeyMouse {
                 bail!("HIDMaestro 鼠标位移过大");
             }
             if let Some(Pending {
+                merged,
                 report:
                     Report::Motion {
                         buttons: old_buttons,
@@ -211,8 +224,11 @@ impl KeyMouse {
                     if next_x.unsigned_abs() > MAX_MOTION as u64
                         || next_y.unsigned_abs() > MAX_MOTION as u64
                     {
-                        bail!("HIDMaestro 鼠标输出积压，已暂停映射");
+                        let cause = OutputInterruption("HIDMaestro 鼠标位移积压");
+                        self.shared.interrupt(&mut s, cause);
+                        return Err(cause.into());
                     }
+                    *merged = true;
                     *old_x = next_x;
                     *old_y = next_y;
                     s.stats.coalesced_motion += 1;
@@ -221,9 +237,12 @@ impl KeyMouse {
             }
         }
         if s.queue.len() >= MAX_QUEUE {
-            bail!("HIDMaestro 输出队列已满，已暂停映射");
+            let cause = OutputInterruption("HIDMaestro 输出队列已满");
+            self.shared.interrupt(&mut s, cause);
+            return Err(cause.into());
         }
         s.queue.push_back(Pending {
+            merged: false,
             report,
             queued: Instant::now(),
         });
@@ -247,12 +266,15 @@ impl KeyMouse {
         if s.stopped {
             bail!("HIDMaestro 键鼠输出线程已停止");
         }
-        s.generation += 1;
+        // Join the worker's priority release if it already fenced this interval.
+        if s.interrupted.is_none() {
+            s.generation += 1;
+            s.queue.clear();
+            s.reset = true;
+            self.shared.wake.notify_one();
+        }
         let generation = s.generation;
-        s.queue.clear();
-        s.reset = true;
-        self.shared.wake.notify_one();
-        let deadline = Instant::now() + Duration::from_millis(250);
+        let deadline = Instant::now() + Duration::from_millis(750);
         while s.reset_done < generation && !s.stopped {
             let left = deadline
                 .checked_duration_since(Instant::now())
@@ -264,6 +286,7 @@ impl KeyMouse {
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
+        if s.error.is_none() { s.interrupted = None; }
         Shared::error(&s)
     }
     pub(super) fn stop(&mut self) -> Result<()> {
@@ -390,9 +413,14 @@ impl<K: ReportWriter> Devices<'_, K> {
         result
     }
     fn neutral(&mut self) -> Result<()> {
+        // Publish both releases first. A blocked keyboard must never hold a
+        // mouse button down (or vice versa). Both share a single timeout.
+        let deadline = Instant::now() + Duration::from_millis(500);
         let keys = self.keyboard([0; KEYBOARD_REPORT_SIZE], Delivery::Release);
         let mouse = self.mouse([0; 7], Delivery::Release);
         self.next_scroll = Instant::now();
+        let keys = keys.and_then(|_| self.keyboard.finish_release(deadline));
+        let mouse = mouse.and_then(|_| self.shared.with_mouse(|w| w.finish_release(deadline)));
         keys.and(mouse)
     }
     fn wait_until(&self, deadline: Instant) {
@@ -413,7 +441,16 @@ impl<K: ReportWriter> Devices<'_, K> {
         state.stats.wait_max_us = state.stats.wait_max_us.max(us);
         result
     }
-    fn deliver(&mut self, generation: u64, report: Report) -> Result<()> {
+    fn deliver(&mut self, generation: u64, pending: Pending) -> Result<()> {
+        let Pending { report, queued: since, mut merged } = pending;
+        let mut parts = 0_i64;
+        let fresh = || -> Result<()> {
+            if since.elapsed() >= MAX_QUEUE_AGE {
+                return Err(OutputInterruption("HIDMaestro 输出积压达到 100 ms").into());
+            }
+            Ok(())
+        };
+        fresh()?;
         if !self.shared.current(generation) {
             return Ok(());
         }
@@ -424,9 +461,13 @@ impl<K: ReportWriter> Devices<'_, K> {
                 if !self.shared.current(generation) {
                     return Ok(());
                 }
+                fresh()?;
                 self.keyboard(bytes, Delivery::Confirmed)
             }
             Report::Buttons(buttons) => {
+                self.finish_mouse()?;
+                if !self.shared.current(generation) { return Ok(()); }
+                fresh()?;
                 self.mouse(mouse_report(buttons, 0, 0, 0, 0), Delivery::Confirmed)
             }
             Report::Motion {
@@ -445,30 +486,51 @@ impl<K: ReportWriter> Devices<'_, K> {
                     // Never look past a key, wheel, button or reset boundary.
                     if let Some(Pending {
                         report: Report::Motion { buttons: next, x: dx, y: dy },
-                        queued,
+                        queued, ..
                     }) = s.queue.front()
                     {
                         let age = queued.elapsed();
                         let combined = [x + dx, y + dy];
-                        if buttons == *next && age <= MAX_QUEUE_AGE
+                        if parts == 0 && buttons == *next && age <= MAX_QUEUE_AGE
                             && combined.iter().all(|v| v.unsigned_abs() <= 32767)
                         {
+                            merged = true;
                             [x, y] = combined;
                             s.queue.pop_front();
                             s.stats.coalesced_motion += 1;
                             s.stats.queue_max_us = s.stats.queue_max_us.max(age.as_micros() as u64);
                         }
                     }
+                    fresh()?;
+                    if parts == 0 && merged {
+                        let age = since.elapsed().as_micros() as i64;
+                        s.stats.queue_max_us = s.stats.queue_max_us.max(age as u64);
+                        if age >= 8_000 {
+                            // Pace only accumulated, unsent movement. Never
+                            // split a single fast flick just because it is large.
+                            parts = (age / 4_000).clamp(2, 4);
+                            s.stats.paced_motion += 1;
+                            if age > 30_000 {
+                                x = x * 30_000 / age;
+                                y = y * 30_000 / age;
+                                s.stats.trimmed_motion += 1;
+                            }
+                        }
+                    }
                 }
-                let dx = x.clamp(-32767, 32767) as i16;
-                let dy = y.clamp(-32767, 32767) as i16;
+                // Do not delay a one-count correction behind empty reports.
+                parts = parts.min(x.abs().max(y.abs())).max(1);
+                let step = |v: i64| (v / parts).clamp(-32767, 32767) as i16;
+                let dx = step(x);
+                let dy = step(y);
+                parts = (parts - 1).max(1);
                 self.mouse(mouse_report(buttons, dx, dy, 0, 0), Delivery::Stream)?;
                 x -= i64::from(dx);
                 y -= i64::from(dy);
                 if x == 0 && y == 0 {
                     return Ok(());
                 }
-                // Only descriptor-sized overflow needs an additional report.
+                // No catch-up burst, even when a second ACK is delayed.
                 self.timer.wait(CONTINUOUS_OUTPUT_INTERVAL);
             },
             Report::Scroll {
@@ -477,6 +539,8 @@ impl<K: ReportWriter> Devices<'_, K> {
                 mut vertical,
             } => loop {
                 self.pace_scroll();
+                self.finish_mouse()?;
+                fresh()?;
                 if !self.shared.current(generation) {
                     return Ok(());
                 }
@@ -535,8 +599,8 @@ fn run(shared: &Shared, keyboard: impl ReportWriter) {
             s.mouse_trace.clear();
             s.key_mouse_trace = KeyMouseTrace::default();
             if let Err(e) = result {
-                s.error
-                    .get_or_insert_with(|| format!("HIDMaestro 输出释放失败：{e:#}"));
+                let reason = s.interrupted.map(|cause| format!("{cause}；")).unwrap_or_default();
+                s.error.get_or_insert_with(|| format!("{reason}HIDMaestro 输出释放失败：{e:#}"));
             }
             shared.wake.notify_all();
             if closing {
@@ -554,21 +618,18 @@ fn run(shared: &Shared, keyboard: impl ReportWriter) {
             .queue_max_us
             .max(age.as_micros().min(u128::from(u64::MAX)) as u64);
         drop(s);
-        let result = if age > MAX_QUEUE_AGE {
-            Err(anyhow::anyhow!(
-                "HIDMaestro 输出积压超过 100 ms，已暂停映射"
-            ))
-        } else {
-            devices.deliver(generation, pending.report)
-        };
-        if let Err(e) = result {
-            {
-                let mut s = shared.lock();
-                s.error
-                    .get_or_insert_with(|| format!("HIDMaestro 键鼠输出失败：{e:#}"));
+        if let Err(e) = devices.deliver(generation, pending) {
+            let mut s = shared.lock();
+            if let Some(&cause) = e.downcast_ref::<OutputInterruption>() {
+                if s.generation == generation && !s.closing {
+                    shared.interrupt(&mut s, cause);
+                }
+            } else {
+                s.error.get_or_insert_with(|| format!("HIDMaestro 键鼠输出失败：{e:#}"));
                 s.queue.clear();
+                drop(s);
+                let _ = devices.neutral();
             }
-            let _ = devices.neutral();
         }
         let mut s = shared.lock();
         s.busy = false;
@@ -959,9 +1020,11 @@ mod tests {
             io.submit(Report::Buttons(1)).unwrap();
         }
         assert!(io.submit(Report::Buttons(0)).is_err());
-        assert_eq!(io.stats().queued, MAX_QUEUE);
+        assert_eq!(io.stats().queued, 0);
+        assert!(io.poll().unwrap_err().is::<OutputInterruption>());
         let shared = Arc::new(Shared::new(fake(true)));
         shared.lock().queue.push_back(Pending {
+            merged: true,
             report: Report::Motion {
                 buttons: 0,
                 x: 999,
@@ -975,11 +1038,12 @@ mod tests {
         {
             let mut s = shared.lock();
             let deadline = Instant::now() + Duration::from_secs(2);
-            while s.error.is_none() || s.busy {
+            while s.interrupted.is_none() || s.busy || s.reset {
                 let left = deadline.checked_duration_since(Instant::now()).unwrap();
                 s = shared.wake.wait_timeout(s, left).unwrap().0;
             }
-            assert!(s.error.as_ref().unwrap().contains("100 ms"));
+            assert!(s.interrupted.unwrap().0.contains("100 ms"));
+            assert!(s.error.is_none());
             s.closing = true;
             shared.wake.notify_one();
         }
@@ -990,6 +1054,38 @@ mod tests {
             .iter()
             .all(|(_, b)| b.iter().all(|v| *v == 0)));
     }
+    #[test]
+    fn pressure_neutralizes_once_and_resumes_only_on_explicit_reset() {
+        struct Late {
+            writes: Sender<Vec<u8>>,
+            late: bool,
+        }
+        impl ReportWriter for Late {
+            fn write(&mut self, bytes: &[u8], _: Delivery) -> Result<()> {
+                self.writes.send(bytes.to_vec())?;
+                if std::mem::take(&mut self.late) {
+                    return Err(OutputInterruption("late ACK").into());
+                }
+                Ok(())
+            }
+        }
+        let (writes, reports) = mpsc::channel();
+        let keyboard = Late { writes: writes.clone(), late: true };
+        let mouse = Late { writes, late: false };
+        let io = KeyMouse::start(keyboard, mouse).unwrap();
+        io.submit(Report::Keyboard([1; KEYBOARD_REPORT_SIZE])).unwrap();
+        let next = || reports.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(next(), vec![1; KEYBOARD_REPORT_SIZE]);
+        assert_eq!(next(), vec![0; KEYBOARD_REPORT_SIZE]);
+        assert_eq!(next(), vec![0; 7]);
+        assert!(io.motion(0, 99, 0).unwrap_err().is::<OutputInterruption>());
+        io.reset().unwrap();
+        io.motion(0, 3, 0).unwrap();
+        assert_eq!(xy(&next()), (3, 0));
+        assert_eq!(io.stats().interruptions, 1);
+        assert!(reports.try_recv().is_err());
+    }
+
     #[test]
     fn unacknowledged_motion_survives_the_next_move_and_idle_tick() {
         struct Slot {

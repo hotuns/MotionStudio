@@ -1,13 +1,13 @@
 //! The physical writer owns the FlexInput I/O clock. SDL runs on its own
 //! owner, the runtime evaluates mappings, and only this thread calls the sink.
 use super::{capture::PollDriver, IoClock};
-use anyhow::{anyhow, ensure, Context, Result};
+use anyhow::{anyhow, Context, Result};
 use motion_core::{
     engine::Frame,
     feedback::FeedbackFrame,
     output::{
         emergency_stop, has_pad_edge, Dispatcher, GamepadStatus, OutputPreview, OutputStats,
-        PadButtonEdge, Sink,
+        OutputInterruption, PadButtonEdge, Sink,
     },
     timing::{
         io_schedule, EngineSync, EngineWait, HrWaiter, IoRates, WaitResult, MAX_EVENT_AGE_NS,
@@ -23,6 +23,8 @@ use std::{
 };
 
 type Local = Dispatcher<Box<dyn Sink>>;
+type LiveOutput = Dispatcher<Box<dyn Sink + Send>>;
+type Worker = JoinHandle<Option<Box<LiveOutput>>>;
 pub(super) enum Output {
     Local(Local),
     Live(Writer),
@@ -64,7 +66,10 @@ impl Bus {
         if self.merge_continuous(frame) {
             return Ok(());
         }
-        ensure!(self.items.len() < 4096, "Output event FIFO overflow");
+        if self.items.len() >= 4096 {
+            self.items.clear();
+            return Err(OutputInterruption("映射输出队列已满").into());
+        }
         // The writer returns the previous buffer's key set along with its
         // vector. Steady holds need no new strings or tree allocations.
         let held = if self.spare_held == frame.held {
@@ -92,7 +97,12 @@ impl Bus {
                 }
             }
         }
-        ensure!(self.items.len() <= 4096, "Output event FIFO overflow");
+        if self.items.len() > 4096 {
+            // Do not let the consumer see the invalid prefix after unlock.
+            self.items.clear();
+            self.published = None;
+            return Err(OutputInterruption("映射输出队列已满").into());
+        }
         // Later publications cannot make an older queued edge fresh again.
         self.published.get_or_insert_with(Instant::now);
         Ok(())
@@ -109,10 +119,10 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn take(output: &Local) -> Self {
+    fn take(output: &Dispatcher<impl Sink>) -> Self {
         Self::refresh(output, None)
     }
-    fn refresh(output: &Local, previous: Option<&Self>) -> Self {
+    fn refresh(output: &Dispatcher<impl Sink>, previous: Option<&Self>) -> Self {
         let trace_revision = output.pad_button_revision();
         let traces = previous
             .filter(|old| old.trace_revision == trace_revision)
@@ -150,6 +160,7 @@ struct Shared {
     // Nonzero latches neutral output until the mapper clears both queues.
     stalled_us: AtomicU64,
     failed: Mutex<Option<String>>,
+    interruption: Mutex<Option<String>>,
 }
 
 enum Control {
@@ -166,23 +177,49 @@ pub(super) struct Writer {
     protected: Vec<String>,
     commands: mpsc::Sender<Request>,
     records: mpsc::Receiver<Flush>,
-    join: Option<JoinHandle<()>>,
+    join: Option<Worker>,
 }
 
 impl Writer {
+    pub fn failure(&self) -> anyhow::Error {
+        let reason = self.shared.failed.lock().unwrap();
+        anyhow!("{}", reason.as_deref().unwrap_or("Output worker stopped"))
+    }
+
     fn check(&self) -> Result<()> {
-        if self.join.as_ref().is_none_or(JoinHandle::is_finished) {
-            anyhow::bail!(
-                "{}",
-                self.shared
-                    .failed
-                    .lock()
-                    .unwrap()
-                    .as_deref()
-                    .unwrap_or("Output worker stopped")
-            );
-        }
+        if self.finished() { return Err(self.failure()); }
         Ok(())
+    }
+
+    pub fn finished(&self) -> bool {
+        self.join.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    pub fn interruption(&self) -> Option<String> {
+        self.shared.interruption.lock().unwrap().take()
+    }
+
+    pub fn restart(&mut self, sync: Arc<EngineSync>, rates: IoRates, display: bool, driver: PollDriver) -> Result<bool> {
+        if !self.finished() || self.emergency() || self.shared.stopping.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        // Ownership can cross this boundary only after a successful priority
+        // release and join. A panic or a fatal sink error returns no dispatcher.
+        let Some(output) = self.join.take().and_then(|j| j.join().ok().flatten()) else {
+            return Ok(false);
+        };
+        if emergency_stop() { self.shared.emergency.store(true, Ordering::Release); return Ok(false); }
+        self.pending = Bus::default();
+        *self.shared.bus.lock().unwrap() = Bus::default();
+        self.shared.feedback.lock().unwrap().take();
+        self.shared.failed.lock().unwrap().take();
+        self.shared.interruption.lock().unwrap().take();
+        self.shared.stalled_us.store(1, Ordering::Release);
+        let (tx, rx) = mpsc::channel();
+        self.commands = tx;
+        self.join = Some(spawn_worker(output, self.shared.clone(), sync, rx)?);
+        self.command(Control::Configure(rates, display, driver))?;
+        Ok(true)
     }
 
     fn command(&mut self, control: Control) -> Result<()> {
@@ -191,9 +228,11 @@ impl Writer {
         let (tx, rx) = mpsc::sync_channel(1);
         self.commands
             .send((control, tx))
-            .map_err(|_| anyhow!("Output worker stopped"))?;
-        rx.recv_timeout(Duration::from_secs(2))
-            .context("Output worker timeout")??;
+            .map_err(|_| self.failure())?;
+        rx.recv_timeout(Duration::from_secs(2)).map_err(|e| match e {
+            mpsc::RecvTimeoutError::Disconnected => self.failure(),
+            mpsc::RecvTimeoutError::Timeout => anyhow!("Output worker timeout"),
+        })??;
         if new_epoch {
             while self.records.try_recv().is_ok() {}
         }
@@ -240,38 +279,23 @@ impl Output {
     pub fn live(sink: Box<dyn Sink + Send>, trace: bool, sync: Arc<EngineSync>) -> Result<Self> {
         let protected = sink.protected_devices();
         let (tx, rx) = mpsc::channel();
-        let (ready, init) = mpsc::sync_channel(1);
         let (flushes, records) = mpsc::sync_channel(512);
-        let join = std::thread::Builder::new()
-            .name("device-io".into())
-            .spawn(move || {
-                let mut output = Dispatcher::new(sink as Box<dyn Sink>).with_scheduled_output();
-                if trace {
-                    output.enable_pad_button_trace();
-                }
-                let shared = Arc::new(Shared {
-                    bus: Mutex::default(),
-                    snapshot: Mutex::new(Arc::new(Snapshot::take(&output))),
-                    pad_trace: AtomicBool::new(false),
-                    snapshot_cost: AtomicU64::new(0),
-                    feedback: Mutex::default(),
-                    flushes,
-                    stopping: AtomicBool::new(false),
-                    emergency: AtomicBool::new(false),
-                    stalled_us: AtomicU64::new(0),
-                    failed: Mutex::default(),
-                });
-                if ready.send(shared.clone()).is_err() {
-                    return;
-                }
-                io_schedule::prepare_io_thread();
-                if let Err(error) = run(&mut output, &shared, &sync, rx) {
-                    *shared.failed.lock().unwrap() = Some(format!("{error:#}"));
-                    sync.input_published();
-                }
-                // Dispatcher::drop retries neutralization on every exit path.
-            })?;
-        let shared = init.recv().context("Output worker unavailable")?;
+        let mut output = Box::new(Dispatcher::new(sink).with_scheduled_output());
+        if trace { output.enable_pad_button_trace(); }
+        let shared = Arc::new(Shared {
+            bus: Mutex::default(),
+            snapshot: Mutex::new(Arc::new(Snapshot::take(&output))),
+            pad_trace: AtomicBool::new(false),
+            snapshot_cost: AtomicU64::new(0),
+            feedback: Mutex::default(),
+            flushes,
+            stopping: AtomicBool::new(false),
+            emergency: AtomicBool::new(false),
+            stalled_us: AtomicU64::new(0),
+            failed: Mutex::default(),
+            interruption: Mutex::default(),
+        });
+        let join = spawn_worker(output, shared.clone(), sync, rx)?;
         Ok(Self::Live(Writer {
             shared,
             pending: Bus::default(),
@@ -409,11 +433,58 @@ impl Drop for Driven {
     }
 }
 
+// Only transient I/O submission failures may return the live dispatcher.
+// Configuration, disconnect, ownership, validation and release errors are fatal.
+fn transient_io(error: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+    error.downcast_ref::<std::io::Error>().is_some_and(|e| matches!(e.kind(), Interrupted | TimedOut | WouldBlock))
+}
+
+fn restartable_submission(error: &anyhow::Error) -> bool {
+    error.is::<SubmissionFailed>() && transient_io(error)
+}
+
+fn spawn_worker(
+    mut output: Box<LiveOutput>, shared: Arc<Shared>, sync: Arc<EngineSync>, rx: mpsc::Receiver<Request>,
+) -> Result<Worker> {
+    Ok(std::thread::Builder::new().name("device-io".into()).spawn(move || {
+        io_schedule::prepare_io_thread();
+        if let Err(error) = run(&mut output, &shared, &sync, &rx) {
+            let mut detail = format!("{error:#}");
+            let eligible = restartable_submission(&error);
+            let released = output.reset();
+            if let Err(release) = &released {
+                let reason = format!("{release:#}");
+                if !detail.contains(&reason) { detail.push_str(&format!("；{reason}")); }
+            }
+            *shared.failed.lock().unwrap() = Some(detail);
+            *shared.snapshot.lock().unwrap() = Arc::new(Snapshot::take(&output));
+            sync.input_published();
+            if eligible && released.is_ok() && !shared.emergency.load(Ordering::Acquire)
+                && !shared.stopping.load(Ordering::Acquire) && !emergency_stop()
+                && output.gamepad_status().is_none_or(|pad| pad.connected)
+            {
+                return Some(output);
+            }
+        }
+        // Dispatcher::drop retries neutralization on every terminal exit.
+        None
+    })?)
+}
+
+#[derive(Debug)]
+struct SubmissionFailed;
+impl std::fmt::Display for SubmissionFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("输出提交失败")
+    }
+}
+
 fn run(
-    output: &mut Local,
+    output: &mut LiveOutput,
     shared: &Shared,
     sync: &EngineSync,
-    rx: mpsc::Receiver<Request>,
+    rx: &mpsc::Receiver<Request>,
 ) -> Result<()> {
     let mut driver = None;
     let mut clock = IoClock::new(Instant::now());
@@ -450,8 +521,15 @@ fn run(
                 Control::Reset => {
                     *shared.bus.lock().unwrap() = Bus::default();
                     last_publish = None;
-                    let result = output.reset();
+                    // A stalled writer is already confirmed neutral and cannot
+                    // submit again until this command discards the old bus.
+                    let result = if shared.stalled_us.load(Ordering::Acquire) == 0 {
+                        output.reset()
+                    } else {
+                        Ok(())
+                    };
                     if result.is_ok() {
+                        shared.interruption.lock().unwrap().take();
                         shared.stalled_us.store(0, Ordering::Release);
                     }
                     *shared.snapshot.lock().unwrap() = Arc::new(Snapshot::take(output));
@@ -535,36 +613,56 @@ fn run(
                 }
                 clock.begin_flush(pass);
                 let start = Instant::now();
-                output.set_pad_trace(shared.pad_trace.load(Ordering::Relaxed));
-                for item in local.items.drain(..) {
-                    match item {
-                        Item::Edge(i, down, ns) => output.record_pad_input(i, down, ns),
-                        Item::Frame(frame) => {
-                            if !output.stage_continuous(&frame)? {
-                                output.apply(&frame)?;
+                let submission = (|| -> Result<()> {
+                    output.set_pad_trace(shared.pad_trace.load(Ordering::Relaxed));
+                    for item in local.items.drain(..) {
+                        match item {
+                            Item::Edge(i, down, ns) => output.record_pad_input(i, down, ns),
+                            Item::Frame(frame) => {
+                                if !output.stage_continuous(&frame)? {
+                                    output.apply(&frame)?;
+                                }
+                                local.spare_held = frame.held;
                             }
-                            local.spare_held = frame.held;
                         }
                     }
-                }
-                if last_publish.is_some() {
-                    output.flush_output()?;
-                    let elapsed = start.elapsed();
-                    // Telemetry can be dropped under overload. The physical
-                    // writer must never wait for its diagnostic consumer.
-                    let _ = shared.flushes.try_send(Flush {
-                        start,
-                        elapsed,
-                        target: pass.output_interval,
-                        after_snapshot: std::mem::take(&mut after_snapshot),
-                        wait: waited_for,
-                        waited,
-                        handoff: publication
-                            .filter(|_| has_frame)
-                            .map(|t| start.saturating_duration_since(t)),
-                    });
-                } else {
-                    output.retry_imu_clear()?;
+                    if last_publish.is_some() {
+                        output.flush_output()?;
+                        let elapsed = start.elapsed();
+                        // Telemetry can be dropped under overload. The physical
+                        // writer must never wait for its diagnostic consumer.
+                        let _ = shared.flushes.try_send(Flush {
+                            start,
+                            elapsed,
+                            target: pass.output_interval,
+                            after_snapshot: std::mem::take(&mut after_snapshot),
+                            wait: waited_for,
+                            waited,
+                            handoff: publication
+                                .filter(|_| has_frame)
+                                .map(|t| start.saturating_duration_since(t)),
+                        });
+                    } else {
+                        output.retry_imu_clear()?;
+                    }
+                    Ok(())
+                })();
+                if let Err(error) = submission {
+                    if let Some(cause) = error.downcast_ref::<OutputInterruption>() {
+                        // Only transient pressure is recoverable in-place. Block
+                        // stale publications until the mapper acknowledges reset.
+                        last_publish = None;
+                        local.items.clear();
+                        let reason = cause.0;
+                        output.reset().with_context(|| reason)?;
+                        *shared.interruption.lock().unwrap() = Some(reason.to_owned());
+                        *shared.snapshot.lock().unwrap() = Arc::new(Snapshot::take(output));
+                        shared.stalled_us.store(start.elapsed().as_micros().max(1) as u64, Ordering::Release);
+                        sync.input_published();
+                        clock.finish_live(pass);
+                        continue;
+                    }
+                    return Err(error.context(SubmissionFailed));
                 }
             }
             if feedback_at.elapsed() >= Duration::from_millis(4) {
@@ -604,6 +702,27 @@ fn run(
 mod tests {
     use super::*;
     use motion_core::engine::{ImuSample, ImuState, PadState};
+
+    #[test]
+    fn restart_requires_a_transient_submission_not_a_release_or_disconnect() {
+        use std::io::{Error, ErrorKind};
+        let timeout = || anyhow::Error::new(Error::from(ErrorKind::TimedOut));
+        assert!(restartable_submission(&timeout().context(SubmissionFailed)));
+        assert!(!restartable_submission(&timeout().context("release failed")));
+        assert!(!restartable_submission(&anyhow::Error::new(Error::from(ErrorKind::BrokenPipe)).context(SubmissionFailed)));
+        assert!(!restartable_submission(&anyhow!("invalid frame").context(SubmissionFailed)));
+    }
+
+    #[test]
+    fn overfull_publication_cannot_expose_an_invalid_prefix() {
+        let mut bus = Bus::default();
+        let mut pending = Bus::default();
+        for _ in 0..4096 { bus.items.push(Item::Edge(0, true, None)); }
+        pending.items.push(Item::Edge(0, false, None));
+        assert!(bus.publish(&mut pending).unwrap_err().is::<OutputInterruption>());
+        assert!(bus.items.is_empty() && pending.items.is_empty());
+        assert!(bus.published.is_none());
+    }
 
     #[test]
     fn output_bus_banks_relative_motion_and_keeps_click_order() {

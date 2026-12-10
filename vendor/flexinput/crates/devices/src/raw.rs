@@ -59,25 +59,31 @@ const CAPACITY: usize = 4096;
 struct Capture {
     selected: Option<u32>,
     events: VecDeque<RawEvent>,
-    overflowed: bool,
+    discarded: usize,
 }
 impl Capture {
     fn push(&mut self, id: u32, event: RawEvent) {
-        if self.selected != Some(id) || self.overflowed {
+        if self.selected != Some(id) {
             return;
         }
-        if self.events.len() == CAPACITY {
+        if self.discarded != 0 {
+            self.discarded = self.discarded.saturating_add(1);
+        } else if self.events.len() == CAPACITY {
             self.events.clear();
-            self.overflowed = true;
+            self.discarded = CAPACITY + 1;
         } else {
             self.events.push_back(event);
         }
     }
     fn check_overflow(&self) -> Result<(), String> {
-        if self.overflowed {
+        if self.discarded != 0 {
             return Err("FlexInput raw input queue overflow; stop and release output".into());
         }
         Ok(())
+    }
+    fn acknowledge_overflow(&mut self, id: u32) -> Option<usize> {
+        if self.selected != Some(id) || self.discarded == 0 { return None; }
+        Some(std::mem::take(&mut self.discarded))
     }
     fn take(&mut self) -> Result<Option<RawEvent>, String> {
         self.check_overflow()?;
@@ -105,6 +111,12 @@ pub(crate) fn select(id: Option<u32>) {
 pub(crate) fn take() -> Result<Option<RawEvent>, String> {
     let mut guard = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
     guard.get_or_insert_with(Capture::default).take()
+}
+
+/// Acknowledge only a latched loss on the selected device. The event owner
+/// must quarantine subsequent batches until release and a fresh snapshot.
+pub fn acknowledge_overflow(id: u32) -> Option<usize> {
+    CAPTURE.lock().unwrap_or_else(|e| e.into_inner()).as_mut()?.acknowledge_overflow(id)
 }
 
 /// Exchange whole FIFOs under the capture lock. No conversion or consumer
@@ -258,6 +270,13 @@ mod tests {
         assert!(c.take().is_err());
         c.push(1, e);
         assert!(c.take().is_err());
+        assert_eq!(c.acknowledge_overflow(2), None);
+        assert!(c.take().is_err());
+        assert_eq!(c.acknowledge_overflow(1), Some(CAPACITY + 2));
+        assert_eq!(c.acknowledge_overflow(1), None);
+        assert_eq!(c.take().unwrap(), None);
+        c.push(1, e);
+        assert_eq!(c.take().unwrap(), Some(e));
     }
     #[test]
     fn raw_filter_leaves_joystick_events_for_sdls_gamepad_translator() {

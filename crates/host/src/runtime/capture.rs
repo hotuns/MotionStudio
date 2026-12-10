@@ -14,7 +14,7 @@ use std::{
     collections::VecDeque,
     path::Path,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc, Arc, Mutex, TryLockError,
     },
     thread::JoinHandle,
@@ -59,6 +59,7 @@ pub(super) struct Batch {
     pub events: Samples,
     pub baseline: Option<Vec<InputEvent>>,
     pub peak: usize,
+    pub poll_peak: usize,
 }
 
 #[derive(Default)]
@@ -66,16 +67,48 @@ struct Queue {
     polls: VecDeque<Batch>,
     events: usize,
     error: Option<anyhow::Error>,
+    overflow: Option<Overflow>,
+}
+
+#[derive(Default, Debug)]
+pub(super) struct Overflow {
+    pub events: usize,
+    pub polls: usize,
+    pub raw_loss: bool,
+    pub peak_events: usize,
+    pub peak_polls: usize,
 }
 
 impl Queue {
-    fn push(&mut self, mut batch: Batch) -> Result<()> {
-        ensure!(
-            self.events + batch.events.len() <= MAX_EVENTS && self.polls.len() < MAX_POLLS,
-            "手柄采集队列积压，已停止输出"
-        );
+    // Fence a whole lost interval. Dropping just the oldest edge can leave a
+    // binding held indefinitely. Only a mapper-requested snapshot reopens it.
+    fn publish(&mut self, batch: Batch, excess: usize) -> bool {
+        let events = batch.events.len() + excess;
+        if let Some(lost) = &mut self.overflow {
+            lost.events += events;
+            lost.raw_loss |= excess != 0;
+            lost.polls += 1;
+            return false;
+        }
+        if excess == 0 && self.push(batch).is_ok() { return true; }
+        self.overflow = Some(Overflow {
+            events: self.events + events,
+            polls: self.polls.len() + 1,
+            raw_loss: excess != 0,
+            peak_events: self.events.max(if excess == 0 { 0 } else { MAX_EVENTS }),
+            peak_polls: self.polls.len(),
+        });
+        self.discard();
+        false
+    }
+
+    fn push(&mut self, mut batch: Batch) -> Result<(), ()> {
+        if self.events + batch.events.len() > MAX_EVENTS || self.polls.len() >= MAX_POLLS {
+            return Err(());
+        }
         self.events += batch.events.len();
         batch.peak = self.events;
+        batch.poll_peak = self.polls.len() + 1;
         self.polls.push_back(batch);
         Ok(())
     }
@@ -135,6 +168,8 @@ struct Shared {
     feedback: Mutex<Feedback>,
     feedback_pending: AtomicBool,
     resync: AtomicBool,
+    baseline_epoch: AtomicU64,
+    overflowed: AtomicBool,
     connected: AtomicBool,
     pending: AtomicBool,
     failed: AtomicBool,
@@ -153,6 +188,8 @@ impl Shared {
             feedback: Mutex::default(),
             feedback_pending: AtomicBool::new(false),
             resync: AtomicBool::new(false),
+            baseline_epoch: AtomicU64::new(0),
+            overflowed: AtomicBool::new(false),
             connected: AtomicBool::new(false),
             pending: AtomicBool::new(false),
             failed: AtomicBool::new(false),
@@ -198,16 +235,19 @@ impl Worker {
             return Ok(Vec::new());
         }
         result?;
-        self.sdl.poll_events()?;
-        for event in self.sdl.drain_events()? {
-            if matches!(event, InputEvent::Disconnected { .. }) {
+        // A full start already has a neutral output boundary. Drain any
+        // previous session's latched loss and use a subsequent fresh poll.
+        for attempt in 0..2 {
+            self.sdl.poll_events()?;
+            let (lost, mut events) = self.sdl.drain_capture_batch()?;
+            let removed = events.any(|event| matches!(event, InputEvent::Disconnected { .. }));
+            drop(events);
+            if removed || !self.sdl.is_connected() {
                 self.shared.disconnect();
                 return Ok(Vec::new());
             }
-        }
-        if !self.sdl.is_connected() {
-            self.shared.disconnect();
-            return Ok(Vec::new());
+            if lost == 0 { break; }
+            ensure!(attempt == 0, "手柄输入事件积压，无法继续处理");
         }
         // One owner establishes the snapshot boundary before a new poll can
         // start. Old profile events cannot cross into the new session.
@@ -215,6 +255,8 @@ impl Worker {
         self.xinput.seed(&baseline);
         let mut queue = self.shared.queue.lock().unwrap();
         queue.discard();
+        queue.overflow = None;
+        self.shared.overflowed.store(false, Ordering::Release);
         self.shared.resync.store(false, Ordering::Release);
         self.shared.pending.store(false, Ordering::Release);
         self.schedule = IoSchedule::new(Instant::now());
@@ -223,18 +265,24 @@ impl Worker {
     }
 
     fn capture(&mut self) -> Result<()> {
+        let epoch = self.shared.baseline_epoch.load(Ordering::Acquire);
         let fresh_baseline = self.shared.resync.load(Ordering::Acquire);
         let watermark = Sdl::now_ns();
         let stages = self.sdl.poll_timed()?;
         let mut events = Samples::new();
-        for event in self.sdl.drain_events()? {
+        let (mut excess, captured) = self.sdl.drain_capture_batch()?;
+        for event in captured {
             if matches!(event, InputEvent::Disconnected { .. }) {
                 self.interval = None;
                 self.shared.disconnect();
                 return Ok(());
             }
-            ensure!(events.len() < MAX_EVENTS, "单次手柄采集超出输入队列容量");
-            events.push(event);
+            if events.len() < MAX_EVENTS {
+                events.push(event);
+            } else {
+                // Keep draining to observe disconnects even in an oversized poll.
+                excess += 1;
+            }
         }
         if !self.sdl.is_connected() {
             self.interval = None;
@@ -244,7 +292,7 @@ impl Worker {
         // Never recover from the poll that stalled. The next poll, including
         // its snapshot, must itself be fresh. No SDL call holds a queue lock.
         let timely = || Sdl::now_ns().saturating_sub(watermark) <= MAX_EVENT_AGE_NS;
-        let baseline = (fresh_baseline && timely())
+        let baseline = (fresh_baseline && excess == 0 && timely())
             .then(|| self.sdl.snapshot())
             .filter(|_| timely());
         let native = if let Some(seed) = &baseline {
@@ -254,11 +302,15 @@ impl Worker {
             self.xinput.poll(&mut events, Sdl::now_ns)
         };
         let mut queue = self.shared.queue.lock().unwrap();
+        if epoch != self.shared.baseline_epoch.load(Ordering::Acquire) {
+            // The request crossed an in-flight SDL poll. Seed from the next one.
+            return Ok(());
+        }
         if baseline.is_some() {
             events.clear();
             self.shared.resync.store(false, Ordering::Release);
         }
-        queue.push(Batch {
+        let accepted = queue.publish(Batch {
             native,
             watermark,
             completed: Instant::now(),
@@ -266,8 +318,12 @@ impl Worker {
             events,
             baseline,
             peak: 0,
-        })?;
-        self.shared.pending.store(true, Ordering::Release);
+            poll_peak: 0,
+        }, excess);
+        if !accepted {
+            self.shared.overflowed.store(true, Ordering::Release);
+        }
+        self.shared.pending.store(accepted, Ordering::Release);
         drop(queue);
         self.shared.ready.input_published();
         Ok(())
@@ -573,12 +629,19 @@ impl Capture {
         now.saturating_duration_since(self.last_poll) > Duration::from_nanos(MAX_EVENT_AGE_NS)
     }
 
-    pub fn request_baseline(&mut self) {
+    pub fn overflowed(&self) -> bool {
+        self.shared.overflowed.load(Ordering::Acquire)
+    }
+
+    pub fn request_baseline(&mut self) -> Option<Overflow> {
         self.current = Samples::new().into_iter();
         let mut queue = self.shared.queue.lock().unwrap();
         queue.discard();
         self.shared.pending.store(false, Ordering::Release);
         self.shared.resync.store(true, Ordering::Release);
+        self.shared.baseline_epoch.fetch_add(1, Ordering::Release);
+        self.shared.overflowed.store(false, Ordering::Release);
+        queue.overflow.take()
     }
 }
 
@@ -623,18 +686,18 @@ impl Capture {
             assert!(self.shared.resync.load(Ordering::Acquire));
             self.shared.resync.store(false, Ordering::Release);
         }
-        queue
-            .push(Batch {
-                native: Default::default(),
-                watermark: self.now_ns(),
-                completed: Instant::now(),
-                stages: [Duration::ZERO; 3],
-                events: events.iter().cloned().collect(),
-                baseline,
-                peak: 0,
-            })
-            .unwrap();
-        self.shared.pending.store(true, Ordering::Release);
+        let accepted = queue.publish(Batch {
+            native: Default::default(),
+            watermark: self.now_ns(),
+            completed: Instant::now(),
+            stages: [Duration::ZERO; 3],
+            events: events.iter().cloned().collect(),
+            baseline,
+            peak: 0,
+            poll_peak: 0,
+        }, 0);
+        self.shared.overflowed.store(!accepted, Ordering::Release);
+        self.shared.pending.store(accepted, Ordering::Release);
     }
 }
 
@@ -679,6 +742,7 @@ mod tests {
             events,
             baseline: None,
             peak: 0,
+            poll_peak: 0,
         }
     }
 
@@ -738,6 +802,22 @@ mod tests {
         assert_eq!(queue.pop().unwrap().watermark, 201);
         assert_eq!(queue.events, 0);
         assert!(queue.pop().is_none());
+    }
+
+    #[test]
+    fn overflow_fences_the_entire_interval_including_following_polls() {
+        let mut q = Queue::default();
+        for i in 0..MAX_POLLS {
+            assert!(q.publish(batch(i as u64, Samples::new()), 0));
+        }
+        assert!(!q.publish(batch(5000, Samples::new()), 0));
+        assert!(!q.publish(batch(5001, Samples::new()), 0));
+        assert!(q.pop().is_none());
+        assert_eq!(q.overflow.take().unwrap().polls, MAX_POLLS + 2);
+        assert!(!q.publish(batch(5002, Samples::new()), 17));
+        assert_eq!(q.overflow.take().unwrap().events, 17);
+        assert!(q.publish(batch(5003, Samples::new()), 0));
+        assert_eq!(q.pop().unwrap().watermark, 5003);
     }
 
     #[test]

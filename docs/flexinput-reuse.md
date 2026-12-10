@@ -4,6 +4,10 @@ The product is a Studio-style configuration and interaction layer over FlexInput
 
 For the complete upstream crate inventory, the current 0.8.0 integration and remaining optional scope, see [FlexInput 模块与接入范围](flexinput-module-plan.md).
 
+## Stick input selection
+
+FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be` exposes stick vectors separately from `btn_ls` and `btn_rs` in `crates/devices/src/sdl_backend.rs`. The mapping inspector groups existing direction, click and ring bindings by physical stick for display, then edits the exact input selected. The engine still evaluates direction thresholds and the whole-stick output independently. This UI change requires no new sampling, processing or profile fields.
+
 ## Flick settings and live preview
 
 At FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, `crates/engine/src/eval/modules/jsm/aim.rs` snaps the initial flick to the nearest four/eight-way direction at any angle. It has no capture-width setting or headless initial-angle query. The vendored adapter shares the original snap, forward dead angle and stick duration between the live path and preview. It optionally limits snapping to a half-width in degrees. The default covers the full sector and rotation after the initial flick stays unchanged. The preview also calls `eval/curves.rs::flick_time_scale` and a read-only wrapper around the existing radial correction and deadzone in `eval/device_cal.rs`. Studio supplies the selected thumb, draft calibration and screen coordinates. Pointer trials never enter the input or output queue. The displayed time describes the configured turn before game response or output saturation.
@@ -777,3 +781,13 @@ At the same pin (`c69f53ad3bca4ed34ef5f2d63509addaa7c767be`), Studio reuses
 boundaries. Studio adapts the menu index to a precompiled action output, keeping
 the selected pin through release and press handoff. The optional cycle flag
 defaults to false so existing chords retain simultaneous output.
+
+## Recovery under capture and output pressure
+
+Pinned FlexInput 0.16.9, commit `c69f53ad3bca4ed34ef5f2d63509addaa7c767be` (MIT).
+
+- `crates/devices/src/own_thread.rs::spawn_worker` owns SDL. The existing Studio headless extension in `crates/devices/src/raw.rs` previously latched overflow until device selection. Calling `crates/devices/src/sdl_raw.rs::select_events` again would disable and re-enable sensors. The extension now counts discarded events and exposes a selected-device-only overflow acknowledgement. A normal batch still uses the original single-lock FIFO exchange. Existing callers see the sticky error until it is explicitly acknowledged. The previous vendored SHA-256 for this Studio-added file was `da3c00daa304907c94af173aadb9303a9619e468015b9f2690388ca249ebd087`. No upstream hash or license notice changed.
+- The host quarantines the whole interrupted interval, including any pending mapper slice. After release, a new physical snapshot from a subsequent timely poll seeds the existing SDL and XInput observers. An epoch rejects an in-flight poll across that boundary. All valid raw samples retain their original order and both clocks. Queue capacities remain 4096 events and 512 polls.
+- `crates/hidmaestro/src/shm.rs` provides `DeliveryAck::{delivered_sequence,wait_for,release_on_exit_supported}` and `InputSection::driver_half`. The helper continues to validate the protocol and release lease. Only the key/mouse worker waits on the same sequence, with health checks at 5, 20 and 50 ms. At 100 ms the host fences output. Keyboard and mouse neutral reports share one 500 ms deadline. Failed release is terminal. The fast motion path stays nonblocking. For coalesced, unsent movement only, the host paces backlog from 8 ms and bounds the contribution beyond 30 ms. A stale interval is discarded at 100 ms.
+- `crates/virtual/src/io_schedule.rs`, `crates/engine/src/engine_sync.rs` and `crates/engine/src/headless_schedule.rs` still own deadlines, wakeups and mapping waits. The host coordinates the two queues, hardware leases and baseline. A transient I/O submission failure may return a neutral dispatcher to its owner after join. Only two replacements are allowed in 30 seconds. F12, disconnect, release failure, panic and permanent faults cannot restart it.
+- Profile preparation uses the same Motion Studio engine and layer compiler on an ordered background worker. It does not acquire output devices. Only the mapping owner commits the candidate and transfers live input state. The host retains at most 24 recovery events. The 256-observation ACK window measures actual worker waits, excluding direct stream readiness checks. The existing 4096 µs saturated timing histogram cannot represent these longer waits.

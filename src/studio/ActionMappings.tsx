@@ -2,6 +2,7 @@ import {useMemo, useState} from 'react';
 import {isSensorOutput} from '../sensor-passthrough';
 import {chordParts, outputLabel, type Action, type Device, type GamepadBinding, type Profile, type Status} from '../types';
 import {actionUsers} from '../layers';
+import padLayout from '../virtual-gamepad-layout.json';
 import {useControllerLayout} from './ControllerLayoutPicker';
 import {MotionActionEditor, type MotionAction} from './MotionActionEditor';
 import {
@@ -183,19 +184,14 @@ export function ActionMappings({
     });
   }
 
-  function quickGamepadBind(control: string, targetControl: string, existingIndex: number | null) {
+  function quickGamepadBind(input: string, targetControl: string, existingIndex: number | null) {
+    if (padLayout.sticks.includes(input) !== padLayout.sticks.includes(targetControl)) return;
     onUpdate(draft => {
       const list = (draft.gamepad_bindings ??= structuredClone(gamepadBindings));
-      const input =
-        targetControl === 'left_stick' || targetControl === 'right_stick'
-          ? control === 'left_stick' || control === 'right_stick'
-            ? control
-            : targetControl
-          : control;
       if (existingIndex !== null && list[existingIndex]) {
         list[existingIndex] = {...list[existingIndex], input, output: targetControl};
       } else {
-        const actionIndex = draft.actions.findIndex(item => item.input === control || item.input === control + '_click');
+        const actionIndex = draft.actions.findIndex(item => item.input === input);
         if (actionIndex >= 0 && !actionUsers(overviewBase, draft.actions[actionIndex]).length) {
           draft.actions.splice(actionIndex, 1);
         }
@@ -248,13 +244,16 @@ export function ActionMappings({
                 onEdit(index);
                 return;
               }
-              const restoredControl = target ? physicalControl(target.input) : '';
+              const input = target && chordParts(target.input).length === 1 ? target.input : '';
+              const physical = physicalControl(input);
+              const restoredControl = padLayout.sticks.includes(physical) ? input : physical;
               onUpdate(draft => {
                 draft.actions.splice(index, 1);
                 if (
                   virtual &&
                   restoredControl &&
                   gamepadOutputs.includes(restoredControl) &&
+                  !draft.actions.some(action => action.input === input) &&
                   !(draft.gamepad_bindings ?? gamepadBindings).some(
                     b => b.input === restoredControl || b.output === restoredControl,
                   )

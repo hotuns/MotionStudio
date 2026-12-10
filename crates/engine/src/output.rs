@@ -50,7 +50,39 @@ pub struct UsbQueueStats {
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
+pub struct AckStats {
+    pub waits: u64,
+    pub wait_p99_us: u64,
+    pub wait_peak_us: u64,
+    pub over_5_ms: u64,
+    pub over_20_ms: u64,
+    pub over_50_ms: u64,
+    pub over_100_ms: u64,
+    pub release_timeouts: u64,
+    pub protocol: u32,
+    pub driver_version: [u16; 3],
+    pub release_protected: bool,
+}
+
+/// Only a confirmed neutral report and a fresh physical snapshot can clear this.
+#[derive(Clone, Copy, Debug)]
+pub struct OutputInterruption(pub &'static str);
+impl std::fmt::Display for OutputInterruption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for OutputInterruption {}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct OutputStats {
+    /// Keyboard, then mouse. Waits exclude nonblocking stream readiness checks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hid_ack: Option<std::sync::Arc<[AckStats; 2]>>,
+    pub paced_motion: u64,
+    pub trimmed_motion: u64,
+    pub interruptions: u64,
     pub pad_submit_max_us: u64,
     pub pad_reports: u64,
     #[serde(skip_serializing_if = "Option::is_none")]

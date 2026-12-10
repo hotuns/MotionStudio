@@ -75,6 +75,8 @@ export function GameActionsView({
   const split = (device?.touchpads ?? 0) >= 2;
   const padCapture = useContext(PadInputCaptureContext);
   const quickPadId = useId();
+  const quickPadOutId = useId();
+  const rowPadOutPrefix = useId();
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   const [query, setQuery] = useState('');
@@ -92,8 +94,10 @@ export function GameActionsView({
 
   const virtual = profile.virtual_gamepad !== 'none';
   const gamepadOutputs = virtualGamepadControls(profile.virtual_gamepad);
+  const padButtonOutputs = gamepadOutputs.filter(control => control !== 'left_stick' && control !== 'right_stick');
   const gamepadBindings: GamepadBinding[] = profile.gamepad_bindings ?? gamepadOutputs.map(output => ({input: output, output}));
   const recordingQuickPad = padCapture?.recording?.controlId === quickPadId;
+  const recordingQuickPadOut = padCapture?.recording?.controlId === quickPadOutId;
   const recordingQuickKey = quickCapturingKey && capture?.kind === 'key' && capture.index === null;
   const locked = blocked || !!capture || !!padCapture?.recording;
 
@@ -141,7 +145,7 @@ export function GameActionsView({
   function submitQuickAdd() {
     if (locked || !canAdd) return;
     const output = draftOutput.trim();
-    const name = draftName.trim() || (output ? outputLabel(output) : '');
+    const name = draftName.trim() || (output ? actionOutputLabel(output, profile.virtual_gamepad, profile.layers) : '');
     if (!name || !output) return;
     onUpdate(draft => {
       draft.actions.push({
@@ -169,6 +173,46 @@ export function GameActionsView({
     onCaptureOutput(output => {
       setDraftOutput(output);
       setQuickCapturingKey(false);
+    });
+  }
+
+  function startQuickPadOutputCapture() {
+    if (!padCapture || !padButtonOutputs.length) return;
+    if (recordingQuickPadOut) {
+      padCapture.cancel(quickPadOutId);
+      return;
+    }
+    if (locked || !padCapture.available) return;
+    padCapture.start({
+      controlId: quickPadOutId,
+      allowedInputs: padButtonOutputs,
+      onGamepadInput: pin => setDraftOutput('pad:' + pin),
+    });
+  }
+
+  function setRowPadOutput(index: number, pin: string) {
+    if (!pin) return;
+    onUpdate(draft => {
+      const action = draft.actions[index];
+      if (!action) return;
+      action.output = 'pad:' + pin;
+      action.cycle = false;
+      action.repeat_ms = null;
+    });
+  }
+
+  function startRowPadOutputCapture(index: number) {
+    if (!padCapture || !padButtonOutputs.length) return;
+    const controlId = `${rowPadOutPrefix}:${index}`;
+    if (padCapture.recording?.controlId === controlId) {
+      padCapture.cancel(controlId);
+      return;
+    }
+    if (locked || !padCapture.available) return;
+    padCapture.start({
+      controlId,
+      allowedInputs: padButtonOutputs,
+      onGamepadInput: pin => setRowPadOutput(index, pin),
     });
   }
 
@@ -337,11 +381,49 @@ export function GameActionsView({
             className={styles.keyPill}
             disabled={locked}
             aria-label={'录入键鼠 ' + value.name}
+            title={t('点击录入键盘 / 鼠标输出')}
             onClick={() => onCapture('key', index)}
           >
             <kbd>{outText || t('未设置输出')}</kbd>
             {value.repeat_ms != null && <small> · {value.repeat_ms} ms</small>}
           </button>
+          {virtual && padButtonOutputs.length > 0 && (() => {
+            const rowPadOutId = `${rowPadOutPrefix}:${index}`;
+            const recordingRowPadOut = padCapture?.recording?.controlId === rowPadOutId;
+            const currentPadOut =
+              value.output.startsWith('pad:') && !value.output.includes('+') ? value.output.slice(4) : '';
+            return (
+              <>
+                {padCapture?.available && (
+                  <button
+                    type="button"
+                    className={styles.padOutBtn}
+                    data-cancel-capture
+                    aria-pressed={recordingRowPadOut}
+                    disabled={!recordingRowPadOut && locked}
+                    title={t('按一下手柄按键录入为虚拟手柄输出')}
+                    onClick={() => startRowPadOutputCapture(index)}
+                  >
+                    {recordingRowPadOut ? '请按手柄键…' : '录手柄'}
+                  </button>
+                )}
+                <select
+                  className={styles.padOutSelect}
+                  aria-label={t('选择虚拟手柄输出') + ' ' + value.name}
+                  value={currentPadOut}
+                  disabled={locked}
+                  onChange={event => setRowPadOutput(index, event.currentTarget.value)}
+                >
+                  <option value="">手柄键…</option>
+                  {padButtonOutputs.map(control => (
+                    <option key={control} value={control}>
+                      {gamepadControlLabel(control, profile.virtual_gamepad)}
+                    </option>
+                  ))}
+                </select>
+              </>
+            );
+          })()}
         </div>
 
         <div className={styles.padCell}>
@@ -549,9 +631,45 @@ export function GameActionsView({
           {recordingQuickKey
             ? quickKeyPreview || '请按键盘或鼠标…'
             : draftOutput
-              ? outputLabel(draftOutput)
-              : '点击录游戏键位'}
+              ? actionOutputLabel(draftOutput, profile.virtual_gamepad, profile.layers)
+              : virtual
+                ? '点击录键鼠输出'
+                : '点击录游戏键位'}
         </button>
+        {virtual && padButtonOutputs.length > 0 && (
+          <>
+            {padCapture?.available && (
+              <button
+                type="button"
+                className={styles.quickCaptureBtn}
+                data-cancel-capture
+                aria-pressed={recordingQuickPadOut}
+                disabled={(!recordingQuickPadOut && locked) || !canAdd}
+                title={t('按一下手柄按键录入为虚拟手柄输出')}
+                onClick={startQuickPadOutputCapture}
+              >
+                {recordingQuickPadOut ? '请按手柄键…' : '录手柄输出'}
+              </button>
+            )}
+            <select
+              className={styles.quickPadSelect}
+              aria-label="选择虚拟手柄输出"
+              value={draftOutput.startsWith('pad:') ? draftOutput.slice(4) : ''}
+              disabled={locked || !canAdd}
+              onChange={event => {
+                const pin = event.currentTarget.value;
+                if (pin) setDraftOutput('pad:' + pin);
+              }}
+            >
+              <option value="">或选虚拟手柄键…</option>
+              {padButtonOutputs.map(control => (
+                <option key={control} value={control}>
+                  {gamepadControlLabel(control, profile.virtual_gamepad)}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
         {recordingQuickKey && (
           <button
             type="button"

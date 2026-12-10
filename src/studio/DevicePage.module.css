@@ -68,3 +68,19 @@
 @media (max-width: 540px) {
   .foldHeading span { display: block; margin: 5px 0 0 16px; }
 }
+
+.firstFault {
+  display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline;
+  border-left: 3px solid var(--warning, #d69d35); padding: 6px 12px; overflow-wrap: anywhere;
+}
+.ackGrid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
+.ackGrid section {
+  display: grid; gap: 10px; padding: 14px; border-radius: var(--control-radius);
+  background: var(--bg-input); border: 1px solid var(--panel-border); font-size: 12px;
+}
+.recoveryLog { max-height: 225px; overflow: auto; margin: 0; padding: 0; font-size: 12px; }
+.recoveryLog li {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px;
+  padding: 7px 0; border-bottom: 1px solid var(--panel-border); overflow-wrap: anywhere;
+}
+.recoveryLog time { color: var(--text-muted); font-variant-numeric: tabular-nums; }

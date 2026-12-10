@@ -30,6 +30,9 @@ pub struct Snapshot {
     // Keep report history out of WebView polling and overlay events.
     #[serde(skip)]
     pub diagnostic_reports: Option<Arc<motion_core::output::HidGamepadStats>>,
+    // Only populated by diagnostic_snapshot, never in the live WebView feed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_engine: Option<Arc<serde_json::Value>>,
     #[serde(skip)]
     pub status_seen: Option<Instant>,
     pub devices: Vec<Device>,
@@ -49,6 +52,7 @@ pub struct Client {
     pub stopping: AtomicBool,
     pub snapshot: Mutex<Snapshot>,
     pub stick_trace: Mutex<crate::stick_precision::Cache>,
+    previous_engine: Mutex<Option<Arc<serde_json::Value>>>,
     last_seen: Mutex<Instant>,
 }
 impl Client {
@@ -64,6 +68,7 @@ impl Client {
             stopping: AtomicBool::new(false),
             snapshot: Mutex::new(Snapshot::default()),
             stick_trace: Mutex::default(),
+            previous_engine: Mutex::default(),
             last_seen: Mutex::new(Instant::now()),
         })
     }
@@ -71,6 +76,7 @@ impl Client {
         let mut current = self.snapshot.lock().unwrap().clone();
         current.status.stats.output.hid_gamepad =
             current.diagnostic_reports.clone();
+        current.previous_engine = self.previous_engine.lock().unwrap().clone();
         current
     }
 
@@ -197,6 +203,9 @@ impl Client {
                         snapshot.diagnostic_reports = Some(reports);
                     } else if snapshot.status.revision != status.revision || status.stats.io_rates.is_none() {
                         snapshot.diagnostic_reports = None;
+                    }
+                    if status.stats.recovery.is_none() {
+                        status.stats.recovery = snapshot.status.stats.recovery.clone();
                     }
                     snapshot.status = *status.clone();
                     snapshot.status_seen = Some(Instant::now());
@@ -343,6 +352,17 @@ impl Client {
         // until the previous worker's releases have completed.
         {
             let mut state = self.snapshot.lock().unwrap();
+            // Keep one last bounded diagnostic record across a whole engine
+            // process restart. Never restore its output state or held buttons.
+            if state.status.stats.recovery.is_some() || state.status.stats.output.hid_ack.is_some() {
+                *self.previous_engine.lock().unwrap() = Some(Arc::new(serde_json::json!({
+                    "state": state.status.state,
+                    "message": state.status.message,
+                    "capture": state.status.stats.capture,
+                    "recovery": state.status.stats.recovery,
+                    "hid_ack": state.status.stats.output.hid_ack,
+                })));
+            }
             state.restart_count += 1;
             state.status = Status::default();
             state.diagnostic_reports = None;

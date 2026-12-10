@@ -108,6 +108,15 @@ impl LayerActions {
         Self { watched, chords: ChordWait::new(&actions) }
     }
 
+    pub fn reset(&mut self) {
+        self.chords.reset();
+        for item in &mut self.watched {
+            item.state = ActionState { competition: item.state.competition, ..Default::default() };
+            item.holding = 0;
+            item.fresh = false;
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.watched.is_empty()
     }

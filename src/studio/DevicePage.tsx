@@ -175,6 +175,7 @@ export default function DevicePage({ snapshot, devicePath, device, active, busy,
           <div><dt>过期事件 / 重连</dt><dd>{stats ? stats.stale_events + ' / ' + status?.reconnects : '—'}</dd></div>
         </dl>
       </div>}
+      {latest && <OutputHealth stats={latest.stats} />}
       {status && processed && <details className="studio-details">
         <summary>已应用配置的输入预览</summary>
         <p className="studio-muted">运行配置：<strong translate="no">{status.profile_name}</strong></p>
@@ -201,4 +202,63 @@ export default function DevicePage({ snapshot, devicePath, device, active, busy,
       </div>
     </details>
   </div>;
+}
+
+const formatMs = (us: number) => (us / 1000).toFixed(2) + ' ms';
+const eventTime = new Intl.DateTimeFormat(undefined, { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3 });
+
+function OutputHealth({ stats }: { stats: Status['stats'] }) {
+  const [expanded, setExpanded] = useState(false);
+  const health = stats.recovery;
+  const ack = stats.output?.hid_ack;
+  if (!health && !ack) return null;
+  return <details className="studio-details" onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary className={styles.foldHeading}>
+      <strong>输出与恢复记录</strong>
+      <span>{health?.first_cause ? '有异常记录' : health?.events.length ? '查看运行记录' : '本次运行未记录异常'}</span>
+    </summary>
+    {expanded && <div className={styles.diagnostics}>
+      {health && <>
+        {health.first_cause && <div className={styles.firstFault}><strong>首次异常</strong>{health.first_cause}</div>}
+        <dl className={styles.metrics}>
+          <div><dt>采集队列峰值（批）</dt><dd>{stats.capture?.queue_peak_polls ?? '—'}</dd></div>
+          <div><dt>采集队列溢出</dt><dd>{health.overflows}</dd></div>
+          <div><dt>丢弃批次 / 事件</dt><dd>{health.dropped_polls} / {health.dropped_events}</dd></div>
+          <div><dt>输出积压中断</dt><dd>{health.output_interruptions}</dd></div>
+          <div><dt>已同步手柄状态次数</dt><dd>{health.baselines}</dd></div>
+          <div><dt>输出线程重建次数</dt><dd>{health.worker_restarts}</dd></div>
+          {health.switches > 0 && <>
+            <div><dt>配置准备 / 峰值</dt><dd>{formatMs(health.prepare_us)} / {formatMs(health.prepare_max_us)}</dd></div>
+            <div><dt>配置交接 / 峰值</dt><dd>{formatMs(health.commit_us)} / {formatMs(health.commit_max_us)}</dd></div>
+          </>}
+        </dl>
+      </>}
+      {ack && <>
+        <div className={styles.deviceMeta}><strong>最近一次键鼠输出</strong>
+          <span>只统计驱动确认等待，未等待的移动报告不计入。数值不代表游戏延迟。</span>
+          {!!stats.output?.paced_motion && <span>积压分批 / 限量处理 {stats.output.paced_motion} / {stats.output.trimmed_motion ?? 0}</span>}
+        </div>
+        <div className={styles.ackGrid}>
+          {ack.map((item, index) => <section key={index}>
+            <strong>{index === 0 ? '键盘确认' : '鼠标确认'}</strong>
+            <div className={styles.deviceMeta}>
+              <span>HIDMaestro {item.driver_version.join('.')}</span><span>协议 {item.protocol}</span>
+              <span>{item.release_protected ? '释放保护已就绪' : '释放保护未就绪'}</span>
+            </div>
+            <dl className={styles.metrics}>
+              <div><dt>等待 P99 / 峰值</dt><dd>{item.waits ? formatMs(item.wait_p99_us) + ' / ' + formatMs(item.wait_peak_us) : '—'}</dd></div>
+              <div><dt>等待次数 / 释放超时</dt><dd>{item.waits} / {item.release_timeouts}</dd></div>
+              <div><dt>≥ 5 / 20 / 50 / 100 ms</dt><dd>{item.over_5_ms} / {item.over_20_ms} / {item.over_50_ms} / {item.over_100_ms}</dd></div>
+            </dl>
+          </section>)}
+        </div>
+      </>}
+      {!!health?.events.length && <ol className={styles.recoveryLog}>
+        {health.events.slice().reverse().map((entry, index) => <li key={entry.at_ms + '-' + index}>
+          <time>{eventTime.format(entry.at_ms)}</time>
+          <span>{entry.kind === 'keyboard_ack' ? '键盘确认' : entry.kind === 'mouse_ack' ? '鼠标确认' : entry.kind === 'sdl_overflow' ? 'SDL' : ''} {entry.detail}</span>
+        </li>)}
+      </ol>}
+    </div>}
+  </details>;
 }

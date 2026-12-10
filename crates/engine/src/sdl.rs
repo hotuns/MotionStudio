@@ -380,9 +380,18 @@ impl Sdl {
         self.backend.update_events_timed().map_err(event_error)
     }
     /// The provider lock covers just the queue swap, including on bursty polls.
-    pub fn drain_events(&mut self) -> Result<impl Iterator<Item = InputEvent> + '_> {
-        self.backend.take_raw_batch(&mut self.raw_batch).map_err(event_error)?;
-        Ok(self.raw_batch.drain(..).map(input_event))
+    /// A nonzero loss count requires a neutral barrier and a new snapshot.
+    /// Only acknowledge the selected FIFO's sticky overflow. Propagate SDL
+    /// errors and undrained batches unchanged.
+    pub fn drain_capture_batch(&mut self) -> Result<(usize, impl Iterator<Item = InputEvent> + '_)> {
+        let lost = match self.backend.take_raw_batch(&mut self.raw_batch) {
+            Ok(()) => 0,
+            Err(error) if self.raw_batch.is_empty() => self.selected
+                .and_then(flexinput_devices::raw::acknowledge_overflow)
+                .ok_or_else(|| event_error(error))?,
+            Err(error) => return Err(event_error(error)),
+        };
+        Ok((lost, self.raw_batch.drain(..).map(input_event)))
     }
     pub fn take_event(&self) -> Result<Option<InputEvent>> {
         Ok(self

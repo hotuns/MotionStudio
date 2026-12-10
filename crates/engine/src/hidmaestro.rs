@@ -1,6 +1,7 @@
 //! FlexInput's native HIDMaestro client, with Motion Studio's output lifecycle.
 //! Only the data path writes input. The elevated helper creates fixed devices,
 //! owns the driver release leases, and tears them down on worker death/stall.
+mod ack;
 mod helper;
 mod keymouse;
 pub mod maintenance;
@@ -263,15 +264,51 @@ struct Writer {
     ack: DeliveryAck,
     owner: Process,
     pending: bool,
+    history: std::sync::Arc<ack::History>,
 }
 impl Writer {
     fn open(index: u32, owner: &Process) -> Result<Self> {
+        let input = InputSection::open(index)?;
+        let ack = DeliveryAck::open(index)?;
+        let half = input.driver_half();
+        let history = std::sync::Arc::new(ack::History::new(crate::output::AckStats {
+            protocol: half.as_ref().map_or(0, |h| h.driver_protocol),
+            driver_version: half.map_or([0; 3], |h| h.driver_version),
+            release_protected: ack.release_on_exit_supported(),
+            ..Default::default()
+        }));
         Ok(Self {
-            input: InputSection::open(index)?,
-            ack: DeliveryAck::open(index)?,
+            input,
+            ack,
+            history,
             owner: owner.try_clone()?,
             pending: false,
         })
+    }
+    fn confirm(&mut self, release_deadline: Option<Instant>) -> Result<()> {
+        if !self.pending { return Ok(()); }
+        if !self.owner.alive() { bail!("HIDMaestro 输出辅助进程已停止"); }
+        let start = Instant::now();
+        let deadline = release_deadline.unwrap_or(start + Duration::from_millis(100));
+        // FlexInput waits on the delivery event and rechecks the same sequence
+        // including wraparound. Never rewrite an unconfirmed relative report.
+        let mut delivered = false;
+        for limit in [5, 20, 50, 100, 500] {
+            let until = deadline.min(start + Duration::from_millis(limit));
+            delivered = self.ack.wait_for(&self.input, until.saturating_duration_since(Instant::now()));
+            if delivered || until == deadline || Instant::now() >= deadline { break; }
+            if !self.owner.alive() { break; }
+        }
+        let elapsed = start.elapsed();
+        self.history.record(elapsed, !delivered && release_deadline.is_some());
+        self.pending = !delivered;
+        if !delivered && !self.owner.alive() { bail!("HIDMaestro 输出辅助进程已停止"); }
+        if release_deadline.is_some() {
+            anyhow::ensure!(delivered, "HIDMaestro 中立报告未确认，已停止输出");
+        } else if !delivered || elapsed >= Duration::from_millis(100) {
+            return Err(crate::output::OutputInterruption("HIDMaestro 报告确认延迟达到 100 ms").into());
+        }
+        Ok(())
     }
 }
 impl keymouse::ReportWriter for Writer {
@@ -290,26 +327,23 @@ impl keymouse::ReportWriter for Writer {
         }
         self.input.write_frame(data, None);
         self.pending = true;
-        if delivery != keymouse::Delivery::Stream {
+        if delivery == keymouse::Delivery::Confirmed {
             self.finish()?;
         }
         Ok(())
     }
     fn finish(&mut self) -> Result<()> {
-        if !self.owner.alive() {
-            bail!("HIDMaestro 输出辅助进程已停止");
-        }
-        if self.pending && !self.ack.wait_for(&self.input, Duration::from_millis(50)) {
-            bail!("HIDMaestro 未确认键鼠报告，已暂停输出；请检查驱动和设备状态");
-        }
-        self.pending = false;
-        Ok(())
+        self.confirm(None)
+    }
+    fn finish_release(&mut self, deadline: Instant) -> Result<()> {
+        self.confirm(Some(deadline))
     }
 }
 pub struct HidMaestroSink {
     target: GamepadTarget,
     protected: Vec<String>,
     keymouse: keymouse::KeyMouse,
+    histories: [std::sync::Arc<ack::History>; 2],
     pad: Option<HidMaestroDevice>,
     pad_diagnostics: Option<pad_diagnostics::PadDiagnostics>,
     held: BTreeSet<String>,
@@ -359,6 +393,8 @@ impl HidMaestroSink {
                 device.reset_outputs();
                 Some(device)
             };
+            let keyboard = Writer::open(devices.keyboard, &session.child)?;
+            let mouse = Writer::open(devices.mouse, &session.child)?;
             Ok(Self {
                 target,
                 protected: devices.protected,
@@ -371,10 +407,8 @@ impl HidMaestroSink {
                             reports::profile(target).map(|profile| [profile.vid, profile.pid]),
                         )
                     }),
-                keymouse: keymouse::KeyMouse::start(
-                    Writer::open(devices.keyboard, &session.child)?,
-                    Writer::open(devices.mouse, &session.child)?,
-                )?,
+                histories: [keyboard.history.clone(), mouse.history.clone()],
+                keymouse: keymouse::KeyMouse::start(keyboard, mouse)?,
                 pad,
                 held: BTreeSet::new(),
                 token,
@@ -459,6 +493,7 @@ impl Sink for HidMaestroSink {
     }
     fn stats(&self) -> crate::output::OutputStats {
         let mut stats = self.keymouse.stats();
+        stats.hid_ack = Some(std::sync::Arc::new(self.histories.each_ref().map(|h| h.snapshot())));
         stats.hid_gamepad = self
             .pad_diagnostics
             .as_ref()

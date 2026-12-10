@@ -217,6 +217,7 @@ pub struct CaptureStats {
     pub long_intervals_with_status: u64,
     pub long_intervals_with_writer_snapshot: u64,
     pub queue_peak_events: usize,
+    pub queue_peak_polls: usize,
     pub handoff_max_us: u64,
     pub stale_resyncs: u64,
     pub output_stalls: u64,
@@ -229,7 +230,34 @@ pub struct CaptureStats {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecoveryStats {
+    pub overflows: u64,
+    pub dropped_polls: u64,
+    pub dropped_events: u64,
+    pub output_interruptions: u64,
+    pub worker_restarts: u64,
+    pub baselines: u64,
+    pub switches: u64,
+    pub prepare_us: u64,
+    pub prepare_max_us: u64,
+    pub commit_us: u64,
+    pub commit_max_us: u64,
+    pub first_cause: Option<String>,
+    pub events: std::collections::VecDeque<RecoveryEvent>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RecoveryEvent {
+    pub at_ms: u64,
+    pub kind: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Stats {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<std::sync::Arc<RecoveryStats>>,
     #[serde(default)]
     pub capture: CaptureStats,
     #[serde(default, skip_serializing_if = "Option::is_none")]

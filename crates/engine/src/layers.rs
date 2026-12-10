@@ -79,6 +79,12 @@ impl LayerActivation {
         ensure!(profile.layers.len() <= 8, "每个游戏配置最多支持 8 个配置层");
         self.states.resize_with(profile.layers.len(), Default::default);
         self.actions = crate::engine::layer_actions::LayerActions::new(profile);
+        if !profile.layers.is_empty() {
+            let mut base = resolve(profile, &[])?;
+            base.materialize_gamepad_bindings();
+            base.validate()?;
+            self.prepared.push((Vec::new(), base));
+        }
         for (i, layer) in profile.layers.iter().enumerate() {
             let mut resolved = resolve(profile, &[i])?;
             resolved.materialize_gamepad_bindings();
@@ -89,6 +95,15 @@ impl LayerActivation {
             self.prepared.push((vec![i], resolved));
         }
         Ok(())
+    }
+
+    /// Clear edge/latch history but keep validated profiles and chord tables.
+    pub fn reset_input(&mut self) {
+        self.latched = 0;
+        self.stack.clear();
+        self.states.iter_mut().for_each(|state| *state = LayerState::default());
+        self.actions.reset();
+        for (_, actions) in &mut self.scoped { actions.reset(); }
     }
 
     pub fn apply(&mut self, base: &Profile, active: &[usize], engine: &mut crate::engine::Engine) -> Result<bool> {
@@ -105,7 +120,7 @@ impl LayerActivation {
         let mut next = resolve(base, active)?;
         next.materialize_gamepad_bindings();
         next.validate()?;
-        if self.prepared.len() >= 24 { self.prepared.remove(base.layers.len()); }
+        if self.prepared.len() >= 24 { self.prepared.remove(base.layers.len() + 1); }
         self.prepared.push((active.to_vec(), next.clone()));
         Ok(next)
     }

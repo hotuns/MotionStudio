@@ -17,7 +17,8 @@ import {triggerNames} from './BindingFields';
 import Controller, {pressedControllerButtons} from './Controller';
 import {ControllerLayoutPicker, useControllerLayout} from './ControllerLayoutPicker';
 import {controllerInputLabel, extensionControls, extensionLegends} from './controller-layout';
-import {type OverviewEntry} from './controller-mapping-overview';
+import {physicalControl, type OverviewEntry} from './controller-mapping-overview';
+import padLayout from '../virtual-gamepad-layout.json';
 import {
   actionOutputLabel,
   gamepadControlLabel,
@@ -59,9 +60,9 @@ type Props = {
   onAssignEscape: () => void;
 };
 
-function defaultInputForControl(control: string): string {
-  return control === 'left_stick' || control === 'right_stick' ? control + '_click' : control;
-}
+const stickButtons = [
+  ['up', '↑'], ['left', '←'], ['click', ''], ['right', '→'], ['down', '↓'],
+] as const;
 
 function isSimpleBinding(entry: OverviewEntry, layerId: string): entry is Extract<OverviewEntry, {kind: 'binding'}> {
   if (entry.kind !== 'binding') return false;
@@ -200,19 +201,45 @@ export function SimpleMappingView({
     };
   }
 
-  const selectedEntries = useMemo(
-    () => (selected ? entries.filter(entry => entry.controls.includes(selected)) : []),
-    [entries, selected],
-  );
+  const physical = selected ? physicalControl(selected) : null;
+  const selectedStick = physical && padLayout.sticks.includes(physical) ? physical : null;
+  const wholeStick = !!selectedStick && selected === selectedStick;
+
+  // The diagram groups inputs by physical control. Editing must preserve the exact member of a chord.
+  const stickEntries = useMemo(() => {
+    const byInput = new Map<string, OverviewEntry[]>();
+    if (!selectedStick) return byInput;
+    for (const entry of entries) {
+      if (!entry.controls.includes(selectedStick)) continue;
+      const inputs = entry.kind === 'setting' ? [entry.input] : chordParts(entry.value.input);
+      for (const input of inputs) {
+        if (physicalControl(input) !== selectedStick) continue;
+        const items = byInput.get(input);
+        if (items) items.push(entry);
+        else byInput.set(input, [entry]);
+      }
+    }
+    return byInput;
+  }, [entries, selectedStick]);
+  const selectedEntries = useMemo(() => {
+    if (!selected) return [];
+    if (selectedStick) return stickEntries.get(selected) ?? [];
+    return entries.filter(entry => entry.controls.includes(selected));
+  }, [entries, selected, selectedStick, stickEntries]);
 
   const singleEntry = selectedEntries.length === 1 ? selectedEntries[0] : null;
   const directBinding = singleEntry && isSimpleBinding(singleEntry, profile.layers?.find(l=>l.id===layerId)?.patch?'':layerId) ? singleEntry : null;
   const directGamepad = singleEntry && isSimpleGamepad(singleEntry, profile.layers?.find(l=>l.id===layerId)?.patch?'':layerId) ? singleEntry : null;
   const isEmpty = selected !== null && selectedEntries.length === 0;
-  const isDirectMode = selected !== null && (isEmpty || !!directBinding || !!directGamepad);
+  const isDirectMode = selected !== null && !wholeStick && (isEmpty || !!directBinding || !!directGamepad);
 
   const isPassthrough = !!directGamepad && isPassthroughEntry(directGamepad);
-  const canRestorePassthrough = !!selected && virtual && padOutputs.includes(selected);
+  const canRestorePassthrough = !!selected && virtual && padOutputs.includes(selected) &&
+    (!wholeStick || !entries.some(entry => entry.kind === 'gamepad' &&
+      (entry.value.input === selected || entry.value.output === selected)));
+  const unavailableTriggers = padLayout.triggers.filter(control =>
+    entries.some(entry => entry.kind === 'gamepad' && entry !== directGamepad && entry.value.output === control),
+  );
   const recordingKey = capture?.kind === 'key';
   const capturePreview = recordingKey && capture.preview?.length ? outputLabel(capture.preview.join('+')) : '';
 
@@ -251,20 +278,17 @@ export function SimpleMappingView({
   }, [customControls, layout, split]);
 
   function startKeyRecord() {
-    if (!selected || blocked) return;
+    if (!selected || wholeStick || blocked) return;
     if (recordingKey) {
       onCancelCapture();
       return;
     }
-    const targetControl = defaultInputForControl(selected);
     const existingIndex = directBinding ? directBinding.index : null;
     onCaptureOutput(output => {
-      onQuickBind(targetControl, output, existingIndex);
+      onQuickBind(selected, output, existingIndex);
     });
   }
 
-  const defaultInput = selected ? defaultInputForControl(selected) : '';
-  const isStick = selected === 'left_stick' || selected === 'right_stick';
   const unassignedActions = useMemo(
     () =>
       profile.actions
@@ -279,14 +303,40 @@ export function SimpleMappingView({
 
   function handleSelectControl(control: string) {
     if (locked) return;
-    if (activeAssigning && onAssignPending) {
+    if (activeAssigning && onAssignPending && !padLayout.sticks.includes(control)) {
       const nextPending = unassignedActions.find(item => item.index !== activeAssigning.index)?.index ?? null;
-      onAssignPending(activeAssigning.index, defaultInputForControl(control));
+      onAssignPending(activeAssigning.index, control);
       setAssigningIndex(nextPending);
-      setSelected(null);
+      setSelected(nextPending !== null && physicalControl(control) === selectedStick ? selectedStick : null);
       return;
     }
     setSelected(current => (current === control ? null : control));
+  }
+
+  function stickButton(input: string, label: string, area?: string) {
+    const outputs = (stickEntries.get(input) ?? []).map(entry => entrySummary(entry).output);
+    const name = controlName(input);
+    const description = name + ' · ' + (outputs.join(' / ') || t('未绑定'));
+    return (
+      <button
+        key={input}
+        type="button"
+        className={styles.stickButton}
+        style={area ? {gridArea: area} : undefined}
+        data-direction={!!area && area !== 'click'}
+        aria-label={description}
+        title={description}
+        aria-pressed={input === selected}
+        disabled={locked}
+        onClick={() => activeAssigning ? handleSelectControl(input) : setSelected(input)}
+      >
+        <strong>{label}</strong>
+        <span className={styles.stickOutput} data-bound={!!outputs.length}>
+          <span>{outputs[0] || t('未绑定')}</span>
+          {outputs.length > 1 && <b>+{outputs.length - 1}</b>}
+        </span>
+      </button>
+    );
   }
 
   const hoverReadout = hovered ? controlHints.get(hovered) ?? controlName(hovered) : null;
@@ -336,7 +386,7 @@ export function SimpleMappingView({
             controlHints={controlHints}
             showAllControls
             showBindingCounts={false}
-            selectedControl={selected}
+            selectedControl={selectedStick ?? selected}
             onSelectControl={locked ? undefined : handleSelectControl}
             onHoverControl={setHovered}
           />
@@ -505,9 +555,13 @@ export function SimpleMappingView({
           <div className={styles.detail}>
             <div className={styles.inspectorHead}>
               <div>
-                <h3>{controlName(selected)}</h3>
-                {isStick && isDirectMode && !directGamepad && (
-                  <small className={styles.subLabel}>{t('当前编辑：{0}').replace('{0}', controllerInputLabel(defaultInput, layout, split))}</small>
+                <h3>{controlName(selectedStick ?? selected)}</h3>
+                {selectedStick && (
+                  <small className={styles.subLabel}>
+                    {activeAssigning
+                      ? t('选择位置以绑定「{0}」').replace('{0}', activeAssigning.action.name)
+                      : wholeStick ? t('选择方向或摇杆按下进行映射') : t('当前编辑：{0}').replace('{0}', controlName(selected))}
+                  </small>
                 )}
               </div>
               <button type="button" className="ghost-btn" disabled={locked} onClick={() => setSelected(null)}>
@@ -515,7 +569,46 @@ export function SimpleMappingView({
               </button>
             </div>
 
-            {isDirectMode ? (
+            {selectedStick && (
+              <div className={styles.stickPicker} role="group" aria-label={controlName(selectedStick)}>
+                <div className={styles.stickCross}>
+                  {stickButtons.map(([part, arrow]) => {
+                    const input = selectedStick + '_' + part;
+                    if (part !== 'click') return stickButton(input, arrow, part);
+                    const click = layout === 'ps' ? controlName(input) : selectedStick === 'left_stick' ? 'LS' : 'RS';
+                    return stickButton(input, click + ' ' + t('按下'), part);
+                  })}
+                </div>
+                <div className={styles.stickOptions}>
+                  {!activeAssigning && (virtual || stickEntries.has(selectedStick)) && (
+                    <button
+                      type="button"
+                      className={styles.stickAxis + ' ' + styles.extensionPill}
+                      aria-pressed={wholeStick}
+                      disabled={locked}
+                      onClick={() => setSelected(selectedStick)}
+                    >
+                      {t('整杆映射')}
+                    </button>
+                  )}
+                  <details className={styles.stickRings} key={selectedStick}>
+                    <summary>
+                      {t('内圈与外圈')}
+                      {[...stickEntries.keys()].some(key => key.includes('_outer') || key.endsWith('_inner')) &&
+                        <span className={styles.pillDot} aria-label={t('已映射')} />}
+                    </summary>
+                    <div className={styles.ringButtons}>
+                      {stickButton(selectedStick + '_inner', t('内圈'))}
+                      {stickButton(selectedStick + '_outer', t('外圈'))}
+                      {stickButtons.map(([part, arrow]) => part !== 'click' &&
+                        stickButton(selectedStick + '_outer_' + part, t('外圈') + ' ' + arrow))}
+                    </div>
+                  </details>
+                </div>
+              </div>
+            )}
+
+            {selectedStick && activeAssigning ? null : isDirectMode ? (
               <div className={styles.directEditor}>
                 {directBinding && onRenameAction && (
                   <label className={styles.nameField}>
@@ -582,8 +675,8 @@ export function SimpleMappingView({
                       }}
                     >
                       <option value="">选择目标虚拟按键…</option>
-                      {padOutputs.map(control => (
-                        <option key={control} value={control}>
+                      {padOutputs.filter(control => !padLayout.sticks.includes(control)).map(control => (
+                        <option key={control} value={control} disabled={unavailableTriggers.includes(control)}>
                           {gamepadControlLabel(control, profile.virtual_gamepad)}
                         </option>
                       ))}
@@ -601,7 +694,7 @@ export function SimpleMappingView({
                           type="button"
                           className={styles.pendingChip}
                           disabled={locked}
-                          onClick={() => onAssignPending(index, defaultInput)}
+                          onClick={() => onAssignPending(index, selected)}
                         >
                           <span translate="no">{action.name}</span>
                           <kbd>{actionOutputLabel(action.output, profile.virtual_gamepad, profile.layers, action.cycle)}</kbd>
@@ -625,12 +718,12 @@ export function SimpleMappingView({
                       高级触发…
                     </button>
                   )}
-                  {uiMode === 'pro' && (
+                  {(uiMode === 'pro' || selectedStick) && (
                     <button
                       type="button"
                       className="secondary-btn"
                       disabled={locked || !canAdd}
-                      onClick={() => onAdd(defaultInput)}
+                      onClick={() => onAdd(selected)}
                     >
                       添加动作
                     </button>
@@ -724,7 +817,7 @@ export function SimpleMappingView({
                     </div>
                   );
                 })}
-                {onAssignPending && unassignedActions.length > 0 && (
+                {!wholeStick && onAssignPending && unassignedActions.length > 0 && (
                   <div className={styles.pendingAssign}>
                     <span>分配待绑定游戏动作</span>
                     <div className={styles.pendingChips}>
@@ -734,7 +827,7 @@ export function SimpleMappingView({
                           type="button"
                           className={styles.pendingChip}
                           disabled={locked}
-                          onClick={() => onAssignPending(index, defaultInput)}
+                          onClick={() => onAssignPending(index, selected)}
                         >
                           <span translate="no">{action.name}</span>
                           <kbd>{actionOutputLabel(action.output, profile.virtual_gamepad, profile.layers, action.cycle)}</kbd>
@@ -744,16 +837,24 @@ export function SimpleMappingView({
                   </div>
                 )}
 
-                <div className={styles.detailActions}>
-                  <button type="button" className="secondary-btn" disabled={locked || !canAdd} onClick={() => onAdd(defaultInput)}>
-                    添加动作
-                  </button>
-                  {uiMode === 'simple' && (
-                    <button type="button" className="ghost-btn" disabled={locked} onClick={() => onUiMode('pro')}>
-                      专业模式
+                {wholeStick ? (
+                  canRestorePassthrough && (
+                    <button type="button" className="secondary-btn" disabled={locked} onClick={() => onQuickGamepadBind(selected, selected, null)}>
+                      恢复默认直通
                     </button>
-                  )}
-                </div>
+                  )
+                ) : (
+                  <div className={styles.detailActions}>
+                    <button type="button" className="secondary-btn" disabled={locked || !canAdd} onClick={() => onAdd(selected)}>
+                      添加动作
+                    </button>
+                    {uiMode === 'simple' && (
+                      <button type="button" className="ghost-btn" disabled={locked} onClick={() => onUiMode('pro')}>
+                        专业模式
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

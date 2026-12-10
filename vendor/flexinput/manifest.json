@@ -821,10 +821,10 @@
     },
     {
       "path": "crates/devices/src/raw.rs",
-      "vendoredSha256": "da3c00daa304907c94af173aadb9303a9619e468015b9f2690388ca249ebd087",
+      "vendoredSha256": "8bdaf98d2cae7d2f061bd90e7131eaa84155819c43ca0b9e8067825cd4b36c15",
       "added": true,
       "modified": true,
-      "patch": "Timestamped SDL touch down/motion/up DTOs added to the existing selected-device FIFO; gyro sample/order/overflow contracts unchanged. RawDevice carries the optional Windows container ID during discovery. Exchange the timestamped FIFO under a single lock and preserve the sticky overflow guard."
+      "patch": "Timestamped SDL touch down/motion/up DTOs added to the existing selected-device FIFO; gyro sample/order/overflow contracts unchanged. RawDevice carries the optional Windows container ID during discovery. Exchange the timestamped FIFO under a single lock. Count discarded raw events and expose explicit overflow acknowledgement for the selected device. The guard stays sticky until acknowledged or reselected."
     },
     {
       "path": "crates/devices/src/raw_hid.rs",

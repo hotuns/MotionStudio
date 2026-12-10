@@ -104,8 +104,19 @@ export type IoRates = {
   sample_rate_mode?: 'Manual' | 'SameAsOutput' | 'TwiceOutput';
   sample_rate_hz?: number;
 };
+export type HidAckStats = {
+  waits: number; wait_p99_us: number; wait_peak_us: number;
+  over_5_ms: number; over_20_ms: number; over_50_ms: number; over_100_ms: number;
+  release_timeouts: number; protocol: number; driver_version: number[]; release_protected: boolean;
+};
+export type RecoveryStats = {
+  overflows: number; dropped_polls: number; dropped_events: number; output_interruptions: number;
+  worker_restarts: number; baselines: number; switches: number; prepare_us: number; prepare_max_us: number;
+  commit_us: number; commit_max_us: number; first_cause?: string | null;
+  events: { at_ms: number; kind: string; detail: string }[];
+};
 export type CaptureStats = {
-  handoff_max_us:number; queue_peak_events:number; poll_timeouts:number; stale_resyncs:number;
+  handoff_max_us:number; queue_peak_events:number; queue_peak_polls?:number; poll_timeouts:number; stale_resyncs:number;
   output_stalls?:number; output_stall_max_us?:number;
   xinput_slot?:number|null; xinput_packets?:number; xinput_fallbacks?:number; xinput_read_max_us?:number;
   stick_pairs?:number; mapping_hz?:number; mapping_ticks?:number; mapping_skipped_ticks?:number;
@@ -136,7 +147,7 @@ export type Status = {
   mouse_display_sync?:{live:boolean;frame_hz:number;reports_per_frame:number;vrr?:boolean;fallback_hz?:number};
   output_preview?: OutputPreviewStatus | null;
   pad_outer_capture?: {serial: number; chord: string[]};
-  state:string;message:string;profile_id:string|null;profile_name:string|null;device:Device|null;emitting:boolean;binding_capture?:boolean;active_layers?:string[];visibility?:{requested:boolean;active:boolean;hidden_paths:string[];error:string|null};output_backend?:OutputBackend|null;output_gamepad?:GamepadStatus|null;haptic_probe?:HapticProbe|null;feedback?:{active:boolean;awaiting_new_command:boolean;rumble:number[];lightbar:number[]|null;forwarded:number;haptics?:HapticStatus|null};touches?:TouchContact[][];revision:number;reconnects:number;reload_error:string|null;buttons:boolean[];axes:number[];processed_axes?:number[];gyro:number[];calibration_progress:number;motion:MotionTelemetry;input_serial:number;stick_regions?:('center'|'inner'|'outer')[];pad_region_capture?:{serial:number;chord:string[]};pad_shortcuts?:{input:string;target:string}[];pad_shortcut_events?:{serial:number;index:number}[];pad_shortcut_serial?:number;pad_shortcut_baseline?:number;last_input:string|null;input_chord?:string[];ui_navigation?:boolean;navigation_serial?:number;navigation_events?:{serial:number;command:NavCommand}[];navigation_held?:NavCommand[];stats:{gyro_quality?:GyroQuality;gyro_events:number;gyro_hz:number;stale_events:number;invalid_timestamps:number;gaps:number;process_p99_us:number;queue_p99_us:number;queue_max_us?:number;gyro_host_gap_max_us?:number;sdl_poll_max_us?:number;capture?:CaptureStats;feedback_tick_max_us?:number;input_full_batches?:number;input_budget_yields?:number;output_intervals?:number;output_long_intervals?:number;output_interval_max_us?:number;output_flush_max_us?:number;output_overrun_p99_us?:number;mouse_counts:number[];output?:{pad_submit_max_us?:number;pad_reports?:number;usb_queue?:{depth:number;peak_depth:number;peak_wait_us:number};queued:number;coalesced_motion:number;mouse_reports:number;keyboard_reports:number;wait_total_us:number;wait_max_us:number;queue_max_us:number}};
+  state:string;message:string;profile_id:string|null;profile_name:string|null;device:Device|null;emitting:boolean;binding_capture?:boolean;active_layers?:string[];visibility?:{requested:boolean;active:boolean;hidden_paths:string[];error:string|null};output_backend?:OutputBackend|null;output_gamepad?:GamepadStatus|null;haptic_probe?:HapticProbe|null;feedback?:{active:boolean;awaiting_new_command:boolean;rumble:number[];lightbar:number[]|null;forwarded:number;haptics?:HapticStatus|null};touches?:TouchContact[][];revision:number;reconnects:number;reload_error:string|null;buttons:boolean[];axes:number[];processed_axes?:number[];gyro:number[];calibration_progress:number;motion:MotionTelemetry;input_serial:number;stick_regions?:('center'|'inner'|'outer')[];pad_region_capture?:{serial:number;chord:string[]};pad_shortcuts?:{input:string;target:string}[];pad_shortcut_events?:{serial:number;index:number}[];pad_shortcut_serial?:number;pad_shortcut_baseline?:number;last_input:string|null;input_chord?:string[];ui_navigation?:boolean;navigation_serial?:number;navigation_events?:{serial:number;command:NavCommand}[];navigation_held?:NavCommand[];stats:{recovery?:RecoveryStats;gyro_quality?:GyroQuality;gyro_events:number;gyro_hz:number;stale_events:number;invalid_timestamps:number;gaps:number;process_p99_us:number;queue_p99_us:number;queue_max_us?:number;gyro_host_gap_max_us?:number;sdl_poll_max_us?:number;capture?:CaptureStats;feedback_tick_max_us?:number;input_full_batches?:number;input_budget_yields?:number;output_intervals?:number;output_long_intervals?:number;output_interval_max_us?:number;output_flush_max_us?:number;output_overrun_p99_us?:number;mouse_counts:number[];output?:{hid_ack?:[HidAckStats,HidAckStats];paced_motion?:number;trimmed_motion?:number;interruptions?:number;pad_submit_max_us?:number;pad_reports?:number;usb_queue?:{depth:number;peak_depth:number;peak_wait_us:number};queued:number;coalesced_motion:number;mouse_reports:number;keyboard_reports:number;wait_total_us:number;wait_max_us:number;queue_max_us:number}};
 };
 export type JsmReport={profile:Profile;lines:{file:string;line:number;source:string;status:'converted'|'approximate'|'skipped'|'ignored'|'overridden'|'included';message:string}[];warnings:string[];converted:number;approximate:number;skipped:number};
 export type Snapshot = {status:Status;devices:Device[];restart_count:number;engine_ready:boolean;policy_error:string|null;logs:string[]};

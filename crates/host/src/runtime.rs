@@ -2,6 +2,8 @@ use crate::{calibration::Calibration, io_clock::IoClock};
 mod capture;
 mod native_xinput;
 mod output_worker;
+mod preparation;
+use preparation::{Candidate, Prepared, Ready};
 use output_worker::Output;
 mod curve_probe;
 mod signals;
@@ -163,7 +165,7 @@ pub fn watch_profiles(
                 let current = (path.clone(), text.clone());
                 if previous.as_ref() != Some(&current) {
                     let result =
-                        text.and_then(|text| parse_profile(&text).map_err(|e| format!("{e:#}")));
+                        text.and_then(|text| motion_core::storage::decode_profile(&text).map_err(|e| format!("{e:#}")));
                     if tx
                         .try_send(Control::Reload {
                             path,
@@ -189,8 +191,13 @@ pub struct Runtime {
     engine: Option<Engine>,
     output: Option<Output>,
     calibration: Option<Calibration>,
-    pending_reload: Option<(PathBuf, Result<Profile, String>)>,
+    pending_reload: Option<Ready>,
+    pending_engine: Option<Box<Prepared>>,
+    profile_identity: Option<Arc<[u8]>>,
     pub status: Status,
+    health: Arc<motion_core::protocol::RecoveryStats>,
+    last_ack: Option<Arc<[motion_core::output::AckStats; 2]>>,
+    restarts: std::collections::VecDeque<Instant>,
     publisher: Publisher,
     watch: Arc<Mutex<Option<PathBuf>>>,
     next_discovery: Instant,
@@ -247,8 +254,41 @@ impl Runtime {
         })
     }
 
+    fn record_health(&mut self, kind: &str, detail: impl AsRef<str>, cause: bool) {
+        let health = Arc::make_mut(&mut self.health);
+        let detail: String = detail.as_ref().chars().take(240).collect();
+        if cause && health.first_cause.is_none() {
+            health.first_cause = Some(detail.clone());
+        }
+        if health.events.len() >= 24 { health.events.pop_front(); }
+        health.events.push_back(motion_core::protocol::RecoveryEvent {
+            at_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default().as_millis() as u64,
+            kind: kind.into(),
+            detail,
+        });
+    }
+
+    fn remember_ack(&mut self) {
+        let Some(ack) = self.status.stats.output.hid_ack.clone() else { return };
+        for (index, current) in ack.iter().enumerate() {
+            let previous = self.last_ack.as_ref().map(|a| &a[index])
+                .filter(|old| old.waits <= current.waits);
+            let slow = current.over_20_ms.saturating_sub(previous.map_or(0, |old| old.over_20_ms));
+            if slow != 0 {
+                let kind = if index == 0 { "keyboard_ack" } else { "mouse_ack" };
+                self.record_health(kind, format!("确认等待达到 20 ms 共 {} 次，峰值 {} μs", slow, current.wait_peak_us), false);
+            }
+        }
+        self.last_ack = Some(ack);
+    }
+
     fn status_snapshot(&self) -> Status {
         let mut status = self.status.clone();
+        status.stats.recovery = Some(self.health.clone());
+        if !status.emitting && status.stats.output.hid_ack.is_none() {
+            status.stats.output.hid_ack = self.last_ack.clone();
+        }
         if let Some(output) = &self.output {
             status.stats.pad_button_edges = output.pad_button_edges();
         }
@@ -302,6 +342,11 @@ impl Runtime {
             output: None,
             calibration: None,
             pending_reload: None,
+            pending_engine: None,
+            profile_identity: None,
+            health: Arc::default(),
+            last_ack: None,
+            restarts: Default::default(),
             status: Status::default(),
             next_discovery: Instant::now(),
             last_scan: None,
@@ -616,6 +661,7 @@ impl Runtime {
             self.status.stats.output = output.stats();
             self.status.stats.mouse_counts = output.mouse_counts();
         }
+        self.remember_ack();
         if let Err(error) = self.stop_haptics() {
             // A removed HID link cannot acknowledge restoration. Keep its
             // diagnostic, but let the original input reconnect path continue.
@@ -709,6 +755,8 @@ impl Runtime {
             self.close_input();
         }
         self.config.take();
+        self.pending_engine = None;
+        self.profile_identity = None;
         self.calibration.take();
         self.pending_reload = None;
         self.capture_until = None;
@@ -746,7 +794,7 @@ impl Runtime {
             let reported = message.strip_prefix("输出已暂停：")
                 .or_else(|| message.strip_prefix("Haptic output failed: "))
                 .unwrap_or(message);
-            if reported != detail {
+            if !reported.contains(&detail) {
                 self.status.message = format!("{message}；{detail}");
             }
         }
@@ -765,6 +813,7 @@ impl Runtime {
         result
     }
     pub fn fault(&mut self, message: String) {
+        self.record_health("fault", &message, true);
         let _ = self.stop(&message);
         let _ = motion_core::hidmaestro::shutdown();
         self.status.state = "faulted".into();
@@ -842,9 +891,12 @@ impl Runtime {
         self.publish_devices(devices)
     }
     fn start(&mut self, config: RunConfig) -> Result<()> {
+        self.start_prepared(config, None)
+    }
+    fn start_prepared(&mut self, config: RunConfig, candidate: Candidate) -> Result<()> {
         self.finish_precision(true);
         config.io_rates.validate()?;
-        Engine::new(config.profile.clone())?;
+        let prepared = candidate.unwrap_or_else(|| Prepared::build(&config.profile))?;
         if config.device_path.trim().is_empty() {
             bail!("请先选择一个手柄接口");
         }
@@ -890,6 +942,8 @@ impl Runtime {
         self.status.stats.io_rates = Some(config.io_rates);
         self.status.visibility.requested = config.emit && config.auto_hide;
         self.io_clock.set_rates(config.io_rates);
+        self.profile_identity = Some(prepared.identity.clone());
+        self.pending_engine = Some(prepared);
         self.config = Some(config);
         self.next_discovery = Instant::now();
         Ok(())
@@ -906,8 +960,11 @@ impl Runtime {
         if let Some(sdl) = &mut self.sdl {
             sdl.pause()?;
         }
-        let mut engine = Engine::from_base_profile(&config.profile)?;
-        self.layer_activation = Default::default();
+        let Prepared { mut engine, layers, .. } = *match self.pending_engine.take() {
+            Some(prepared) => prepared,
+            None => Prepared::build(&config.profile)?,
+        };
+        self.layer_activation = layers;
         self.active_layers.clear();
         self.status.active_layers.clear();
         engine.bias_rad_s = config.bias;
@@ -995,6 +1052,7 @@ impl Runtime {
                 } else {
                     Box::new(motion_core::hidmaestro::HidMaestroSink::new(target)?)
                 };
+                self.last_ack = None;
                 self.output = Some(Output::live(
                     Box::new(motion_core::flex_output::FlexVirtualSink::new(sink)),
                     target != GamepadTarget::None, self.io_clock.input_ready.clone(),
@@ -1065,7 +1123,6 @@ impl Runtime {
         } else {
             Vec::new()
         };
-        self.layer_activation.prepare(&config.profile)?;
         self.seeding = true;
         for event in snapshot {
             self.input(event, true)?;
@@ -1200,21 +1257,40 @@ impl Runtime {
         }
         Ok(())
     }
-    fn apply(&mut self, id: String, profile: Profile, path: PathBuf) -> Result<()> {
-        self.apply_profile(id, profile, path, false)
-    }
     fn apply_profile(
         &mut self,
         id: String,
         profile: Profile,
         path: PathBuf,
         preserve_press: bool,
+        candidate: Candidate,
     ) -> Result<()> {
+        let prepared = candidate.unwrap_or_else(|| Prepared::build(&profile))?;
+        let prepare_us = prepared.elapsed_us;
+        let began = Instant::now();
+        let previous = self.status.revision;
+        let result = self.commit_profile(id, profile, path, preserve_press, prepared);
+        if result.is_ok() && self.status.revision != previous {
+            let commit_us = began.elapsed().as_micros() as u64;
+            let h = Arc::make_mut(&mut self.health);
+            h.switches += 1;
+            h.prepare_us = prepare_us;
+            h.commit_us = commit_us;
+            h.prepare_max_us = h.prepare_max_us.max(prepare_us);
+            h.commit_max_us = h.commit_max_us.max(commit_us);
+            if commit_us >= 8000 || prepare_us >= 50000 {
+                self.record_health("profile_switch", format!("配置准备 {} ms，交接 {} ms", prepare_us / 1000, commit_us / 1000), false);
+            }
+        }
+        result
+    }
+
+    fn commit_profile(&mut self, id: String, profile: Profile, path: PathBuf,
+        preserve_press: bool, prepared: Box<Prepared>) -> Result<()> {
         if self.grip_playback.is_some() { bail!("请先停止震动体验，再应用配置。"); }
         if self.status.binding_capture {
             bail!("请先结束映射录入并松开手柄，再应用配置");
         }
-        Engine::new(profile.clone())?;
         let config = self
             .config
             .as_ref()
@@ -1248,7 +1324,7 @@ impl Runtime {
             bail!("当前接口没有加速度计，不能应用玩家／世界坐标或倾斜动作");
         }
         if config.profile_id == id
-            && serde_json::to_string(&config.profile)? == serde_json::to_string(&profile)?
+            && self.profile_identity.as_deref() == Some(prepared.identity.as_ref())
         {
             self.status.reload_error = None;
             return Ok(());
@@ -1288,7 +1364,7 @@ impl Runtime {
             && !self.output_paused()
             && !self.status.ui_navigation
         {
-            if let Err(error) = self.apply_with_press_handoff(id, profile, path) {
+            if let Err(error) = self.apply_with_press_handoff(id, profile, path, *prepared) {
                 self.fault(format!("配置交接失败，已暂停：{error:#}"));
                 return Err(error);
             }
@@ -1310,6 +1386,8 @@ impl Runtime {
             self.output.take();
             self.status.emitting = false;
         }
+        self.profile_identity = Some(prepared.identity.clone());
+        self.pending_engine = Some(prepared);
         let config = self.config.as_mut().unwrap();
         config.profile_id = id.clone();
         config.profile = profile;
@@ -1335,12 +1413,17 @@ impl Runtime {
         id: String,
         profile: Profile,
         path: PathBuf,
+        prepared: Prepared,
     ) -> Result<()> {
-        let mut next = Engine::from_base_profile(&profile)?;
+        let Prepared { engine: mut next, layers, identity, .. } = prepared;
         // Reuse the connected SDL session and its FIFO. Do not drain or reseed
         // from a newer snapshot: a queued release belongs to the old press.
-        if let Some(sdl) = &mut self.sdl {
-            sdl.set_sensors(true, profile.layer_gyro_enabled() || profile.has_sensor_passthrough())?;
+        let uses_gyro = |p: &Profile| p.layer_gyro_enabled() || p.has_sensor_passthrough();
+        let config = self.config.as_ref().context("Missing configuration")?;
+        if config.emit && uses_gyro(&config.profile) != uses_gyro(&profile) {
+            if let Some(sdl) = &mut self.sdl {
+                sdl.set_sensors(true, uses_gyro(&profile))?;
+            }
         }
         let previous =
             motion_core::engine::PressHandoff::new(self.engine.take().context("Missing engine")?);
@@ -1352,6 +1435,7 @@ impl Runtime {
         if !previous.is_empty() {
             self.press_handoffs.push(previous);
         }
+        self.profile_identity = Some(identity);
         self.engine = Some(next);
         let config = self.config.as_mut().context("Missing configuration")?;
         config.profile_id = id.clone();
@@ -1367,7 +1451,7 @@ impl Runtime {
         self.calibration_controls = None;
         self.curve_probe = None;
         self.status.revision += 1;
-        self.layer_activation = Default::default();
+        self.layer_activation = layers;
         self.active_layers.clear();
         self.status.active_layers.clear();
         self.reset_feedback()?;
@@ -1380,7 +1464,7 @@ impl Runtime {
         }
         Ok(())
     }
-    pub fn control(&mut self, control: Control) -> Result<bool> {
+    fn handle_ready(&mut self, Ready { control, candidate }: Ready) -> Result<bool> {
         match control {
             Control::Closed => {
                 self.stop("界面已退出")?;
@@ -1390,13 +1474,13 @@ impl Runtime {
                 let result = *result;
                 if self.config.as_ref().is_some_and(|c| c.profile_file == path) {
                     if self.calibration.is_some() || self.status.binding_capture {
-                        self.pending_reload = Some((path, result));
+                        self.pending_reload = Some(Ready { control: Control::Reload { path, result: Box::new(result) }, candidate });
                         return Ok(true);
                     }
                     let id = self.config.as_ref().unwrap().profile_id.clone();
                     let result = result
                         .map_err(anyhow::Error::msg)
-                        .and_then(|p| self.apply(id, p, path));
+                        .and_then(|p| self.apply_profile(id, p, path, false, candidate));
                     if let Err(error) = result {
                         self.status.reload_error = Some(if self.status.state == "faulted" {
                             format!("热更新后输出已暂停：{error:#}")
@@ -1460,7 +1544,7 @@ impl Runtime {
                             Ok(())
                         }
                         Command::HapticProbe{expected_revision,session,preview}=>self.haptic_probe(expected_revision,session,preview),
-                        Command::Start { config } => self.start(*config),
+                        Command::Start { config } => self.start_prepared(*config, candidate),
                         Command::Navigate { device_path } => {
                             if self.calibration.is_some()
                                 || self.engine.as_ref().is_some_and(Engine::is_measuring)
@@ -1496,12 +1580,12 @@ impl Runtime {
                             profile_id,
                             profile,
                             profile_file,
-                        } => self.apply(profile_id, *profile, profile_file),
+                        } => self.apply_profile(profile_id, *profile, profile_file, false, candidate),
                         Command::ApplyCursor {
                             profile_id,
                             profile,
                             profile_file,
-                        } => self.apply_profile(profile_id, *profile, profile_file, true),
+                        } => self.apply_profile(profile_id, *profile, profile_file, true, candidate),
                         Command::Stop => self.stop_mapping("映射已停止，输出已释放"),
                         Command::Shutdown => self.stop("映射已停止，输出已释放"),
                         Command::PrepareMaintenance => {
@@ -2272,14 +2356,16 @@ impl Runtime {
         ]
     }
     fn reset_layer_activation(&mut self) -> Result<()> {
-        self.layer_activation = Default::default();
-        self.active_layers.clear();
-        self.status.active_layers.clear();
-        if let (Some(engine), Some(config)) = (&mut self.engine, &self.config) {
-            if !engine.is_measuring() {
-                engine.apply_layer(config.profile.clone())?;
+        self.layer_activation.reset_input();
+        if !self.active_layers.is_empty() {
+            if let (Some(engine), Some(config)) = (&mut self.engine, &self.config) {
+                if !engine.is_measuring() {
+                    self.layer_activation.apply(&config.profile, &[], engine)?;
+                }
             }
         }
+        self.active_layers.clear();
+        self.status.active_layers.clear();
         Ok(())
     }
     fn sync_layers(&mut self) -> Result<bool> {
@@ -2383,11 +2469,8 @@ impl Runtime {
                 self.status.state = "idle".into();
                 self.status.message = "录入已结束".into();
             }
-            if let Some((path, result)) = self.pending_reload.take() {
-                self.control(Control::Reload {
-                    path,
-                    result: Box::new(result),
-                })?;
+            if let Some(reload) = self.pending_reload.take() {
+                self.handle_ready(reload)?;
             }
         }
         Ok(())
@@ -2465,6 +2548,11 @@ impl Runtime {
             }
         }
         self.last_advance = now;
+        // An overflow may also have occurred mid-slice. Fence staged edges
+        // before the writer can see a partial, now invalid interval.
+        if self.sdl.as_ref().is_some_and(Capture::overflowed) {
+            return self.begin_input_resync();
+        }
         if let Some(Output::Live(writer)) = &mut self.output {
             writer.publish()?;
         }
@@ -2547,6 +2635,7 @@ impl Runtime {
         {
             // Even an empty poll signals that the device worker made progress.
             self.status.stats.capture.poll_timeouts += 1;
+            self.record_health("capture_timeout", "手柄采集超过 100 ms 未更新", true);
             self.begin_input_resync()?;
         }
         Ok(())
@@ -2559,8 +2648,17 @@ impl Runtime {
         self.status.stats.capture.stale_resyncs += 1;
         self.reset_pad_shortcut_events();
         self.clear_outputs()?;
-        if let Some(sdl) = &mut self.sdl {
-            sdl.request_baseline();
+        if let Some(lost) = self.sdl.as_mut().and_then(Capture::request_baseline) {
+            let health = Arc::make_mut(&mut self.health);
+            health.overflows += 1;
+            health.dropped_polls += lost.polls as u64;
+            health.dropped_events += lost.events as u64;
+            self.status.stats.stale_events += lost.events as u64;
+            let stats = &mut self.status.stats.capture;
+            stats.queue_peak_events = stats.queue_peak_events.max(lost.peak_events);
+            stats.queue_peak_polls = stats.queue_peak_polls.max(lost.peak_polls);
+            let kind = if lost.raw_loss { "sdl_overflow" } else { "capture_overflow" };
+            self.record_health(kind, format!("采集积压，丢弃 {} 批、{} 个事件", lost.polls, lost.events), true);
         }
         self.reset_layer_activation()?;
         if let Some(engine) = &mut self.engine {
@@ -2581,6 +2679,8 @@ impl Runtime {
             self.input(event, true)?;
         }
         self.resync_input = false;
+        Arc::make_mut(&mut self.health).baselines += 1;
+        self.record_health("baseline", "已同步手柄状态", false);
         if !self.status.binding_capture && self.curve_probe.is_none() {
             self.sync_layer_edges(false)?;
         }
@@ -2624,6 +2724,7 @@ impl Runtime {
                 }
                 let handoff_us = handoff.as_micros() as u64;
                 stats.capture.queue_peak_events = stats.capture.queue_peak_events.max(batch.peak);
+                stats.capture.queue_peak_polls = stats.capture.queue_peak_polls.max(batch.poll_peak);
                 stats.capture.handoff_max_us = stats.capture.handoff_max_us.max(handoff_us);
                 self.interval_work.polls += 1;
                 // The poll ran concurrently. It is not time spent blocking
@@ -2644,6 +2745,7 @@ impl Runtime {
             }
             if handoff > Duration::from_nanos(MAX_EVENT_AGE_NS) {
                 self.status.stats.stale_events += sdl.current.len() as u64;
+                self.record_health("stale_poll", format!("采集批次等待 {} ms", handoff.as_millis()), true);
                 return self.begin_input_resync();
             }
             batch.watermark
@@ -2713,6 +2815,7 @@ impl Runtime {
             }
             if age > MAX_EVENT_AGE_NS {
                 self.status.stats.stale_events += u64::from(tracking);
+                self.record_health("stale_event", format!("输入事件等待 {} ms", age / 1_000_000), true);
                 return self.begin_input_resync();
             }
             if self.measurement_input_interrupted
@@ -2811,6 +2914,35 @@ impl Runtime {
             }
         }
     }
+    fn recover_writer(&mut self, error: anyhow::Error) -> Result<()> {
+        if let Some(cause) = error.downcast_ref::<motion_core::output::OutputInterruption>() {
+            Arc::make_mut(&mut self.health).output_interruptions += 1;
+            self.record_health("output_pressure", cause.0, true);
+            return self.begin_input_resync();
+        }
+        let Some(Output::Live(writer)) = &mut self.output else { return Err(error) };
+        if !writer.finished() || writer.emergency() || emergency_stop() { return Err(error); }
+        let Some(sdl) = self.sdl.as_ref().filter(|sdl| sdl.is_connected()) else { return Err(error) };
+        let Some(config) = self.config.as_ref().filter(|c| c.emit) else { return Err(error) };
+        sdl.check()?;
+        self.restarts.retain(|at| at.elapsed() < Duration::from_secs(30));
+        if self.restarts.len() >= 2 {
+            return Err(error.context("30 秒内已重建两次输出线程，停止重试"));
+        }
+        let reason = format!("{error:#}");
+        let restarted = writer.restart(self.io_clock.input_ready.clone(), config.io_rates,
+            config.mouse_display_sync, sdl.driver());
+        match restarted {
+            Ok(true) => {}
+            Ok(false) => return Err(error),
+            Err(e) => return Err(error.context(format!("输出线程重建失败，{e:#}"))),
+        }
+        self.restarts.push_back(Instant::now());
+        Arc::make_mut(&mut self.health).worker_restarts += 1;
+        self.record_health("worker_restart", &reason, true);
+        self.begin_input_resync().with_context(|| reason)
+    }
+
     pub fn tick(&mut self) -> Result<()> {
         if self.config.is_some() && (emergency_stop()
             || matches!(&self.output, Some(Output::Live(w)) if w.emergency())) {
@@ -2818,11 +2950,20 @@ impl Runtime {
             self.publish_status();
         }
         if let Some(Output::Live(writer)) = &self.output {
+            if writer.finished() {
+                return self.recover_writer(writer.failure());
+            }
             let stalled_us = writer.stalled_us();
             if stalled_us > 0 {
-                let stats = &mut self.status.stats.capture;
-                stats.output_stalls += 1;
-                stats.output_stall_max_us = stats.output_stall_max_us.max(stalled_us);
+                if let Some(reason) = writer.interruption() {
+                    Arc::make_mut(&mut self.health).output_interruptions += 1;
+                    self.record_health("output_pressure", reason, true);
+                } else {
+                    let stats = &mut self.status.stats.capture;
+                    stats.output_stalls += 1;
+                    stats.output_stall_max_us = stats.output_stall_max_us.max(stalled_us);
+                    self.record_health("mapping_stall", format!("映射未更新 {} ms", stalled_us / 1000), true);
+                }
                 self.begin_input_resync()?;
             }
         }
@@ -2891,11 +3032,8 @@ impl Runtime {
                 }
                 self.status.calibration_progress = 0.0;
                 self.prepare_engine()?;
-                if let Some((path, result)) = self.pending_reload.take() {
-                    self.control(Control::Reload {
-                        path,
-                        result: Box::new(result),
-                    })?;
+                if let Some(reload) = self.pending_reload.take() {
+                    self.handle_ready(reload)?;
                 }
             }
         }
@@ -2905,11 +3043,16 @@ impl Runtime {
                 return self.lost_device();
             }
         }
+        if self.sdl.as_ref().is_some_and(Capture::overflowed) {
+            self.begin_input_resync()?;
+        }
         self.guard_input_age(Instant::now())?;
         let frame = self.io_clock.input_ready.published_frame();
         let local_pass = if matches!(&self.output, Some(Output::Live(_))) {
             let slice = self.io_clock.mapping_slice(Instant::now());
-            self.mapping_pass(slice, frame)?;
+            if let Err(error) = self.mapping_pass(slice, frame) {
+                return self.recover_writer(error);
+            }
             None
         } else {
             let mut pass = self.io_clock.begin(Instant::now());
@@ -2956,6 +3099,7 @@ impl Runtime {
             if let Some(output) = &self.output {
                 self.status.stats.mouse_counts = output.mouse_counts();
                 self.status.stats.output = output.stats();
+                self.remember_ack();
             }
             self.last_stats = Instant::now();
             self.processing = Histogram::default();
@@ -3018,10 +3162,19 @@ pub fn run(dll: &Path) -> Result<()> {
     let writer_thread = std::thread::spawn(move || {
         let mut writer = BufWriter::new(std::io::stdout().lock());
         let mut last_history = None;
+        let mut last_health = None;
         for mut event in events {
             // The UI needs current state every pass. Send the much larger HID
             // history once per diagnostic refresh and keep it for export.
             if let Event::Status { status } = &mut event {
+                // The control-plane reader retains the previous immutable
+                // timeline. Never serialize an unchanged event list per frame.
+                if let Some(health) = status.stats.recovery.take() {
+                    if !last_health.as_ref().is_some_and(|old| Arc::ptr_eq(old, &health)) {
+                        last_health = Some(health.clone());
+                        status.stats.recovery = Some(health);
+                    }
+                }
                 let stats = &mut status.stats.output;
                 let history = stats.hid_gamepad.as_ref().map(|h| (status.revision, h.submitted_reports));
                 if history == last_history { stats.hid_gamepad = None; }
@@ -3041,8 +3194,17 @@ pub fn run(dll: &Path) -> Result<()> {
         protocol: PROTOCOL_VERSION,
         version: env!("CARGO_PKG_VERSION").into(),
     })?;
-    let (tx, rx) = mpsc::sync_channel(32);
+    let (tx, jobs) = mpsc::sync_channel::<Control>(32);
+    // One ordered builder for the watcher and explicit requests. Only two
+    // completed engines can await handoff. F12 stays on the live I/O path.
+    let (ready, rx) = mpsc::sync_channel(2);
+    std::thread::Builder::new().name("profile-prepare".into()).spawn(move || {
+        for job in jobs {
+            if ready.send(job.prepare()).is_err() { break; }
+        }
+    })?;
     let reader_tx = tx.clone();
+    let input_done = done.clone();
     std::thread::spawn(move || {
         let mut input = std::io::stdin().lock();
         loop {
@@ -3053,7 +3215,10 @@ pub fn run(dll: &Path) -> Result<()> {
                     }
                 }
                 _ => {
-                    let _ = reader_tx.send(Control::Closed);
+                    // EOF outranks queued profile builds. Drop releases the
+                    // live dispatcher even if the builder is still compiling.
+                    input_done.store(true, Ordering::Release);
+                    let _ = reader_tx.try_send(Control::Closed);
                     break;
                 }
             }
@@ -3074,15 +3239,16 @@ pub fn run(dll: &Path) -> Result<()> {
         runtime.status.message = format!("设备发现暂不可用：{error:#}");
     }
     motion_core::timing::prepare_engine_thread();
-    'service: while !done.load(Ordering::Relaxed) {
+    'service: while !done.load(Ordering::Acquire) {
         for _ in 0..16 {
             match rx.try_recv() {
                 Ok(control) => {
-                    if !runtime.control(control)? {
+                    if !runtime.handle_ready(control)? {
                         break 'service;
                     }
                 }
-                Err(_) => break,
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => break 'service,
             }
         }
         if let Err(error) = runtime.tick() {
@@ -3093,6 +3259,16 @@ pub fn run(dll: &Path) -> Result<()> {
     drop(runtime);
     let _ = writer_thread.join();
     Ok(())
+}
+
+#[cfg(test)]
+impl Runtime {
+    fn apply(&mut self, id: String, profile: Profile, path: PathBuf) -> Result<()> {
+        self.apply_profile(id, profile, path, false, None)
+    }
+    pub fn control(&mut self, control: Control) -> Result<bool> {
+        self.handle_ready(control.prepare())
+    }
 }
 
 #[cfg(test)]
@@ -3224,6 +3400,43 @@ mod tests {
         assert!(!runtime.resync_input);
         assert!(!held.borrow().is_empty());
         assert_eq!(runtime.status.input_serial, serial);
+    }
+
+    #[test]
+    fn capture_overflow_rebases_without_a_partial_press_or_replayed_shortcuts() {
+        let (mut runtime, held, _rx) = fixture();
+        let now = Instant::now();
+        runtime.sdl = Some(Capture::simulated(now));
+        runtime.input(down(), false).unwrap();
+        let serial = runtime.status.input_serial;
+        assert!(!held.borrow().is_empty());
+        for _ in 0..514 {
+            runtime.sdl.as_ref().unwrap().simulate_poll(&[down()], None);
+        }
+        assert!(runtime.sdl.as_ref().unwrap().overflowed());
+        runtime.begin_input_resync().unwrap();
+        assert_eq!(runtime.health.dropped_events, 514);
+        assert_eq!(runtime.health.overflows, 1);
+        assert!(held.borrow().is_empty());
+        let mut schedule = io_schedule::IoSchedule::output_only(now);
+        let period = Duration::from_millis(1);
+        let pass = schedule.begin(now, period, period, None, Duration::ZERO);
+        runtime.sdl.as_ref().unwrap().simulate_poll(&[], Some(vec![down()]));
+        runtime.poll_inputs(pass).unwrap();
+        assert_eq!(runtime.health.baselines, 1);
+        assert_eq!(runtime.status.input_serial, serial);
+        assert!(!held.borrow().is_empty());
+    }
+
+    #[test]
+    fn recovery_history_keeps_the_first_cause_when_the_ring_wraps_and_after_stop() {
+        let (mut runtime, _held, _rx) = fixture();
+        runtime.record_health("fault", "first", true);
+        for _ in 0..32 { runtime.record_health("later", "second", true); }
+        runtime.stop("stopped").unwrap();
+        let health = runtime.status_snapshot().stats.recovery.unwrap();
+        assert_eq!(health.events.len(), 24);
+        assert_eq!(health.first_cause.as_deref(), Some("first"));
     }
 
     #[test]
