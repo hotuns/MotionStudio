@@ -200,6 +200,37 @@ export function ActionMappings({
     });
   }
 
+  function applyStickPreset(stick: 'left_stick' | 'right_stick', preset: 'wasd' | 'arrows') {
+    const items =
+      preset === 'wasd'
+        ? [
+            {part: 'up', name: '前进', output: 'key:W'},
+            {part: 'down', name: '后退', output: 'key:S'},
+            {part: 'left', name: '左移', output: 'key:A'},
+            {part: 'right', name: '右移', output: 'key:D'},
+          ]
+        : [
+            {part: 'up', name: '方向上', output: 'key:UP'},
+            {part: 'down', name: '方向下', output: 'key:DOWN'},
+            {part: 'left', name: '方向左', output: 'key:LEFT'},
+            {part: 'right', name: '方向右', output: 'key:RIGHT'},
+          ];
+    onUpdate(draft => {
+      for (const item of items) {
+        if (draft.actions.length >= 128) break;
+        const input = `${stick}_${item.part}`;
+        if (draft.actions.some(a => a.input === input)) continue;
+        draft.actions.push({
+          name: item.name,
+          input,
+          output: item.output,
+          trigger: 'down',
+          threshold: 0.25,
+        });
+      }
+    });
+  }
+
   function fillGamepad() {
     onUpdate(draft => {
       draft.gamepad_bindings = fillStandardGamepadBindings(
@@ -235,6 +266,7 @@ export function ActionMappings({
             onAssignPending={assignPendingAction}
             onRenameAction={renameAction}
             onApplyTemplate={applyTemplate}
+            onApplyStickPreset={applyStickPreset}
             onBatch={onBatch}
             onOpenGameActions={onTab ? () => onTab('gameActions') : undefined}
             onQuickGamepadBind={quickGamepadBind}

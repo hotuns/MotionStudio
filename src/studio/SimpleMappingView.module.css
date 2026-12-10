@@ -314,6 +314,22 @@
   color: var(--accent);
 }
 
+.stickButton[data-active='true'] {
+  border-color: var(--live-input);
+  background: color-mix(in srgb, var(--live-input) 18%, var(--bg-1));
+}
+
+.stickPresets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.stickPresets button {
+  min-height: 32px;
+  font-size: 12px;
+}
+
 .stickButton:disabled {
   opacity: .6;
   cursor: default;
@@ -341,18 +357,15 @@
 }
 
 .stickOptions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-}
-
-.stickAxis {
-  grid-area: 1 / 2;
-  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .stickRings {
-  grid-area: 1 / 1 / 2 / -1;
+  flex: 1 1 180px;
   min-width: 0;
 }
 

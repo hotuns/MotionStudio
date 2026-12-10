@@ -49,6 +49,7 @@ type Props = {
   onAssignPending?: (actionIndex: number, control: string) => void;
   onRenameAction?: (index: number, name: string) => void;
   onApplyTemplate?: (templateId: string) => void;
+  onApplyStickPreset?: (stick: 'left_stick' | 'right_stick', preset: 'wasd' | 'arrows') => void;
   onBatch?: (floating?: boolean) => void;
   onOpenGameActions?: () => void;
   onQuickGamepadBind: (control: string, targetControl: string, existingIndex: number | null) => void;
@@ -114,6 +115,7 @@ export function SimpleMappingView({
   onAssignPending,
   onRenameAction,
   onApplyTemplate,
+  onApplyStickPreset,
   onBatch,
   onOpenGameActions,
   onQuickGamepadBind,
@@ -313,10 +315,27 @@ export function SimpleMappingView({
     setSelected(current => (current === control ? null : control));
   }
 
+  function isStickInputLive(input: string): boolean {
+    if (!status) return false;
+    if (input.endsWith('_click')) return !!status.buttons[(buttonNames as readonly string[]).indexOf(input)];
+    const isLeft = input.startsWith('left_stick');
+    const x = status.axes[isLeft ? 0 : 2] ?? 0;
+    const y = status.axes[isLeft ? 1 : 3] ?? 0;
+    const mag = Math.hypot(x, y);
+    if (input.endsWith('_inner')) return mag > 0.15 && mag < 0.7;
+    if (input.endsWith('_outer')) return mag >= 0.7;
+    if (input.endsWith('_up')) return y < -0.35;
+    if (input.endsWith('_down')) return y > 0.35;
+    if (input.endsWith('_left')) return x < -0.35;
+    if (input.endsWith('_right')) return x > 0.35;
+    return false;
+  }
+
   function stickButton(input: string, label: string, area?: string) {
     const outputs = (stickEntries.get(input) ?? []).map(entry => entrySummary(entry).output);
     const name = controlName(input);
     const description = name + ' · ' + (outputs.join(' / ') || t('未绑定'));
+    const liveActive = isStickInputLive(input);
     return (
       <button
         key={input}
@@ -324,6 +343,7 @@ export function SimpleMappingView({
         className={styles.stickButton}
         style={area ? {gridArea: area} : undefined}
         data-direction={!!area && area !== 'click'}
+        data-active={liveActive || undefined}
         aria-label={description}
         title={description}
         aria-pressed={input === selected}
@@ -569,44 +589,75 @@ export function SimpleMappingView({
               </button>
             </div>
 
-            {selectedStick && (
-              <div className={styles.stickPicker} role="group" aria-label={controlName(selectedStick)}>
-                <div className={styles.stickCross}>
-                  {stickButtons.map(([part, arrow]) => {
-                    const input = selectedStick + '_' + part;
-                    if (part !== 'click') return stickButton(input, arrow, part);
-                    const click = layout === 'ps' ? controlName(input) : selectedStick === 'left_stick' ? 'LS' : 'RS';
-                    return stickButton(input, click + ' ' + t('按下'), part);
-                  })}
-                </div>
-                <div className={styles.stickOptions}>
-                  {!activeAssigning && (virtual || stickEntries.has(selectedStick)) && (
-                    <button
-                      type="button"
-                      className={styles.stickAxis + ' ' + styles.extensionPill}
-                      aria-pressed={wholeStick}
-                      disabled={locked}
-                      onClick={() => setSelected(selectedStick)}
-                    >
-                      {t('整杆映射')}
-                    </button>
-                  )}
-                  <details className={styles.stickRings} key={selectedStick}>
-                    <summary>
-                      {t('内圈与外圈')}
-                      {[...stickEntries.keys()].some(key => key.includes('_outer') || key.endsWith('_inner')) &&
-                        <span className={styles.pillDot} aria-label={t('已映射')} />}
-                    </summary>
-                    <div className={styles.ringButtons}>
-                      {stickButton(selectedStick + '_inner', t('内圈'))}
-                      {stickButton(selectedStick + '_outer', t('外圈'))}
-                      {stickButtons.map(([part, arrow]) => part !== 'click' &&
-                        stickButton(selectedStick + '_outer_' + part, t('外圈') + ' ' + arrow))}
+            {selectedStick && (() => {
+              const hasRingMappings = [...stickEntries.keys()].some(key => key.includes('_outer') || key.endsWith('_inner'));
+              const showRings = uiMode === 'pro' || hasRingMappings;
+              const showWholeBtn = !activeAssigning && (virtual || stickEntries.has(selectedStick));
+              const hasDirectionMappings = ['up', 'down', 'left', 'right'].some(dir => stickEntries.has(`${selectedStick}_${dir}`));
+              const clickShort = layout === 'ps'
+                ? (selectedStick === 'left_stick' ? 'L3' : 'R3')
+                : (selectedStick === 'left_stick' ? 'LS' : 'RS');
+              return (
+                <div className={styles.stickPicker} role="group" aria-label={controlName(selectedStick)}>
+                  <div className={styles.stickCross}>
+                    {stickButtons.map(([part, arrow]) => {
+                      const input = selectedStick + '_' + part;
+                      if (part !== 'click') return stickButton(input, arrow, part);
+                      return stickButton(input, `${clickShort} ${t('按下')}`, part);
+                    })}
+                  </div>
+                  {!activeAssigning && !virtual && !hasDirectionMappings && onApplyStickPreset && (
+                    <div className={styles.stickPresets}>
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        disabled={locked || !canAdd}
+                        onClick={() => onApplyStickPreset(selectedStick as 'left_stick' | 'right_stick', 'wasd')}
+                      >
+                        设为 WASD 走位
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        disabled={locked || !canAdd}
+                        onClick={() => onApplyStickPreset(selectedStick as 'left_stick' | 'right_stick', 'arrows')}
+                      >
+                        设为方向键
+                      </button>
                     </div>
-                  </details>
+                  )}
+                  {(showWholeBtn || showRings) && (
+                    <div className={styles.stickOptions}>
+                      {showWholeBtn && (
+                        <button
+                          type="button"
+                          className={styles.extensionPill}
+                          aria-pressed={wholeStick}
+                          disabled={locked}
+                          onClick={() => setSelected(selectedStick)}
+                        >
+                          {t('整杆映射')}
+                        </button>
+                      )}
+                      {showRings && (
+                        <details className={styles.stickRings} key={selectedStick}>
+                          <summary>
+                            {t('内圈与外圈')}
+                            {hasRingMappings && <span className={styles.pillDot} aria-label={t('已映射')} />}
+                          </summary>
+                          <div className={styles.ringButtons}>
+                            {stickButton(selectedStick + '_inner', t('内圈'))}
+                            {stickButton(selectedStick + '_outer', t('外圈'))}
+                            {stickButtons.map(([part, arrow]) => part !== 'click' &&
+                              stickButton(selectedStick + '_outer_' + part, t('外圈') + ' ' + arrow))}
+                          </div>
+                        </details>
+                      )}
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {selectedStick && activeAssigning ? null : isDirectMode ? (
               <div className={styles.directEditor}>
@@ -837,6 +888,13 @@ export function SimpleMappingView({
                   </div>
                 )}
 
+                {wholeStick && (
+                  <p className={styles.hint}>
+                    {virtual
+                      ? '整杆当前默认直通虚拟摇杆；如需给某个方向或按下单独改键，直接点上方格子。'
+                      : '点上方任意方向或中心「按下」，即可为该方向单独录键或编辑。'}
+                  </p>
+                )}
                 {wholeStick ? (
                   canRestorePassthrough && (
                     <button type="button" className="secondary-btn" disabled={locked} onClick={() => onQuickGamepadBind(selected, selected, null)}>

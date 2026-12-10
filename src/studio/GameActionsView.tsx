@@ -1,4 +1,4 @@
-import {useContext, useId, useRef, useState} from 'react';
+import {useContext, useEffect, useId, useRef, useState} from 'react';
 import {actionUsers} from '../layers';
 import {modifierOutputs} from '../keyboard';
 import {isAnalogGamepadBinding} from '../mapping-triggers';
@@ -91,6 +91,29 @@ export function GameActionsView({
   const [removing, setRemoving] = useState<string | null>(null);
   const [swappingIndex, setSwappingIndex] = useState<number | null>(null);
   const [confirmResetInputs, setConfirmResetInputs] = useState(false);
+  const [openOutputMenu, setOpenOutputMenu] = useState<'quick' | number | null>(null);
+  const popoverHostRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (openOutputMenu === null) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (popoverHostRef.current && !popoverHostRef.current.contains(event.target as Node)) {
+        setOpenOutputMenu(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setOpenOutputMenu(null);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openOutputMenu]);
 
   const virtual = profile.virtual_gamepad !== 'none';
   const gamepadOutputs = virtualGamepadControls(profile.virtual_gamepad);
@@ -311,6 +334,57 @@ export function GameActionsView({
     ? inputLabel(padCapture.recording.preview)
     : '';
 
+  function renderOutputPopover(currentOutput: string, onRecordKey: () => void, onRecordPad: () => void, onPickPad: (pin: string) => void) {
+    const currentPad = currentOutput.startsWith('pad:') && !currentOutput.includes('+') ? currentOutput.slice(4) : '';
+    return (
+      <div className={styles.outputPopover} role="dialog" aria-label="选择游戏键位或手柄输出">
+        <div className={styles.popoverRecordRow}>
+          <button
+            type="button"
+            className="secondary-btn"
+            data-cancel-capture
+            onClick={() => {
+              setOpenOutputMenu(null);
+              onRecordKey();
+            }}
+          >
+            录键盘 / 鼠标
+          </button>
+          {padCapture?.available && (
+            <button
+              type="button"
+              className="secondary-btn"
+              data-cancel-capture
+              onClick={() => {
+                setOpenOutputMenu(null);
+                onRecordPad();
+              }}
+            >
+              按手柄录入
+            </button>
+          )}
+        </div>
+        <div className={styles.popoverLabel}>虚拟手柄按键</div>
+        <div className={styles.popoverPadGrid}>
+          {padButtonOutputs.map(control => (
+            <button
+              key={control}
+              type="button"
+              className={styles.popoverPadChip}
+              aria-pressed={currentPad === control}
+              onClick={() => {
+                onPickPad(control);
+                setOpenOutputMenu(null);
+              }}
+            >
+              {gamepadControlLabel(control, profile.virtual_gamepad)}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   function renderActionRow({value, index}: {value: Action; index: number}) {
     const parts = chordParts(value.input);
     const inText = parts.length ? inputLabel(parts) : '';
@@ -375,53 +449,47 @@ export function GameActionsView({
           )}
         </div>
 
-        <div className={styles.keyCell}>
-          <button
-            type="button"
-            className={styles.keyPill}
-            disabled={locked}
-            aria-label={'录入键鼠 ' + value.name}
-            title={t('点击录入键盘 / 鼠标输出')}
-            onClick={() => onCapture('key', index)}
-          >
-            <kbd>{outText || t('未设置输出')}</kbd>
-            {value.repeat_ms != null && <small> · {value.repeat_ms} ms</small>}
-          </button>
-          {virtual && padButtonOutputs.length > 0 && (() => {
+        <div className={styles.keyCell} ref={openOutputMenu === index ? popoverHostRef : undefined}>
+          {(() => {
             const rowPadOutId = `${rowPadOutPrefix}:${index}`;
             const recordingRowPadOut = padCapture?.recording?.controlId === rowPadOutId;
-            const currentPadOut =
-              value.output.startsWith('pad:') && !value.output.includes('+') ? value.output.slice(4) : '';
+            const hasPadChoices = virtual && padButtonOutputs.length > 0;
+            const menuOpen = openOutputMenu === index;
             return (
-              <>
-                {padCapture?.available && (
-                  <button
-                    type="button"
-                    className={styles.padOutBtn}
-                    data-cancel-capture
-                    aria-pressed={recordingRowPadOut}
-                    disabled={!recordingRowPadOut && locked}
-                    title={t('按一下手柄按键录入为虚拟手柄输出')}
-                    onClick={() => startRowPadOutputCapture(index)}
-                  >
-                    {recordingRowPadOut ? '请按手柄键…' : '录手柄'}
-                  </button>
-                )}
-                <select
-                  className={styles.padOutSelect}
-                  aria-label={t('选择虚拟手柄输出') + ' ' + value.name}
-                  value={currentPadOut}
-                  disabled={locked}
-                  onChange={event => setRowPadOutput(index, event.currentTarget.value)}
+              <div className={styles.outputAnchor}>
+                <button
+                  type="button"
+                  className={styles.keyPill}
+                  data-cancel-capture
+                  aria-pressed={recordingRowPadOut || undefined}
+                  aria-expanded={hasPadChoices ? menuOpen : undefined}
+                  disabled={!recordingRowPadOut && locked}
+                  aria-label={'录入输出 ' + value.name}
+                  title={hasPadChoices ? t('点击录键鼠或选虚拟手柄输出') : t('点击录入键盘 / 鼠标输出')}
+                  onClick={() => {
+                    if (recordingRowPadOut) {
+                      padCapture?.cancel(rowPadOutId);
+                      return;
+                    }
+                    if (!hasPadChoices) {
+                      onCapture('key', index);
+                    } else {
+                      setOpenOutputMenu(current => (current === index ? null : index));
+                    }
+                  }}
                 >
-                  <option value="">手柄键…</option>
-                  {padButtonOutputs.map(control => (
-                    <option key={control} value={control}>
-                      {gamepadControlLabel(control, profile.virtual_gamepad)}
-                    </option>
-                  ))}
-                </select>
-              </>
+                  <kbd>{recordingRowPadOut ? t('请按手柄键…') : outText || t('未设置输出')}</kbd>
+                  {!recordingRowPadOut && value.repeat_ms != null && <small> · {value.repeat_ms} ms</small>}
+                  {hasPadChoices && !recordingRowPadOut && <span className={styles.pillCaret} aria-hidden="true">▾</span>}
+                </button>
+                {hasPadChoices && menuOpen &&
+                  renderOutputPopover(
+                    value.output,
+                    () => onCapture('key', index),
+                    () => startRowPadOutputCapture(index),
+                    pin => setRowPadOutput(index, pin),
+                  )}
+              </div>
             );
           })()}
         </div>
@@ -620,56 +688,53 @@ export function GameActionsView({
           value={draftName}
           onChange={e => setDraftName(e.currentTarget.value)}
         />
-        <button
-          type="button"
-          className={styles.quickCaptureBtn}
-          data-cancel-capture
-          aria-pressed={recordingQuickKey}
-          disabled={(blocked || (!!capture && !recordingQuickKey) || !!padCapture?.recording) || !canAdd}
-          onClick={startQuickOutputCapture}
-        >
-          {recordingQuickKey
-            ? quickKeyPreview || '请按键盘或鼠标…'
-            : draftOutput
-              ? actionOutputLabel(draftOutput, profile.virtual_gamepad, profile.layers)
-              : virtual
-                ? '点击录键鼠输出'
-                : '点击录游戏键位'}
-        </button>
-        {virtual && padButtonOutputs.length > 0 && (
-          <>
-            {padCapture?.available && (
-              <button
-                type="button"
-                className={styles.quickCaptureBtn}
-                data-cancel-capture
-                aria-pressed={recordingQuickPadOut}
-                disabled={(!recordingQuickPadOut && locked) || !canAdd}
-                title={t('按一下手柄按键录入为虚拟手柄输出')}
-                onClick={startQuickPadOutputCapture}
-              >
-                {recordingQuickPadOut ? '请按手柄键…' : '录手柄输出'}
-              </button>
+        <div className={styles.quickOutputAnchor} ref={openOutputMenu === 'quick' ? popoverHostRef : undefined}>
+          <button
+            type="button"
+            className={styles.quickCaptureBtn}
+            data-cancel-capture
+            aria-pressed={recordingQuickKey || recordingQuickPadOut}
+            aria-expanded={virtual && padButtonOutputs.length > 0 ? openOutputMenu === 'quick' : undefined}
+            disabled={
+              (!recordingQuickKey && !recordingQuickPadOut && (blocked || !!capture || !!padCapture?.recording)) || !canAdd
+            }
+            onClick={() => {
+              if (recordingQuickKey) {
+                startQuickOutputCapture();
+                return;
+              }
+              if (recordingQuickPadOut) {
+                startQuickPadOutputCapture();
+                return;
+              }
+              if (!virtual || !padButtonOutputs.length) {
+                startQuickOutputCapture();
+              } else {
+                setOpenOutputMenu(current => (current === 'quick' ? null : 'quick'));
+              }
+            }}
+          >
+            <span>
+              {recordingQuickKey
+                ? quickKeyPreview || '请按键盘或鼠标…'
+                : recordingQuickPadOut
+                  ? '请按手柄键…'
+                  : draftOutput
+                    ? actionOutputLabel(draftOutput, profile.virtual_gamepad, profile.layers)
+                    : '点击录游戏键位'}
+            </span>
+            {virtual && padButtonOutputs.length > 0 && !recordingQuickKey && !recordingQuickPadOut && (
+              <span className={styles.pillCaret} aria-hidden="true">▾</span>
             )}
-            <select
-              className={styles.quickPadSelect}
-              aria-label="选择虚拟手柄输出"
-              value={draftOutput.startsWith('pad:') ? draftOutput.slice(4) : ''}
-              disabled={locked || !canAdd}
-              onChange={event => {
-                const pin = event.currentTarget.value;
-                if (pin) setDraftOutput('pad:' + pin);
-              }}
-            >
-              <option value="">或选虚拟手柄键…</option>
-              {padButtonOutputs.map(control => (
-                <option key={control} value={control}>
-                  {gamepadControlLabel(control, profile.virtual_gamepad)}
-                </option>
-              ))}
-            </select>
-          </>
-        )}
+          </button>
+          {virtual && padButtonOutputs.length > 0 && openOutputMenu === 'quick' &&
+            renderOutputPopover(
+              draftOutput,
+              startQuickOutputCapture,
+              startQuickPadOutputCapture,
+              pin => setDraftOutput('pad:' + pin),
+            )}
+        </div>
         {recordingQuickKey && (
           <button
             type="button"

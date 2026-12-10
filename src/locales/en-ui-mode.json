@@ -356,5 +356,20 @@
   "手柄键…": "Pad button…",
   "点击录键鼠输出": "Record K&M output",
   "录手柄输出": "Record pad output",
-  "或选虚拟手柄键…": "Or pick pad button…"
+  "或选虚拟手柄键…": "Or pick pad button…",
+  "选择游戏键位或手柄输出": "Choose game key or gamepad output",
+  "录键盘 / 鼠标": "Record keyboard / mouse",
+  "按手柄录入": "Record from controller",
+  "虚拟手柄按键": "Virtual gamepad buttons",
+  "录入输出 {0}": "Record output {0}",
+  "录入输出": "Record output",
+  "点击录键鼠或选虚拟手柄输出": "Click to record keyboard/mouse or choose a virtual gamepad button",
+  "方向上": "Arrow Up",
+  "方向下": "Arrow Down",
+  "方向左": "Arrow Left",
+  "方向右": "Arrow Right",
+  "设为 WASD 走位": "Set to WASD",
+  "设为方向键": "Set to Arrow keys",
+  "整杆当前默认直通虚拟摇杆；如需给某个方向或按下单独改键，直接点上方格子。": "The whole stick passes through by default. Click any direction or Click above to remap individually.",
+  "点上方任意方向或中心「按下」，即可为该方向单独录键或编辑。": "Click any direction or the center button above to record or edit its mapping."
 }
