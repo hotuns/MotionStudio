@@ -1,7 +1,7 @@
 import {Dialog} from './Controls';
 import styles from './ReleaseNotesDialog.module.css';
 
-export const RELEASE_NOTES_VERSION = '2026-ux-steam-layers-v1';
+export const RELEASE_NOTES_VERSION = '2026-ux-curves-themes-v2';
 const RELEASE_NOTES_STORAGE_KEY = 'motion-studio-seen-release-notes';
 
 export function hasSeenReleaseNotes(): boolean {
@@ -24,7 +24,7 @@ export function ReleaseNotesDialog({onClose}: {onClose: () => void}) {
   return (
     <Dialog
       title="本次更新说明"
-      description="我们对界面交互与配置层机制进行了大幅简化，帮助你更快上手和维护每个游戏的键位。"
+      description="全新双主机风格主题、摇杆与体感统一响应曲线，以及更利落的设置分组与按键录入体验。"
       className={styles.dialog}
       onClose={onClose}
       actions={
@@ -34,33 +34,32 @@ export function ReleaseNotesDialog({onClose}: {onClose: () => void}) {
       }
     >
       <div className={styles.content}>
-        <section className={styles.breaking} aria-label="重要变更说明">
-          <h3>重要变更：配置层已改版（不兼容旧版复杂条件）</h3>
-          <p>
-            配置层现已精简为类似 Steam Input 的「操作集层」模式：移除旧版多条件与/或组合、游戏动作条件、独立退出键、手动优先级等繁琐项。
-            现在只需通过基础层按键动作（按住 / 切换 / 进入 / 退出）或单个按键即可控制，多层叠加时后启用的层自动优先。
-          </p>
-          <p className={styles.breakingTip}>
-            如果旧配置里用到了复杂条件层，请打开「管理层」点击「清除旧条件并重设」，重新选择触发按键即可。
-          </p>
-        </section>
-
         <section className={styles.highlights} aria-label="体验升级亮点">
-          <h3>主要交互优化</h3>
+          <h3>本次更新亮点</h3>
           <ul>
             <li>
-              <strong>全局「简洁 / 专业」模式</strong>：顶部一键切换；自动隐藏当前输出方式不需要的设置项，并内嵌了体感与扳机实时输入预览。
+              <strong>暗色 Xbox / 亮色 PS5 双风格主题</strong>：暗色模式改用 Xbox 炭黑磁贴与标志绿，亮色模式改用 PlayStation 5 陶瓷冷白与圆润蓝光胶囊，左下角一键切换。
             </li>
             <li>
-              <strong>「游戏动作」与手柄图双向联动</strong>：支持模板起步、快速录入、点选动作直绑手柄按键，以及一键换键与重排手柄布局。
+              <strong>摇杆与体感曲线全面统一 + 一键同步</strong>：左/右摇杆、摇杆鼠标与体感全部改用「线性 / 缓慢 / 激进 / S 型 / 自定义」五图形按钮与曲线强度滑块，体感支持一键同步右摇杆或摇杆鼠标曲线；贝塞尔编辑改为双击加点并加入磁吸抓取，大幅减少误触。
             </li>
             <li>
-              <strong>更轻快的配置管理</strong>：顶部改为轻量下拉切换与快捷改名/复制，底部合并为「保存并应用」，配置库点击即可直接进入编辑。
+              <strong>专业模式新增体感「高速加速（慢速 1×）」</strong>：专业模式下可切换为慢速严格保持 1× 基础灵敏度、超过起点转速才提速的加速模式，并支持原生「转速 → 倍率」贝塞尔自由绘制。
             </li>
             <li>
-              <strong>「桌面」分组与按游戏自动切换</strong>：内置「桌面」分组存放通用与直通配置；光标与快捷键自动切换直接归属到各个游戏，无需手动开启全局/专用开关。
+              <strong>设置分组精简与条件隐藏</strong>：体感顶部合并开关、输出、控制方式与灵敏度，按条件自动隐藏无关的扳机阈值、反死区与线性补偿；精简体感防抖/瞄准辅助、摇杆防回弹/区域与快速转向分组。
+            </li>
+            <li>
+              <strong>动作列表支持直录手柄输出</strong>：在「游戏动作」点击游戏键位可直接同时监听键盘、鼠标与手柄按键录入，也保留了右侧快捷点选菜单。
             </li>
           </ul>
+        </section>
+
+        <section className={styles.breaking} aria-label="重要变更说明">
+          <h3>老版本升级提示</h3>
+          <p className={styles.breakingTip}>
+            若从更早版本升级且旧配置包含复杂条件配置层，请打开「管理层」点击「清除旧条件并重设」，重新选择触发按键即可适配新版 Steam Input 风格操作层。
+          </p>
         </section>
       </div>
     </Dialog>
