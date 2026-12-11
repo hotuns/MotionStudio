@@ -9,16 +9,67 @@
   border-inline-start: 3px solid var(--border-1);
   border-radius: var(--section-radius);
   background: var(--bg-2);
+  box-shadow: var(--panel-shadow);
   scroll-margin-block-start: calc(var(--profile-navigation-offset, 120px) + 12px);
 }
-.gyroHeader[data-enabled=true] { border-inline-start-color: var(--accent); }
-.gyroHeader[data-setting-highlight] { outline: 2px solid var(--accent); outline-offset: 3px; }
+.gyroHeader[data-enabled=true],
+.gyroPrimaryCard[data-enabled=true] { border-inline-start-color: var(--accent); }
+.gyroHeader[data-setting-highlight],
+.gyroPrimaryCard[data-setting-highlight] { outline: 2px solid var(--accent); outline-offset: 3px; }
 .gyroMaster { flex: 0 1 12rem; min-inline-size: min(100%, 10rem); }
 .gyroMaster label { font-size: 16px; font-weight: 650; }
-.gyroHeader > [data-setting-path="gyro.output"] { flex: 0 1 17rem; min-inline-size: min(100%, 12rem); }
 .gyroHeader > [data-setting-path="gyro.motion.flick.stick"] { flex: 1 1 10rem; max-inline-size: 15rem; }
 .gyroHeader > [data-setting-path="gyro.motion.flick.destination"] { flex: 1 1 17rem; max-inline-size: 24rem; }
 .gyroHeader > button { align-self: center; }
+
+.gyroPrimaryCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--panel-border);
+  border-inline-start: 3px solid var(--border-1);
+  border-radius: var(--section-radius);
+  background: var(--bg-2);
+  box-shadow: var(--panel-shadow);
+  scroll-margin-block-start: calc(var(--profile-navigation-offset, 120px) + 12px);
+}
+.gyroHeaderTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+.gyroModeWrap {
+  flex: 1 1 24rem;
+  min-inline-size: min(100%, 18rem);
+}
+.gyroModeControl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.gyroModeControl label { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.gyroHeaderBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-1);
+}
+.subGroup {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, var(--panel-border) 65%, transparent);
+}
+.subGroupTitle {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
 .modeHeader { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 18px; }
 .modeHeader h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .simpleGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: var(--section-gap); }
@@ -116,9 +167,9 @@
 .gyroKey > button:first-child { width: auto; min-height: 32px; margin: 0; padding: 4px 8px; background: transparent; border-color: transparent; }
 .gyroKey > button:first-child:hover { background: var(--bg-btn-hover); }
 .gyroKey > button:global(.ghost-btn) { flex: none; margin: 0; padding: 0 8px; min-height: 32px; font-size: 17px; }
-.activationModes { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--panel-border); border-radius: var(--control-radius); background: var(--bg-1); }
-.activationModes button { margin: 0; min-height: 32px; padding: 4px 10px; border-color: transparent; background: transparent; box-shadow: none; font-size: 12px; }
-.activationModes button[aria-pressed='true'] { border-color: var(--panel-border); color: var(--accent); background: var(--bg-2); font-weight: 600; }
+.activationModes { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--panel-border); border-radius: var(--btn-radius); background: var(--bg-1); }
+.activationModes button { margin: 0; min-height: 30px; padding: 4px 11px; border-color: transparent; border-radius: calc(var(--btn-radius) - 1px); background: transparent; box-shadow: none; font-size: 12px; }
+.activationModes button[aria-pressed='true'] { border-color: color-mix(in srgb, var(--accent) 42%, var(--panel-border)); color: var(--accent); background: var(--bg-2); box-shadow: var(--panel-shadow); font-weight: 600; }
 .freeCurve, .parameterChart { min-width: 0; }
 .thumbCurves { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr)); gap: 20px 28px; margin-block: 10px; }
 .thumbCurves > div { min-width: 0; }
@@ -127,9 +178,34 @@
 .bezierParameters label { flex-basis: 100%; }
 .bezierParameters input { min-width: 0; flex: 1 1 225px; font-variant-numeric: tabular-nums; }
 .accelerationLayout { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); align-items: start; gap: 20px; }
+.curvePicker { display: grid; gap: 10px; min-width: 0; }
+.curvePresetHeader { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; max-inline-size: 36rem; }
+.curveInlineRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-block: 8px; }
+.curvePresetExtra { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.curvePresetRow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; max-inline-size: 32rem; }
+.curvePresetRowFive { grid-template-columns: repeat(5, minmax(0, 1fr)); max-inline-size: 36rem; }
+.curvePresetBtn { display: grid; justify-items: center; gap: 5px; padding: 9px 6px; border: 1px solid var(--panel-border); border-radius: var(--control-radius); background: var(--bg-1); color: var(--text-mid); font: inherit; font-size: 12px; cursor: pointer; transition: border-color .12s ease, background-color .12s ease, color .12s ease; }
+.curvePresetBtn svg { width: 34px; height: 22px; }
+.curvePresetBtn:hover:not(:disabled) { border-color: var(--accent); color: var(--text-strong); }
+.curvePresetBtn[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg-1)); color: var(--accent); font-weight: 600; }
+.curvePresetBtn:disabled { opacity: .55; cursor: default; }
+.curveStrengthSlider { max-inline-size: 26rem; }
+@media (max-width: 560px) { .curvePresetRow, .curvePresetRowFive { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.ioPreview { margin: 2px 0 0; max-inline-size: 26rem; }
+.ioPreviewCompact { max-inline-size: 22rem; }
+.ioPreviewFrame { display: grid; grid-template-columns: 36px minmax(0, 1fr); grid-template-rows: auto 20px; gap: 0 6px; }
+.ioPreviewYAxis { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ioPreviewSurface { position: relative; aspect-ratio: 16 / 10; min-height: 128px; max-height: 190px; width: 100%; border: 1px solid var(--panel-border); border-radius: var(--control-radius); background: var(--bg-1); overflow: hidden; }
+.ioPreviewCompact .ioPreviewSurface { aspect-ratio: 16 / 10; min-height: 116px; max-height: 160px; }
+.ioPreviewSurface svg { display: block; width: 100%; height: 100%; }
+.ioPreviewXAxis { grid-column: 2; display: flex; justify-content: space-between; align-items: center; color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; padding-top: 3px; }
+.ioPreviewCaption { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; padding-left: 42px; color: var(--text-muted); font-size: 11px; }
+.gyroCurveSplit { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; gap: 18px 24px; }
+@media (max-width: 860px) { .gyroCurveSplit { grid-template-columns: minmax(0, 1fr); } }
 .accelerationLayout .parameterChart, .freeCurve { max-width: 900px; }
 @media (max-width: 900px) { .accelerationLayout { grid-template-columns: minmax(0, 1fr); } }
-.freeCurve .stickPlotSurface { height: clamp(160px, 20vw, 230px); }
+.freeCurve .stickPlotSurface { height: clamp(160px, 20vw, 230px); cursor: default; }
+.selectedPointReadout { margin-inline-start: auto; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .parameterChart .stickPlotSurface { height: clamp(135px, 14vw, 185px); cursor: default; }
 .parameterChart .stickPlotFrame, .freeCurve .stickPlotFrame { grid-template-columns: 40px minmax(0, 1fr); padding-right: 17px; }
 .parameterGuide { fill: none; stroke: var(--accent); stroke-dasharray: 2 4; opacity: .32; vector-effect: non-scaling-stroke; }
@@ -153,8 +229,8 @@
 .stickPlotFrame + .stickAxisTitle { margin-left: 20px; text-align: center; }
 .stickPlotSurface { position: relative; height: clamp(175px, 23vw, 270px); background: var(--bg-1); box-shadow: inset 0 0 0 1px var(--panel-border); touch-action: none; user-select: none; cursor: crosshair; }
 .stickPlotSurface svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.stickPlotSurface .stickPlotPoint { position: absolute; transform: translate(-50%, -50%); display: grid; place-items: center; width: 26px; height: 26px; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none; cursor: grab; touch-action: none; }
-.stickPlotPoint::before { content: ''; box-sizing: border-box; width: 11px; height: 11px; border: 2px solid var(--accent); border-radius: 50%; background: var(--bg-2); }
+.stickPlotSurface .stickPlotPoint { position: absolute; transform: translate(-50%, -50%); display: grid; place-items: center; width: 32px; height: 32px; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none; cursor: grab; touch-action: none; }
+.stickPlotPoint::before { content: ''; box-sizing: border-box; width: 12px; height: 12px; border: 2px solid var(--accent); border-radius: 50%; background: var(--bg-2); transition: transform .1s ease, background-color .1s ease; }
 .stickPlotSurface .stickPlotPoint[data-fixed=true] { cursor: pointer; }
 .stickPlotPoint[data-fixed=true]::before { border-radius: 2px; }
 .stickPlotPoint[data-tangent]::before { width: 9px; height: 9px; border-radius: 1px; transform: rotate(45deg); }

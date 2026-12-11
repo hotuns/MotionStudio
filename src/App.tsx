@@ -66,7 +66,16 @@ type SaveResult = { entry: Entry; applied: boolean; warning: string | null };
 type DriverResult = {cancelled:boolean; rebootRequired:boolean};
 type PadCaptureSession = {kind:'pad'; index:null; deviceId:number; restartCount:number};
 type GamepadCapture = PadCaptureSession & GamepadBindingRecording & {onGamepadInput:(input:string)=>void} & Partial<Pick<PadPickerRequest,'controlId'|'allowedInputs'>>;
-type OutputCapture = {kind:'key'; index:null; onOutput:(output:string)=>void; preview?:string[]};
+type OutputCapture = {
+  kind: 'key';
+  index: null;
+  onOutput: (output: string) => void;
+  preview?: string[];
+  padOutputs?: string[];
+  deviceId?: number;
+  restartCount?: number;
+  waitingForNeutral?: boolean;
+};
 type ActiveCapture = Capture | (Capture & {deviceId:number; restartCount:number; waitingForNeutral:boolean}) | GamepadCapture | OutputCapture;
 type CaptureRequest = Capture
   | OutputCapture
@@ -480,7 +489,7 @@ export default function App() {
       });
     }
     cancelCapture();
-    notify(target.kind === 'key' ? '已录入键鼠操作' : '已识别手柄输入');
+    notify(target.kind === 'key' ? (value.startsWith('pad:') ? '已录入虚拟手柄输出' : '已录入键鼠操作') : '已识别手柄输入');
   }, [notify, update, cancelCapture, editor?.action.output, profile?.actions]);
 
   const assignEscapeCapture=()=>{
@@ -490,7 +499,8 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (capture?.kind !== 'pad' || !status) return;
+    const dualPadOutput = capture?.kind === 'key' && 'onOutput' in capture && !!capture.padOutputs?.length && capture.deviceId !== undefined;
+    if ((capture?.kind !== 'pad' && !dualPadOutput) || !status) return;
     const outer = 'outerRing' in capture && capture.outerRing;
     const serial = outer ? status.pad_outer_capture?.serial ?? 0 : status.input_serial;
     const observed = outer ? status.pad_outer_capture?.chord :
@@ -498,7 +508,7 @@ export default function App() {
     const edge = observed?.length && serial > previousInput.current ?
       (outer ? padBindingCandidates(observed, (status.device?.touchpads ?? 0) >= 2) : observed) : null;
     previousInput.current = Math.max(previousInput.current,serial);
-    const scoped = 'deviceId' in capture;
+    const scoped = 'deviceId' in capture && capture.deviceId !== undefined;
     const lostScopedCapture = scoped && (!status.binding_capture ||
       status.device?.id !== capture.deviceId || snapshot?.restart_count !== capture.restartCount);
     if (lostScopedCapture || ['faulted','calibrating'].includes(status.state) || padPreview.current.length && !status.device) {
@@ -510,6 +520,22 @@ export default function App() {
     const neutral = scoped && (outer ? outerRingNeutral(status) : padInputNeutral(status));
     if (scoped && capture.waitingForNeutral) {
       if (neutral) setCapture({...capture, waitingForNeutral:false});
+      return;
+    }
+    if (dualPadOutput) {
+      if (edge) padPreview.current = [...new Set([...padPreview.current, ...edge])];
+      const candidates = padBindingCandidates(padPreview.current, (status.device?.touchpads ?? 0) >= 2);
+      if (candidates.length && neutral) {
+        padPreview.current = [];
+        if (candidates.length === 1 && capture.padOutputs!.includes(candidates[0])) {
+          finishCapture(capture, 'pad:' + candidates[0]);
+        } else {
+          setCapture({...capture, preview:[]});
+          notify(candidates.length > 1 ? '一次只录入一个手柄按键，请重试。' : '此输入不可作为虚拟手柄输出，请按手柄按键或键盘/鼠标。', true);
+        }
+      } else if (edge) {
+        setCapture({...capture, preview:candidates.map(pin => 'pad:' + pin)});
+      }
       return;
     }
     if ('onGamepadInput' in capture && capture.wholeStick) {
@@ -558,6 +584,7 @@ export default function App() {
     return()=>{window.clearInterval(timer);void bindingCapture(false).catch(()=>{});void invoke('set_shortcut_capture',{active:false}).catch(()=>{});};
   },[capturing,notify,bindingCapture,cancelCapture]);
 
+  const captureOutputHandler = capture && 'onOutput' in capture ? capture.onOutput : null;
   useEffect(() => {
     if (!capture) return;
     const target = capture;
@@ -568,7 +595,7 @@ export default function App() {
       onCancel: cancelCapture,
       onError: message=>notify(message,true),
     });
-  }, [capture?.kind,capture?.index,finishCapture,notify,cancelCapture]);
+  }, [capture?.kind,capture?.index,captureOutputHandler,finishCapture,notify,cancelCapture]);
 
   const changeUiMode = useCallback((mode: UiMode) => {
     setUiModeState(mode);
@@ -785,6 +812,7 @@ export default function App() {
     if (capture) { cancelCapture(); return; }
     const gamepad = 'onGamepadInput' in target;
     const outer = 'outerRing' in target && target.outerRing;
+    const dualPadOutput = 'onOutput' in target && !!target.padOutputs?.length && canRecordPad && !!devicePath;
     if ((gamepad || outer) && status?.binding_capture) return;
     if (target.kind === 'pad' && !devicePath) {
       if (target.index === null) setEditor(null);
@@ -800,6 +828,9 @@ export default function App() {
         await invoke('set_shortcut_capture', {active:true});
         if (generation !== captureGeneration.current) return;
         if (target.kind === 'pad' && !active && !status?.ui_navigation && !(await startMapping(false,false))) return;
+        if (dualPadOutput && !active && !status?.ui_navigation) {
+          try { await startMapping(false,false); } catch { /* Keyboard/mouse capture still works if observation fails. */ }
+        }
         if (generation !== captureGeneration.current) return;
         leased = true;
         await bindingCapture(true);
@@ -818,6 +849,8 @@ export default function App() {
         if ((gamepad || outer) && liveDevice) {
           setCapture({...target, waitingForNeutral:!(outer ? outerRingNeutral(current.status) : padInputNeutral(current.status)), deviceId:liveDevice.id,
             restartCount:current.restart_count});
+        } else if (dualPadOutput && current.status.binding_capture && liveDevice && liveDevice.path.toLowerCase() === devicePath.toLowerCase()) {
+          setCapture({...target, waitingForNeutral:!padInputNeutral(current.status), deviceId:liveDevice.id, restartCount:current.restart_count});
         } else if (!('onGamepadInput' in target)) setCapture(target);
         listening = true;
       } finally {
@@ -1564,7 +1597,7 @@ export default function App() {
             onFlickCalibration={openFlickCalibration}
             onCalibrateCurve={canMeasureCurve ? openCurveCalibration : undefined}
             blocked={locked} capture={actionRecording} onCapture={startCapture}
-            onCaptureOutput={onOutput => beginCapture({kind:'key', index:null, onOutput})}
+            onCaptureOutput={(onOutput, padOutputs) => beginCapture({kind:'key', index:null, onOutput, padOutputs})}
             onCancelCapture={cancelCapture} onAssignEscape={assignEscapeCapture}
             uiMode={uiMode} onUiMode={changeUiMode}
             onUpdate={update} onEdit={openEditor} onBatch={openBatch} onTab={tab=>navigate('games',tab)}

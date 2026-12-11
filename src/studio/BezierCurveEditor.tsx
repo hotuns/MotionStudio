@@ -1,6 +1,6 @@
 import {invoke} from '@tauri-apps/api/core';
 import {useId, useLayoutEffect, useRef, useState} from 'react';
-import {bounds, fixedAnchor, moveBezier, removeBezier, type BezierDomain} from '../bezier';
+import {bezierFromKnots, bounds, fixedAnchor, moveBezier, removeBezier, type BezierDomain} from '../bezier';
 import {t} from '../i18n';
 import type {ResponsePoint} from '../types';
 import {CurvePlot, plotNumber} from './CurvePlot';
@@ -49,8 +49,11 @@ function SegmentParameters({points,start,domain,onChange}: {
   </div>;
 }
 
-export function BezierCurveEditor({domain,points,onChange,virtualStick}: {
+export function BezierCurveEditor({domain,points,onChange,virtualStick,title:customTitle,xLabel:customXLabel,yLabel:customYLabel}: {
   virtualStick?: boolean;
+  title?: string;
+  xLabel?: string;
+  yLabel?: string;
   domain: BezierDomain; points: ResponsePoint[]; onChange: (next: ResponsePoint[])=>void;
 }) {
   const [full,setFull]=useState(false);
@@ -77,12 +80,13 @@ export function BezierCurveEditor({domain,points,onChange,virtualStick}: {
     points,range,fixed,removable,onChange,
     move:(p,i,x,y)=>moveBezier(p,i,x,y,domain),
     removePoint:(p,i)=>removeBezier(p,i,domain),
-    onEmptyPress:x=>void add(x),
+    onEmptyDoubleClick:x=>void add(x),
   });
   const {visible,selected,dragging,range:[width,height]}=plot;
   const first=Math.min(selected-selected%3,visible.length-4);
   const last=visible.length-1;
-  const [title,xLabel,yLabel]=virtualStick?['摇杆响应曲线','摇杆推杆量（%）','虚拟摇杆输出（%）']:axes[domain];
+  const [defaultTitle,defaultXLabel,defaultYLabel]=virtualStick?['摇杆响应曲线','摇杆推杆量（%）','虚拟摇杆输出（%）']:axes[domain];
+  const title=customTitle??defaultTitle, xLabel=customXLabel??defaultXLabel, yLabel=customYLabel??defaultYLabel;
   const format=(v: number)=>plotNumber(v*scale);
   const coordinate=(i: number)=>format(visible[i][0])+(normalized?'%':' °/s')+' → '+format(visible[i][1])+(normalized?'%':'×');
   const pointName=(i: number)=>i%3===0?t(`锚点 ${i/3+1}`):t(i%3===1?'起始手柄':'结束手柄');
@@ -115,18 +119,27 @@ export function BezierCurveEditor({domain,points,onChange,virtualStick}: {
     if (Math.fround(next[selected][axis])!==Math.fround(v)) return '所选坐标超出了相邻锚点允许的范围。';
     if (next!==points) onChange(next);
   }
+  function resetLinear() {
+    const next = domain === 'acceleration'
+      ? bezierFromKnots([[0, 1], [100, 1]])
+      : bezierFromKnots([[0, 0], [1, 1]]);
+    onChange(next);
+    plot.selectAndFocus(0);
+  }
   return <fieldset className={styles.bezierEditor} disabled={pending}>
     <div className={styles.freeCurve}>
       <div className={styles.stickCurveActions}>
         <button type="button" className="secondary-btn" disabled={dragging || !canAdd}
-          onClick={()=>void add((points[first][0]+points[first+3][0])/2)}>添加锚点</button>
+          onClick={()=>void add((points[first][0]+points[first+3][0])/2)}>＋ 添加锚点</button>
         <button type="button" className="ghost-btn" disabled={dragging || !removable(selected,visible)} onClick={()=>plot.remove(selected)}>删除选中点</button>
+        <button type="button" className="ghost-btn" disabled={dragging} onClick={resetLinear}>重置直线</button>
         {!normalized && <button type="button" className="ghost-btn" disabled={dragging} onClick={()=>setFull(!full)}>{full?'适应当前曲线':'显示全范围'}</button>}
+        <span className={styles.selectedPointReadout} aria-live="polite">{pointName(selected)} · {coordinate(selected)}</span>
       </div>
       <CurvePlot plot={plot} title={title} xLabel={xLabel} yLabel={yLabel} formatX={format} formatY={format}
         label={i=>pointName(i)+' · '+coordinate(i)} valueText={coordinate} fixed={i=>fixed(i,visible)}
         showPoint={i=>i%3===0 || i===first+1 || i===first+2} tangent={i=>i%3!==0}
-        hint="点空白处新增锚点（不会改变曲线形状）。拖圆点改数值，拖菱形手柄调弧度。">
+        hint="拖动圆点改数值，拖动菱形调弧度；双击空白处或点「＋ 添加锚点」新增控制点，按 Delete 删除选中点。">
         <path className={styles.curveReference} d={normalized?'M0 100L100 0':'M0 '+(100-100/height)+'H100'}/>
         <path className={styles.curveProcessed} data-series="processed" d={path}/>
         <path className={styles.bezierTangents} d={'M'+xy(first)+' L'+xy(first+1)+' M'+xy(first+2)+' L'+xy(first+3)}/>

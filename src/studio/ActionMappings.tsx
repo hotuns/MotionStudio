@@ -36,7 +36,7 @@ export type ActionMappingsProps = {
   touchOnly: boolean;
   onClearTouch: () => void;
   onCapture: (kind: CaptureKind, index: number) => void;
-  onCaptureOutput: (onOutput: (output: string) => void) => void;
+  onCaptureOutput: (onOutput: (output: string) => void, padOutputs?: string[]) => void;
   onCancelCapture: () => void;
   onAssignEscape: () => void;
   onBatch: (floating?: boolean) => void;

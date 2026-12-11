@@ -1,3 +1,4 @@
+import {flickOutput} from '../motion-presets';
 import {isSensorOutput} from '../sensor-passthrough';
 import {hasGameCurveCorrection} from '../stick-response';
 import type {Profile} from '../types';
@@ -55,6 +56,14 @@ export function isSimpleGameTab(tab: GameTab): boolean {
 export function isTabRelevantForProfile(tab: GameTab, profile?: Profile): boolean {
   if (!profile) return true;
   if (profile.virtual_gamepad === 'none' && (tab === 'compensation' || tab === 'feedback')) return false;
+  if (tab === 'compensation' && !hasGameCurveCorrection(profile.gyro)) {
+    const gyroUsesRightStick = profile.gyro.enabled && profile.gyro.output === 'right_stick';
+    const flick = profile.gyro.motion.flick;
+    const flickActive = (flick.enabled || flick.stick_aim) && (profile.gyro.enabled || flick.standalone);
+    const flickUsesRightStick = flickActive && flickOutput(profile.gyro) === 'right_stick';
+    const rightStickToMouse = profile.stick_mouse.enabled && profile.stick_mouse.stick === 'right';
+    if (!gyroUsesRightStick && !flickUsesRightStick && rightStickToMouse) return false;
+  }
   if (isSensorOutput(profile.gyro.output) && tab === 'flick' && !profile.gyro.motion.turns.length) return false;
   return true;
 }

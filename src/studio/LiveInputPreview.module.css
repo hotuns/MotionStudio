@@ -197,8 +197,8 @@
 }
 
 .stageTag[data-stage='full'] {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
   color: var(--btn-primary-text);
   font-weight: 650;
 }

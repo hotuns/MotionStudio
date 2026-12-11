@@ -1,50 +1,102 @@
-import {memo, useMemo} from 'react';
-import {invoke} from '@tauri-apps/api/core';
+import {memo, useState} from 'react';
 import {useLanguage} from '../i18n';
 import {Range,Toggle} from './Controls';
 import {MotionChoice,type MotionUpdate} from './AdvancedMotion';
-import {bezierFromKnots} from '../bezier';
-import {StickReboundSettings,StickDirectionSettings,StickCalibrationSettings} from './ControllerInputSettings';
+import {extractStickIoCurve, presetIoBezier, type CurveChoiceId} from '../response-curve';
+import {flickOutput} from '../motion-presets';
+import {StickDirectionContent,StickCalibrationSettings} from './ControllerInputSettings';
 import {freezeInputDeadzones} from '../controller-input';
-import type {Profile, ResponsePoint} from '../types';
+import type {Profile} from '../types';
 import {StickCurveSettings} from './StickCurveSettings';
 import {CurveEditor} from './CurveEditor';
-import {BezierCurveEditor} from './BezierCurveEditor';
-import {useCurvePreview} from './useCurvePreview';
-import {SettingField,SettingLabel,SettingSection,settingStyles,useSettingUiMode} from './SettingLayout';
+import {ResponseCurvePicker} from './ResponseCurvePicker';
+import {SettingSection,settingStyles,useSettingUiMode} from './SettingLayout';
 import styles from './MotionControls.module.css';
 
 const stickChoices: readonly (readonly [string, string])[] = [['left', '左摇杆'], ['right', '右摇杆']];
 
-const linearResponse: ResponsePoint[] = [[0,0],[1,1]];
-function StickMouseCurve({stick, update}: {stick: Profile['stick_mouse']; update: MotionUpdate}) {
-  const custom = stick.response_points;
-  const bezier = stick.response_model==='bezier';
-  const key = !bezier && !custom && stick.exponent!==1 ? String(stick.exponent) : undefined;
-  const reply = useCurvePreview(key,()=>invoke<ResponsePoint[]>('preview_stick_mouse_response',{exponent:stick.exponent}));
-  const sampled = stick.exponent===1 ? linearResponse : reply?.key===key ? reply?.data : undefined;
-  // Show the complete native table and a small editable selection of its knots.
-  // Merely viewing the graph or selecting a handle keeps the exponent profile intact.
-  const handles = useMemo(()=>sampled?.filter((_,i)=>i%16===0 || i===sampled.length-1),[sampled]);
-  const points = custom??handles;
-  const paths=['stick_mouse.response_model','stick_mouse.response_bezier'];
-  return <SettingField label="摇杆鼠标响应曲线" path={[...paths,'stick_mouse.response_points']}>
-    <MotionChoice label="曲线类型" settingPath={[]} value={bezier?'bezier':'points'} options={[
-      ['points',custom?'分段曲线':'指数曲线'],['bezier','贝塞尔曲线'],
-    ]} onChange={model=>update(p=>{
-      const s=p.stick_mouse;
-      if (model==='bezier' && !s.response_bezier?.length)
-        s.response_bezier=bezierFromKnots(points??[[0,0,s.exponent],[1,1]]);
-      s.response_model=model as typeof s.response_model;
-    })}/>
-    {bezier && stick.response_bezier?.length ? <BezierCurveEditor domain="stick_mouse" points={stick.response_bezier}
-      onChange={next=>update(p=>{p.stick_mouse.response_bezier=next;})}/> : <>
-    {points && <CurveEditor kind="stick" points={points} sampled={custom?undefined:sampled}
-      onChange={next=>update(p=>{p.stick_mouse.response_points=next;})}/>}
-    {custom ? <button type="button" className="ghost-btn" onClick={()=>update(p=>{delete p.stick_mouse.response_points;})}>恢复指数曲线</button>
-      : points ? <p className={styles.hint}>拖动控制点后会自动切换为分段曲线，随时可以恢复回指数曲线。</p>
-      : <p className={styles.hint} role="status">{reply?.key===key?'曲线暂未更新，请检查当前参数。':'正在计算响应曲线…'}</p>}</>}
-  </SettingField>;
+function StickMouseCurve({profile, update}: {profile: Profile; update: MotionUpdate}) {
+  const stick = profile.stick_mouse;
+  const [editingCustom, setEditingCustom] = useState(false);
+  const {ioBezier, preset, strength} = extractStickIoCurve(profile, 'stick_mouse');
+  const legacyPoints = stick.response_model !== 'bezier' && !!stick.response_points?.length;
+  const legacyExponent = stick.response_model !== 'bezier' && !legacyPoints && Math.abs(stick.exponent - 1) > 1e-3;
+  const active: CurveChoiceId | 'legacy' =
+    legacyPoints ? 'custom' : legacyExponent ? 'legacy' : editingCustom ? 'custom' : preset;
+  const paths = ['stick_mouse.response_model', 'stick_mouse.response_bezier', 'stick_mouse.response_points'];
+
+  function selectPreset(choice: CurveChoiceId) {
+    if (choice === 'linear') {
+      setEditingCustom(false);
+      update(p => {
+        p.stick_mouse.exponent = 1;
+        p.stick_mouse.response_model = 'points';
+        delete p.stick_mouse.response_points;
+        delete p.stick_mouse.response_bezier;
+      });
+      return;
+    }
+    if (choice === 'custom') {
+      setEditingCustom(true);
+      update(p => {
+        p.stick_mouse.exponent = 1;
+        p.stick_mouse.response_model = 'bezier';
+        delete p.stick_mouse.response_points;
+        p.stick_mouse.response_bezier = ioBezier;
+      });
+      return;
+    }
+    setEditingCustom(false);
+    update(p => {
+      p.stick_mouse.exponent = 1;
+      p.stick_mouse.response_model = 'bezier';
+      delete p.stick_mouse.response_points;
+      p.stick_mouse.response_bezier = presetIoBezier(choice);
+    });
+  }
+
+  function changeStrength(percent: number) {
+    if (active !== 'slow' && active !== 'fast' && active !== 's_curve') return;
+    setEditingCustom(false);
+    update(p => {
+      p.stick_mouse.exponent = 1;
+      p.stick_mouse.response_model = 'bezier';
+      delete p.stick_mouse.response_points;
+      p.stick_mouse.response_bezier = presetIoBezier(active, percent / 100);
+    });
+  }
+
+  return <>
+    <ResponseCurvePicker
+      label="摇杆鼠标响应曲线"
+      settingPath={paths}
+      active={active}
+      ioBezier={ioBezier}
+      onSelectPreset={selectPreset}
+      onChangeBezier={next => {
+        setEditingCustom(true);
+        update(p => {
+          p.stick_mouse.exponent = 1;
+          p.stick_mouse.response_model = 'bezier';
+          delete p.stick_mouse.response_points;
+          p.stick_mouse.response_bezier = next;
+        });
+      }}
+      strength={Math.round(strength * 100)}
+      onChangeStrength={changeStrength}
+      title="摇杆鼠标响应曲线"
+      xLabel="推杆量（%）"
+      yLabel="鼠标速度（%）"
+      hidePreview={legacyPoints}
+    />
+    {legacyPoints && <>
+      <CurveEditor kind="stick" points={stick.response_points!}
+        onChange={next => update(p => {p.stick_mouse.response_points = next;})}/>
+      <button type="button" className="ghost-btn" onClick={() => selectPreset('custom')}>
+        转为贝塞尔曲线编辑
+      </button>
+    </>}
+  </>;
 }
 
 export const StickSettings = memo(function StickSettings({profile,update,onMappings}:{
@@ -61,9 +113,16 @@ export const StickSettings = memo(function StickSettings({profile,update,onMappi
   const applyGyro=curve?.linearize_gyro??true;
   const customGameCurve=!!curve?.enabled;
   const zones=profile.stick_zones??{left_outer:0.85,right_outer:0.85,hysteresis:0.05};
+  const gyroUsesRightStick = gyro.enabled && gyro.output === 'right_stick';
+  const flick = gyro.motion.flick;
+  const flickUsesRightStick = (flick.enabled || flick.stick_aim) && (gyro.enabled || flick.standalone) && flickOutput(gyro) === 'right_stick';
+  const rightStickToMouse = stick.enabled && stick.stick === 'right';
+  const showAntiDeadzone = profile.virtual_gamepad !== 'none' && (
+    innerPct > 0 || outerPct > 0 || customGameCurve || gyroUsesRightStick || flickUsesRightStick || !rightStickToMouse
+  );
   return <div className={settingStyles.page}>
     {profile.virtual_gamepad !== 'none' && <StickCurveSettings profile={profile} update={update}/>}
-    {profile.virtual_gamepad !== 'none' && <SettingSection id="stick-antideadzone" title="右摇杆反死区"
+    {showAntiDeadzone && <SettingSection id="stick-antideadzone" title="右摇杆反死区"
       defaultOpen={innerPct > 0 || outerPct > 0}
       summary={innerPct || outerPct ? `内 ${innerPct}% · 外 ${outerPct}%` : '关闭'}>
       <p className={styles.hint}>用来抵消游戏自带的右摇杆死区，让轻推摇杆或体感微调更快响应。</p>
@@ -105,24 +164,24 @@ export const StickSettings = memo(function StickSettings({profile,update,onMappi
         <div className={settingStyles.fieldGrid}>
           <Range label="摇杆指针速度" settingPath="stick_mouse.speed" value={stick.speed} min={100} max={100000} step={100} unit=" 点/秒"
             onChange={value=>update(draft=>{draft.stick_mouse.speed=value;})}/>
-          {!stick.response_points && stick.response_model!=='bezier' && <Range label="摇杆鼠标响应" value={stick.exponent} min={1} max={4} step={0.1}
+          {!stick.response_points && stick.response_model!=='bezier' && Math.abs(stick.exponent - 1) > 1e-3 && <Range label="摇杆鼠标响应" value={stick.exponent} min={1} max={4} step={0.1}
             onChange={value=>update(draft=>{draft.stick_mouse.exponent=value;})} help="1 表示线性；数值越大，轻推摇杆越慢、更容易精细瞄准。"/>}
         </div>
-        <StickMouseCurve stick={stick} update={update}/>
+        <StickMouseCurve profile={profile} update={update}/>
       </>}
     </SettingSection>
     {pro && <>
-      <SettingSection id="stick-zones" title="内外圈判定" summary={<>左 {Math.round(zones.left_outer*100)}% · 右 {Math.round(zones.right_outer*100)}%</>}>
+      <SettingSection id="stick-zones" title="区域与方向判定" summary={<>外圈 左 {Math.round(zones.left_outer*100)}% · 右 {Math.round(zones.right_outer*100)}%</>}>
+        <h4 className={styles.subGroupTitle}>内外圈阈值</h4>
         <div className={settingStyles.fieldGrid}>
           <Range label="左摇杆外圈阈值" value={zones.left_outer} min={0.1} max={1} step={0.01} onChange={value=>update(p=>{p.stick_zones={...zones,left_outer:value};})}/>
           <Range label="右摇杆外圈阈值" value={zones.right_outer} min={0.1} max={1} step={0.01} onChange={value=>update(p=>{p.stick_zones={...zones,right_outer:value};})}/>
         </div>
         <Range label="切换防抖缓冲" settingPath="stick_zones.hysteresis" value={zones.hysteresis} min={0} max={0.09} step={0.01} onChange={value=>update(p=>{p.stick_zones={...zones,hysteresis:value};})}/>
         <p className={styles.hint}>可在「按键映射」里绑定整个外圈（比如推到底自动冲刺），或分别绑定上下左右四个外圈方向。内圈从中心死区之外开始算。</p>
+        <StickDirectionContent profile={profile} update={update}/>
         <button type="button" className="ghost-btn" onClick={onMappings}>前往按键映射</button>
       </SettingSection>
-      <StickDirectionSettings profile={profile} update={update} onMappings={onMappings}/>
-      <StickReboundSettings profile={profile} update={update}/>
       <StickCalibrationSettings profile={profile} update={update}/>
     </>}
   </div>;

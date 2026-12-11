@@ -90,7 +90,7 @@ export const FlickStickSettings = memo(function FlickStickSettings({profile,upda
           <strong>快速转向已关闭</strong>
           <p>开启后可选择拨动、沿外圈转动或连续瞄准。现在也可以在圆盘上试拨，预览不会向游戏发送输入。</p>
         </div>:<>
-          {!continuous&&<SettingSection id="flick-angles" title={turn?'拨动':'转动阈值'} defaultOpen
+          {!continuous&&<SettingSection id="flick-angles" title={turn?'拨动与转动手感':'转动设置'} defaultOpen
             summary={<>{Math.round(f.deadzone*100)}%{turn&&f.snap_mode==='four'?' · 四向吸附':turn&&f.snap_mode==='eight'?' · 八向吸附':''}</>}>
             <Range label={turn?'拨动转身阈值':'转动阈值'} settingPath="gyro.motion.flick.deadzone"
               value={Math.round(f.deadzone*100)} min={5} max={100} step={1} unit="%" onChange={v=>set({deadzone:v/100})}/>
@@ -115,10 +115,12 @@ export const FlickStickSettings = memo(function FlickStickSettings({profile,upda
                 <FlickReleaseCurve duration={f.smooth_ms} onChange={v=>set({smooth_ms:v})}/>
               </>}
             </>}
-          </SettingSection>}
-          {(mode==='flick'||mode==='rotate_only')&&<SettingSection id="flick-rotation" title="转动" defaultOpen>
-            <Range label="慢转防抖阈值" settingPath="gyro.motion.flick.rotate_smooth_override" value={f.rotate_smooth_override??-1} min={-1} max={3.14} step={0.01} slider={false}
-              onChange={v=>set({rotate_smooth_override:v})} help="单位为弧度。填负数用默认平滑，填 0 完全关闭外圈转动平滑。"/>
+            {(mode==='flick'||mode==='rotate_only')&&(
+              <div className={styles.subGroup} data-setting-section="flick-rotation">
+                <Range label="慢转防抖阈值" settingPath="gyro.motion.flick.rotate_smooth_override" value={f.rotate_smooth_override??-1} min={-1} max={3.14} step={0.01} slider={false}
+                  onChange={v=>set({rotate_smooth_override:v})} help="单位为弧度。填负数用默认平滑，填 0 完全关闭外圈转动平滑。"/>
+              </div>
+            )}
           </SettingSection>}
           {continuous&&<SettingSection id="flick-aim" title="连续瞄准" defaultOpen>
             <Range label="满速推幅" value={Math.round(f.deadzone*100)} min={5} max={100} step={1} unit="%" settingPath="gyro.motion.flick.deadzone"

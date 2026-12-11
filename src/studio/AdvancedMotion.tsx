@@ -1,17 +1,29 @@
-import {memo, useContext, useId, useLayoutEffect, useRef, useState} from 'react';
+import {memo, useContext, useEffect, useId, useRef, useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {isSensorOutput,sensorOutputLabel} from '../sensor-passthrough';
-import type { MotionConfig, Profile } from '../types';
-import {useLanguage} from '../i18n';
+import type { MotionConfig, Profile, ResponsePoint } from '../types';
+import {t, useLanguage} from '../i18n';
 import {nativeSmoothing,usesJsmAim,smoothingPresets,smoothingPreset,setSmoothingPreset} from '../motion-presets';
-import {bezierFromGainPreview,bezierFromKnots} from '../bezier';
+import {bezierFromGainPreview, bezierFromKnots} from '../bezier';
+import {
+  extractStickIoCurve,
+  gyroAccelerationToIo,
+  gyroPreviewToIoBezier,
+  ioBezierToGyroGainBezier,
+  isGainAccelBezier,
+  presetIoBezier,
+  type CurveChoiceId,
+  type StickCurveSource,
+} from '../response-curve';
 import { Range, Toggle } from './Controls';
-import {SettingContext, SettingField, SettingLabel, SettingSection, settingStyles} from './SettingLayout';
+import {SettingContext, SettingField, SettingLabel, SettingSection, settingStyles, useSettingUiMode} from './SettingLayout';
 import {PadInputPicker} from './PadInputPicker';
 import {padChoices} from './binding-choices';
-import { CurveEditor } from './CurveEditor';
 import {BezierCurveEditor} from './BezierCurveEditor';
+import {CurveEditor} from './CurveEditor';
+import {curvePresetLabels, ResponseCurvePicker} from './ResponseCurvePicker';
 import { AccelerationCurve, ResponseCurve, StabilityCurve, useStabilityPreview, withStabilityValue } from './StabilityCurves';
+import {useCurvePreview} from './useCurvePreview';
 import styles from './MotionControls.module.css';
 
 export type MotionUpdate=(change:(profile:Profile)=>void)=>void;
@@ -61,24 +73,29 @@ const spaceHelp = {
 const mutate=(update:MotionUpdate,key:string,value:unknown)=>update(p=>{(p.gyro.motion as unknown as Record<string,unknown>)[key]=value;});
 const nested=(update:MotionUpdate,group:'rotation'|'trackball',key:string,value:unknown)=>update(p=>{(p.gyro.motion[group] as unknown as Record<string,unknown>)[key]=value;});
 
-export function MotionControlSettings({profile,update}:Props) {
+export function MotionControlModeChoice({profile,update,disabled}:Props&{disabled?:boolean}) {
   const m=profile.gyro.motion;
-  const jsm=usesJsmAim(profile.gyro);
+  return (
+    <Choice label="控制方式" value={m.mode} disabled={disabled} settingPath={['gyro.motion.mode','gyro.output','gyro.motion.edge.mode']}
+      options={[["pointer","角速度瞄准"],["steering","姿态控制摇杆"],["stick_rotation","体感旋转摇杆方向"]]} onChange={v=>update(p=>{
+        p.gyro.motion.mode=v as MotionConfig['mode'];
+        if(v!=='pointer') {p.gyro.output='right_stick';p.gyro.motion.edge.mode='off';}
+      })}/>
+  );
+}
+
+export function MotionPostureControls({profile,update}:Props) {
+  const m=profile.gyro.motion;
   const set=(k:string,v:unknown)=>mutate(update,k,v);
   return (
-    <SettingSection id="motion-posture" title="体感控制模式" defaultOpen={!jsm} summary={m.mode==='pointer'?'角速度瞄准':m.mode==='steering'?'姿态控制摇杆':'体感旋转摇杆方向'}>
-      <Choice label="控制方式" value={m.mode} settingPath={['gyro.motion.mode','gyro.output','gyro.motion.edge.mode']}
-        options={[["pointer","角速度瞄准"],["steering","姿态控制摇杆"],["stick_rotation","体感旋转摇杆方向"]]} onChange={v=>update(p=>{
-          p.gyro.motion.mode=v as MotionConfig['mode'];
-          if(v!=='pointer') {p.gyro.output='right_stick';p.gyro.motion.edge.mode='off';}
-        })}/>
-      {!jsm&&<><div className={settingStyles.fieldGrid}>
+    <div className={styles.gyroHeaderBody} data-setting-section="motion-posture">
+      <div className={settingStyles.fieldGrid}>
         <ControlInput label="姿态归零按键" value={m.reset_input} onChange={v=>set('reset_input',v)}/>
         <ControlInput label="设置正前方按键" value={m.neutral_input} onChange={v=>set('neutral_input',v)}/>
       </div>
       <p className={styles.hint}>姿态归零：把当前握姿重新当成正中；设置正前方：只把左右朝向对正，不改高低倾斜。</p>
-      <AdvancedTurning profile={profile} update={update}/></>}
-    </SettingSection>
+      <AdvancedTurning profile={profile} update={update}/>
+    </div>
   );
 }
 
@@ -116,76 +133,425 @@ export function MotionBehavior({profile,update}:Props) {
         {(jsm?['俯仰']:['俯仰','偏航','横滚']).map((label,i)=><Range key={label} label={label+'补偿'} settingPath={[]} slider={false} value={m.hold_angles[i]} min={-180} max={180} step={1} unit="°" onChange={v=>update(p=>{p.gyro.motion.hold_angles[i]=v;})}/>)}
       </SettingField>}
     </SettingSection>
-    {m.mode!=='steering'&&<SettingSection id="motion-inertia" title="惯性滑动" summary={m.trackball.horizontal_input||m.trackball.vertical_input?'已设置惯性按键':'未设置'}>
-        <div className={settingStyles.fieldGrid}>
-          <ControlInput label="保持水平惯性" value={m.trackball.horizontal_input} onChange={v=>nested(update,'trackball','horizontal_input',v)}/>
-          <ControlInput label="保持垂直惯性" value={m.trackball.vertical_input} onChange={v=>nested(update,'trackball','vertical_input',v)}/>
-        </div>
-        <Range label="惯性衰减" value={m.trackball.decay} min={0} max={20} step={0.1} onChange={v=>nested(update,'trackball','decay',v)} help="按住惯性键时，镜头会顺着刚才的甩手方向继续滑行，松手恢复体感控制。0 表示不减速一直滑。"/>
-    </SettingSection>}
   </>;
 }
-export function AccelerationSettings({profile,update}:Props) {
-  const a=profile.gyro.acceleration;
-  const jsm=usesJsmAim(profile.gyro);
-  const curves:[string,string][]=[["linear","线性"],["natural","自然渐进"],["power","指数加速"],["quadratic","柔和递增"],["sigmoid","平滑 S 型"],["jump","阶跃提速"]];
-  if(!jsm)curves.push(["custom","自定义控制点"]);
-  curves.push(['bezier','贝塞尔曲线']);
-  const set=(key:string,value:unknown)=>update(p=>{(p.gyro.acceleration as unknown as Record<string,unknown>)[key]=value;});
-  const custom = !jsm && a.curve==='custom';
-  const bezier=a.curve==='bezier';
-  const bezierPaths=['gyro.acceleration.curve','gyro.acceleration.bezier_points'];
-  const generation=useRef(0);
-  const [converting,setConverting]=useState(false);
-  const [failed,setFailed]=useState(false);
-  const sourceKey=JSON.stringify([a,jsm]);
-  useLayoutEffect(()=>{
-    setConverting(false); setFailed(false);
-    return ()=>{generation.current++;};
-  },[sourceKey]);
-  async function selectCurve(value: string) {
-    const curve=value as typeof a.curve;
-    if (curve!=='bezier' || a.bezier_points?.length) {set('curve',curve);return;}
-    let path=bezierFromKnots(a.curve==='custom'?a.points:[[a.start_dps,1],[a.full_dps,a.fast_multiplier]]);
-    if (a.fast_multiplier>1 && a.curve!=='linear' && a.curve!=='custom') {
-      const token=++generation.current;
-      setConverting(true); setFailed(false);
+export function AccelerationSettings({profile, update}: Props) {
+  const pro = useSettingUiMode() === 'pro';
+  const a = profile.gyro.acceleration;
+  const jsm = usesJsmAim(profile.gyro);
+  const setAccelField = (key: string, value: unknown) =>
+    update(p => {(p.gyro.acceleration as unknown as Record<string, unknown>)[key] = value;});
+  const bezierPaths = [
+    'gyro.acceleration.curve',
+    'gyro.acceleration.bezier_points',
+    'gyro.acceleration.fast_multiplier',
+    'gyro.acceleration.start_dps',
+    'gyro.acceleration.full_dps',
+  ];
+
+  const isDataAccelMode =
+    (a.curve === 'bezier' && isGainAccelBezier(a.bezier_points ?? [])) ||
+    a.curve === 'custom' ||
+    (a.curve !== 'bezier' && (a.curve !== 'linear' || a.fast_multiplier > 1));
+
+  const [modeOverride, setModeOverride] = useState<'shape' | 'accel' | null>(null);
+  const [convertingGainBezier, setConvertingGainBezier] = useState(false);
+  const [convertFailed, setConvertFailed] = useState(false);
+  const convertToken = useRef(0);
+
+  const panelMode: 'shape' | 'accel' = pro
+    ? (modeOverride ?? (isDataAccelMode ? 'accel' : 'shape'))
+    : 'shape';
+
+  const {ioBezier: derivedIo, preset: detectedPreset, strength, fullDps, scale} = gyroAccelerationToIo(a);
+  const bezierKey = JSON.stringify(a.bezier_points ?? []);
+  const [editingCustom, setEditingCustom] = useState(false);
+  const [syncedNotice, setSyncedNotice] = useState('');
+  const syncTimer = useRef<number | null>(null);
+  const draftRef = useRef<{key: string; points: ResponsePoint[]} | null>(null);
+
+  useEffect(() => () => {
+    if (syncTimer.current !== null) window.clearTimeout(syncTimer.current);
+  }, []);
+
+  const legacyKey = detectedPreset === 'legacy' && panelMode === 'shape' ? JSON.stringify([a, jsm]) : undefined;
+  const legacyReply = useCurvePreview(legacyKey, () =>
+    invoke<[number, number, number][]>('preview_gyro_acceleration', {acceleration: a, jsm}),
+  );
+  const legacyIo = legacyReply?.key === legacyKey && legacyReply?.data?.length
+    ? gyroPreviewToIoBezier(legacyReply.data)
+    : undefined;
+
+  const currentIo: ResponsePoint[] =
+    detectedPreset === 'legacy'
+      ? (legacyIo ?? presetIoBezier('linear'))
+      : draftRef.current?.key === bezierKey
+        ? draftRef.current.points
+        : derivedIo;
+
+  const active: CurveChoiceId | 'legacy' =
+    detectedPreset === 'legacy'
+      ? 'legacy'
+      : editingCustom
+        ? 'custom'
+        : detectedPreset;
+
+  const activeFullDps = Math.round(Math.min(1000, Math.max(60, fullDps || 180)));
+  const activeScale = Number(Math.min(3, Math.max(1, scale || 1)).toFixed(1));
+
+  function commitIo(nextIo: ResponsePoint[], nextFullDps = activeFullDps, nextScale = activeScale, keepDraft = false) {
+    const gainBezier = ioBezierToGyroGainBezier(nextIo, nextFullDps, nextScale);
+    draftRef.current = keepDraft ? {key: JSON.stringify(gainBezier), points: nextIo} : null;
+    setModeOverride('shape');
+    update(p => {
+      p.gyro.acceleration.curve = 'bezier';
+      p.gyro.acceleration.full_dps = nextFullDps;
+      if (p.gyro.acceleration.start_dps >= nextFullDps) {
+        p.gyro.acceleration.start_dps = Math.max(0, nextFullDps - 10);
+      }
+      p.gyro.acceleration.fast_multiplier = nextScale;
+      p.gyro.acceleration.bezier_points = gainBezier;
+    });
+  }
+
+  function selectPreset(choice: CurveChoiceId) {
+    setSyncedNotice('');
+    setModeOverride('shape');
+    if (choice === 'linear') {
+      setEditingCustom(false);
+      draftRef.current = null;
+      update(p => {
+        p.gyro.acceleration.curve = 'linear';
+        p.gyro.acceleration.fast_multiplier = 1;
+        p.gyro.acceleration.bezier_points = [];
+      });
+      return;
+    }
+    if (choice === 'custom') {
+      setEditingCustom(true);
+      commitIo(currentIo, activeFullDps, activeScale, true);
+      return;
+    }
+    setEditingCustom(false);
+    commitIo(presetIoBezier(choice), activeFullDps, activeScale, false);
+  }
+
+  function changeStrength(percent: number) {
+    if (active !== 'slow' && active !== 'fast' && active !== 's_curve') return;
+    setEditingCustom(false);
+    setSyncedNotice('');
+    commitIo(presetIoBezier(active, percent / 100), activeFullDps, activeScale, false);
+  }
+
+  function switchPanelMode(next: 'shape' | 'accel') {
+    setSyncedNotice('');
+    setConvertFailed(false);
+    setModeOverride(next);
+    if (next === 'accel') {
+      if (isDataAccelMode) return;
+      const start = a.start_dps > 0 && a.start_dps < 800 ? a.start_dps : 40;
+      const full = Math.max(a.full_dps || 180, start + 60);
+      draftRef.current = null;
+      setEditingCustom(false);
+      update(p => {
+        p.gyro.acceleration.curve = 'linear';
+        p.gyro.acceleration.start_dps = start;
+        p.gyro.acceleration.full_dps = full;
+        p.gyro.acceleration.fast_multiplier = p.gyro.acceleration.fast_multiplier > 1 ? p.gyro.acceleration.fast_multiplier : 1.6;
+        p.gyro.acceleration.bezier_points = [];
+      });
+      return;
+    }
+    if (!isDataAccelMode) return;
+    draftRef.current = null;
+    setEditingCustom(false);
+    update(p => {
+      p.gyro.acceleration.curve = 'linear';
+      p.gyro.acceleration.fast_multiplier = 1;
+      p.gyro.acceleration.bezier_points = [];
+    });
+  }
+
+  async function selectAccelStyle(style: 'linear' | 'natural' | 'sigmoid' | 'bezier') {
+    setConvertFailed(false);
+    setModeOverride('accel');
+    if (style !== 'bezier') {
+      update(p => {
+        p.gyro.acceleration.curve = style;
+        p.gyro.acceleration.bezier_points = [];
+        if (p.gyro.acceleration.fast_multiplier <= 1) {
+          p.gyro.acceleration.fast_multiplier = 1.6;
+        }
+      });
+      return;
+    }
+    if (a.curve === 'bezier' && a.bezier_points?.length) return;
+    let path = bezierFromKnots(
+      a.curve === 'custom' && a.points?.length
+        ? a.points
+        : a.start_dps > 0
+          ? [[0, 1], [a.start_dps, 1], [Math.max(a.full_dps, a.start_dps + 20), Math.max(1, a.fast_multiplier)]]
+          : [[0, 1], [Math.max(100, a.full_dps), Math.max(1, a.fast_multiplier)]],
+    );
+    if (a.curve !== 'linear' && a.curve !== 'custom' && a.fast_multiplier > 1) {
+      const token = ++convertToken.current;
+      setConvertingGainBezier(true);
       try {
-        const samples=await invoke<[number,number,number][]>('preview_gyro_acceleration',{acceleration:a,jsm});
-        if (generation.current!==token) return;
-        path=bezierFromGainPreview(samples)??path;
+        const samples = await invoke<[number, number, number][]>('preview_gyro_acceleration', {acceleration: a, jsm});
+        if (convertToken.current !== token) return;
+        path = bezierFromGainPreview(samples) ?? path;
       } catch {
-        if (generation.current===token) setFailed(true);
+        if (convertToken.current === token) setConvertFailed(true);
         return;
       } finally {
-        if (generation.current===token) setConverting(false);
+        if (convertToken.current === token) setConvertingGainBezier(false);
       }
     }
-    update(p=>{p.gyro.acceleration.bezier_points=path;p.gyro.acceleration.curve=curve;});
+    update(p => {
+      p.gyro.acceleration.curve = 'bezier';
+      p.gyro.acceleration.bezier_points = path;
+    });
   }
-  return <SettingSection id="motion-acceleration" title="转动加速" summary={bezier?'贝塞尔曲线':custom?'自定义控制点':a.fast_multiplier>1?`${a.fast_multiplier}×`:'关闭'} lazy>
-    <Choice label="加速度曲线" settingPath={bezierPaths} disabled={converting} value={jsm&&a.curve==='custom'?'linear':a.curve} options={curves} onChange={v=>void selectCurve(v)}/>
-    {failed && <p role="status" className={styles.hint}>曲线暂未更新，请检查当前参数。</p>}
-    {jsm&&a.curve==='custom'&&<p className={styles.hint}>这份配置保存了自定义控制点，角速度瞄准当前使用线性曲线。</p>}
-    {bezier && a.bezier_points?.length ? <SettingField label="贝塞尔加速曲线" path={bezierPaths}>
-      <p className={styles.hint}>横轴是手腕转速，纵轴是灵敏度倍率。1× 为基础灵敏度，低于 1× 可以让慢速微调更稳。</p>
-      <BezierCurveEditor domain="acceleration" points={a.bezier_points} onChange={v=>set('bezier_points',v)}/>
-    </SettingField> : custom ? <SettingField label="自定义控制点"><CurveEditor kind="acceleration" points={a.points} onChange={v=>set('points',v)}/></SettingField>
-      : <div className={styles.accelerationLayout}>
-        <div><AccelerationCurve acceleration={a} jsm={jsm} onChange={set}/></div>
-        <div>
-          <Range label="快速转动倍率" value={a.fast_multiplier} min={1} max={4} step={0.1} unit="×" onChange={v=>set('fast_multiplier',v)}
-            help="慢速瞄准保持基础灵敏度，快速甩手时逐步提高倍率。设为 1× 关闭加速。"/>
-          {a.fast_multiplier>1&&<>
-            <Range label="加速起点" value={a.start_dps} min={0} max={Math.min(1000,Math.ceil(a.full_dps)-1)} step={1} unit=" °/s" onChange={v=>set('start_dps',v)}/>
-            <Range label="达到最高倍率" value={a.full_dps} min={Math.floor(a.start_dps)+1} max={2000} step={1} unit=" °/s" onChange={v=>set('full_dps',v)}/>
-          </>}
-          {a.curve==='natural'&&<Numbers sliders object={a} specs={[["natural_half","达到半程加速的速度",0.01,4000,1," °/s"]]} onChange={set}/>}
-          {a.curve==='power'&&<Numbers sliders object={a} specs={[["power_reference","基准转速",0.01,4000,1," °/s"],["power_exponent","加速弯度",0.01,10,0.1]]} onChange={set}/>}
-          {a.curve==='sigmoid'&&<Numbers sliders object={a} specs={[["sigmoid_mid","主要提速中点",0,4000,1," °/s"],["sigmoid_width","提速过渡跨度",0.01,2000,1," °/s"]]} onChange={set}/>}
-          {a.curve==='jump'&&<Numbers sliders object={a} specs={[["jump_width","切换过渡宽度",0,2000,1," °/s"]]} onChange={set}/>}
+
+  const syncSource: StickCurveSource | null =
+    profile.virtual_gamepad !== 'none'
+      ? (profile.stick_mouse.enabled && profile.stick_mouse.stick === 'right' ? 'stick_mouse' : 'right_stick')
+      : (profile.stick_mouse.enabled ? 'stick_mouse' : null);
+
+  const syncLabel = syncSource === 'stick_mouse' ? '同步摇杆鼠标曲线' : '同步右摇杆曲线';
+
+  function syncFromStick() {
+    if (!syncSource) return;
+    const {ioBezier: srcIo, preset: srcPreset, strength: srcStrength} = extractStickIoCurve(profile, syncSource);
+    if (srcPreset === 'linear') {
+      selectPreset('linear');
+    } else {
+      setEditingCustom(srcPreset === 'custom');
+      commitIo(srcIo, activeFullDps, 1, srcPreset === 'custom');
+    }
+    const presetName = srcPreset === 'linear' || srcPreset === 'custom'
+      ? t(curvePresetLabels[srcPreset])
+      : `${t(curvePresetLabels[srcPreset])} ${Math.round(srcStrength * 100)}%`;
+    setSyncedNotice(t(`已同步（${presetName}）`));
+    if (syncTimer.current !== null) window.clearTimeout(syncTimer.current);
+    syncTimer.current = window.setTimeout(() => setSyncedNotice(''), 2500);
+  }
+
+  const strengthPct = Math.round(strength * 100);
+  const summary =
+    isDataAccelMode
+      ? a.curve === 'bezier' || a.curve === 'custom'
+        ? '高速加速 · 自定义倍率'
+        : t(`高速加速 · ${Math.round(a.start_dps)}°/s 起 ${a.fast_multiplier}×`)
+      : active === 'linear'
+        ? '线性'
+        : active === 'custom' || active === 'legacy'
+          ? (activeScale > 1 ? `${t('自定义曲线')} · ${activeScale}×` : '自定义曲线')
+          : activeScale > 1
+            ? `${t(curvePresetLabels[active])} ${strengthPct}% · ${activeScale}×`
+            : `${t(curvePresetLabels[active])} ${strengthPct}%`;
+
+  const xAxisLabel = t(`手腕转速（满速 ${activeFullDps} °/s）`);
+  const accelStyle: 'linear' | 'natural' | 'sigmoid' | 'bezier' | 'legacy' =
+    a.curve === 'bezier'
+      ? 'bezier'
+      : a.curve === 'linear' || a.curve === 'natural' || a.curve === 'sigmoid'
+        ? a.curve
+        : 'legacy';
+
+  return <SettingSection id="motion-acceleration" title="体感响应曲线" summary={summary} lazy>
+    {pro && (
+      <div className={styles.curveInlineRow}>
+        <SettingLabel label="曲线模式"/>
+        <div className={styles.activationModes} role="group" aria-label="体感曲线模式">
+          <button
+            type="button"
+            className="secondary-btn"
+            aria-pressed={panelMode === 'shape'}
+            onClick={() => switchPanelMode('shape')}
+          >
+            手感曲线
+          </button>
+          <button
+            type="button"
+            className="secondary-btn"
+            aria-pressed={panelMode === 'accel'}
+            onClick={() => switchPanelMode('accel')}
+          >
+            高速加速（慢速 1×）
+          </button>
         </div>
-      </div>}
+      </div>
+    )}
+
+    {panelMode === 'accel' ? (
+      <div className={styles.curvePicker}>
+        <p className={styles.hint}>手腕低于「加速起点」时严格保持 1× 基础灵敏度，超过后才开始提速，适合既要稳住慢速微调又要快速转身。</p>
+        <SettingField label="提速方式" path={bezierPaths}>
+          <div className={styles.curveInlineRow}>
+            <SettingLabel label="提速方式"/>
+            <div className={styles.activationModes} role="group" aria-label="提速方式">
+              {(
+                [
+                  ['linear', '线性提速'],
+                  ['natural', '柔和提速'],
+                  ['sigmoid', 'S 型提速'],
+                  ['bezier', '按倍率自定义'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className="secondary-btn"
+                  aria-pressed={accelStyle === id}
+                  disabled={convertingGainBezier}
+                  onClick={() => void selectAccelStyle(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </SettingField>
+        {convertFailed && <p role="status" className={styles.hint}>曲线暂未更新，请检查当前参数。</p>}
+
+        {a.curve === 'bezier' && a.bezier_points?.length ? (
+          <SettingField label="自定义倍率曲线" path={bezierPaths}>
+            <p className={styles.hint}>横轴是手腕转速（°/s），纵轴是灵敏度倍率（×）。前段停在 1× 即可严格保持基础灵敏度。</p>
+            <BezierCurveEditor domain="acceleration" points={a.bezier_points} onChange={v => setAccelField('bezier_points', v)}/>
+          </SettingField>
+        ) : a.curve === 'custom' && a.points?.length ? (
+          <SettingField label="自定义控制点">
+            <CurveEditor kind="acceleration" points={a.points} onChange={v => setAccelField('points', v)}/>
+            <button type="button" className="ghost-btn" onClick={() => void selectAccelStyle('bezier')}>
+              转为贝塞尔曲线编辑
+            </button>
+          </SettingField>
+        ) : (
+          <div className={styles.accelerationLayout}>
+            <div><AccelerationCurve acceleration={a} jsm={jsm} onChange={setAccelField}/></div>
+            <div>
+              <Range
+                label="加速起点"
+                settingPath="gyro.acceleration.start_dps"
+                value={a.start_dps}
+                min={0}
+                max={Math.min(1000, Math.ceil(a.full_dps) - 1)}
+                step={1}
+                unit=" °/s"
+                onChange={v => setAccelField('start_dps', v)}
+                help="低于该手腕转速时，严格保持 1× 基础灵敏度不加速。"
+              />
+              <Range
+                label="快甩倍率"
+                settingPath="gyro.acceleration.fast_multiplier"
+                value={a.fast_multiplier}
+                min={1}
+                max={4}
+                step={0.1}
+                unit="×"
+                onChange={v => setAccelField('fast_multiplier', v)}
+                help="快速甩手时达到的最高灵敏度倍率。设为 1× 等同于关闭加速。"
+              />
+              {a.curve === 'natural' ? (
+                <Range
+                  label="达到半程加速的速度"
+                  settingPath="gyro.acceleration.natural_half"
+                  value={a.natural_half}
+                  min={10}
+                  max={1000}
+                  step={5}
+                  unit=" °/s"
+                  onChange={v => setAccelField('natural_half', v)}
+                  help="超过加速起点后，达到一半提速幅度所需的手腕转速；数值越小提速越快。"
+                />
+              ) : a.curve === 'sigmoid' ? (
+                <Range
+                  label="主要提速中点"
+                  settingPath="gyro.acceleration.sigmoid_mid"
+                  value={a.sigmoid_mid}
+                  min={10}
+                  max={1000}
+                  step={5}
+                  unit=" °/s"
+                  onChange={v => setAccelField('sigmoid_mid', v)}
+                  help="超过加速起点后，S 型曲线加速最明显的中心转速。"
+                />
+              ) : (
+                <Range
+                  label="达到最高倍率"
+                  settingPath="gyro.acceleration.full_dps"
+                  value={a.full_dps}
+                  min={Math.floor(a.start_dps) + 1}
+                  max={2000}
+                  step={5}
+                  unit=" °/s"
+                  onChange={v => setAccelField('full_dps', v)}
+                  help="手腕转速达到该值时进入最高倍率，超过后保持此倍率不再继续增高。"
+                />
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    ) : (
+      <>
+        <ResponseCurvePicker
+          label="曲线类型"
+          settingPath={bezierPaths}
+          active={active}
+          ioBezier={currentIo}
+          onSelectPreset={selectPreset}
+          onChangeBezier={next => {
+            setEditingCustom(true);
+            setSyncedNotice('');
+            commitIo(next, activeFullDps, activeScale, true);
+          }}
+          strength={strengthPct}
+          onChangeStrength={changeStrength}
+          title="体感响应曲线"
+          xLabel={xAxisLabel}
+          yLabel="视角输出速度（%）"
+          headerExtra={syncSource ? <>
+            <button type="button" className="secondary-btn" onClick={syncFromStick}>{syncLabel}</button>
+            {syncedNotice && <span className={styles.status} role="status">{syncedNotice}</span>}
+          </> : undefined}
+          hint={
+            active === 'legacy'
+              ? t(`当前配置正在使用专业模式的「高速加速」（慢速 1×，快甩 ${a.fast_multiplier}×）；点上方任意形状可改用统一曲线，或切到专业模式调整加速起点。`)
+              : active === 'linear'
+                ? '线性（1:1）：手腕转多少，镜头就转多少，最适合稳定肌肉记忆。想和摇杆手感一致，可直接点「同步摇杆曲线」或选上方形状。'
+                : undefined
+          }
+        />
+        {pro && active !== 'linear' && active !== 'legacy' && (
+          <div className={settingStyles.fieldGrid}>
+            <Range
+              label="参考满速转速"
+              settingPath="gyro.acceleration.full_dps"
+              value={activeFullDps}
+              min={60}
+              max={600}
+              step={10}
+              unit=" °/s"
+              onChange={v => commitIo(currentIo, v, activeScale, editingCustom)}
+              help="手腕甩到这个速度时，对应曲线最右侧 100% 位置。数值越小，曲线效果越早生效；数值越大，低速段越接近平滑。"
+            />
+            <Range
+              label="满速上限倍率"
+              settingPath="gyro.acceleration.fast_multiplier"
+              value={activeScale}
+              min={1}
+              max={3}
+              step={0.1}
+              unit="×"
+              onChange={v => commitIo(currentIo, activeFullDps, v, editingCustom)}
+              help="设为 1× 时，满速输出与摇杆曲线完全一致；调高可在快甩时额外提速。"
+            />
+          </div>
+        )}
+      </>
+    )}
   </SettingSection>;
 }
 const defaultGuard:import('../types').ButtonStability={
@@ -279,9 +645,10 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
       : !curves && <p role="status" className="studio-muted">正在计算响应曲线…</p>}
     {m.mode!=='steering'&&<>
 
-    <SettingSection id="motion-smoothing" title="防抖与平滑" defaultOpen
-      summary={jsm?<>{preEnabled?<>{nativeDecay?'Decay':'阈值平滑'} · {nativeWindow} ms</>:!oneEuro&&!m.button_stability?.enabled?'关闭':null}{oneEuro?' One Euro':''}{m.button_stability?.enabled?' 按键扰动抑制':''}</>
-        :oneEuro?<>One Euro · {m.one_euro_cutoff} Hz</>:<>{m.smoothing==='ema'?'EMA':'Decay'} · {gyro.smoothing_ms} ms</>}>
+    <SettingSection id="motion-smoothing" title="防抖与死区" defaultOpen
+      summary={jsm
+        ? <>{preEnabled?<>{nativeDecay?'Decay':'阈值平滑'} · {nativeWindow} ms</>:!oneEuro&&!m.button_stability?.enabled?'未开平滑':null}{oneEuro?' · One Euro':''}{m.button_stability?.enabled?' · 按键防抖':''}{m.cutoff_dps>0?` · 死区 ${m.cutoff_dps}°/s`:''}</>
+        : <>{oneEuro?`One Euro · ${m.one_euro_cutoff} Hz`:`${m.smoothing==='ema'?'EMA':'Decay'} · ${gyro.smoothing_ms} ms`}{gyro.noise_threshold>0?` · 抑抖 ${gyro.noise_threshold}°/s`:''}</>}>
       <SmoothingPresets key={m.mode} profile={profile} update={update}/>
       <div className={chartColumns + ' ' + styles.smoothingPair}>
         <div data-smoothing-controls>
@@ -323,56 +690,76 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
           <StabilityCurve kind="smoothing" {...graph} gyro={previewGyro}/>
         </div>
       </div>
-    </SettingSection>
-    <SettingSection id="motion-idle" title="死区与恢复" summary={jsm?<>{m.cutoff_dps} °/s</>:<>{gyro.noise_threshold} °/s · {m.recovery_ms} ms</>}>
-      <FilterAxisChoice profile={profile} update={update} field="idle_axis" label="死区作用轴"/>
-      {jsm?<div className={chartColumns}><div>
-        <Numbers sliders object={m} specs={[["cutoff_dps","死区",0,100,0.1," °/s"]]} onChange={set}/>
-        <Range label="完全恢复转速" value={gyro.jsm_response?.cutoff_recovery_dps??0} min={0} max={2000} step={0.1} unit=" °/s"
-          onChange={v=>update(p=>{p.gyro.jsm_response={...p.gyro.jsm_response,cutoff_recovery_dps:v};})}
-          help="手腕转速超过死区后，在这个区间内平滑过渡回 100% 灵敏度，避免突然跳动。"/>
-      </div><StabilityCurve kind="idle" {...graph}/></div>:<div className={styles.stabilityGrid}>
-      <div className={chartColumns}>
-        <div>
-          <Range label="静止微抖过滤" settingPath="gyro.noise_threshold" value={gyro.noise_threshold} min={0} max={5} step={0.05} unit=" °/s"
-            onChange={value=>update(draft=>{draft.gyro.noise_threshold=value;})} help="过滤掉极微小的手部晃动，防止静止时准星微微发飘。"/>
-          <Numbers sliders object={m} specs={[["noise_gate","底噪过滤倍率",0,10,0.1,"×"]]} onChange={set}/>
-          {curves && <p className={styles.hint}>{curves.measured_noise
-            ? `预览使用设备实测底噪 ${Number(curves.noise_floor.toFixed(4))} °/s。`
-            : `还没做静止校准，暂用示例底噪 ${curves.noise_floor} °/s 预览；校准后会改用实测值。`}</p>}
-          <button type="button" className="secondary-btn" onClick={onOpenDevice}>打开设备校准</button>
+
+      <div className={styles.subGroup} data-setting-section="motion-idle">
+        <h4 className={styles.subGroupTitle}>死区与恢复</h4>
+        <FilterAxisChoice profile={profile} update={update} field="idle_axis" label="死区作用轴"/>
+        {jsm?<div className={chartColumns}><div>
+          <Numbers sliders object={m} specs={[["cutoff_dps","死区",0,100,0.1," °/s"]]} onChange={set}/>
+          <Range label="完全恢复转速" value={gyro.jsm_response?.cutoff_recovery_dps??0} min={0} max={2000} step={0.1} unit=" °/s"
+            onChange={v=>update(p=>{p.gyro.jsm_response={...p.gyro.jsm_response,cutoff_recovery_dps:v};})}
+            help="手腕转速超过死区后，在这个区间内平滑过渡回 100% 灵敏度，避免突然跳动。"/>
+        </div><StabilityCurve kind="idle" {...graph}/></div>:<div className={styles.stabilityGrid}>
+        <div className={chartColumns}>
+          <div>
+            <Range label="静止微抖过滤" settingPath="gyro.noise_threshold" value={gyro.noise_threshold} min={0} max={5} step={0.05} unit=" °/s"
+              onChange={value=>update(draft=>{draft.gyro.noise_threshold=value;})} help="过滤掉极微小的手部晃动，防止静止时准星微微发飘。"/>
+            <Numbers sliders object={m} specs={[["noise_gate","底噪过滤倍率",0,10,0.1,"×"]]} onChange={set}/>
+            {curves && <p className={styles.hint}>{curves.measured_noise
+              ? `预览使用设备实测底噪 ${Number(curves.noise_floor.toFixed(4))} °/s。`
+              : `还没做静止校准，暂用示例底噪 ${curves.noise_floor} °/s 预览；校准后会改用实测值。`}</p>}
+            <button type="button" className="secondary-btn" onClick={onOpenDevice}>打开设备校准</button>
+          </div>
+            <StabilityCurve kind="idle" {...graph}/>
         </div>
-          <StabilityCurve kind="idle" {...graph}/>
-      </div>
-      <div className={chartColumns}>
-        <div>
-          <Numbers sliders object={m} specs={[["cutoff_dps","死区",0,100,0.1," °/s"],["recovery_ms","离开死区后的恢复时间",0,1000,1," ms"]]} onChange={set}/>
-          <p className={styles.hint}>手腕转速超过死区后，输出会在设定时间内平滑恢复到 100%，避免起步突兀。</p>
+        <div className={chartColumns}>
+          <div>
+            <Numbers sliders object={m} specs={[["cutoff_dps","死区",0,100,0.1," °/s"],["recovery_ms","离开死区后的恢复时间",0,1000,1," ms"]]} onChange={set}/>
+            <p className={styles.hint}>手腕转速超过死区后，输出会在设定时间内平滑恢复到 100%，避免起步突兀。</p>
+          </div>
+            <StabilityCurve kind="recovery" {...graph}/>
         </div>
-          <StabilityCurve kind="recovery" {...graph}/>
+        </div>}
       </div>
-      </div>}
     </SettingSection>
-    <SettingSection id="motion-direction-stability" title="方向稳定" summary={m.angle_snap>0?<>{snapDirections[snapAxis]} · {m.angle_snap}°</>:'关闭'}>
+
+    <SettingSection id="motion-direction-stability" title="瞄准辅助"
+      summary={[
+        m.angle_snap > 0 ? t(`吸附 ${m.angle_snap}°`) : '',
+        m.brake_strength > 0 ? t(`刹车 ${Math.round(m.brake_strength * 100)}%`) : '',
+        (m.trackball.horizontal_input || m.trackball.vertical_input) ? t('惯性滑动') : '',
+      ].filter(Boolean).join(' · ') || '关闭'}>
       <div className={styles.stabilityGrid}>
-      <div className={chartColumns}>
-        <div>
-          <Choice label="吸附方向" settingPath="gyro.motion.snap_axis" value={snapAxis} options={Object.entries(snapDirections)}
-            onChange={axis=>set('snap_axis',axis)}/>
-          <p className={styles.hint}>{snapHints[snapAxis]}</p>
-          <Numbers sliders object={m} specs={[["angle_snap","体感吸附角度",0,45,0.5,"°"]]} onChange={set}/>
-          <Toggle label="柔和进入角度吸附" value={m.angle_snap_ease} onChange={v=>set('angle_snap_ease',v)}/>
-        </div>
+        <div className={chartColumns}>
+          <div>
+            <h4 className={styles.subGroupTitle}>角度吸附</h4>
+            <Choice label="吸附方向" settingPath="gyro.motion.snap_axis" value={snapAxis} options={Object.entries(snapDirections)}
+              onChange={axis=>set('snap_axis',axis)}/>
+            <p className={styles.hint}>{snapHints[snapAxis]}</p>
+            <Numbers sliders object={m} specs={[["angle_snap","体感吸附角度",0,45,0.5,"°"]]} onChange={set}/>
+            <Toggle label="柔和进入角度吸附" value={m.angle_snap_ease} onChange={v=>set('angle_snap_ease',v)}/>
+          </div>
           <StabilityCurve kind="snap" {...graph}/>
+        </div>
+
+        <div className={styles.subGroup} data-setting-section="motion-brake">
+          <h4 className={styles.subGroupTitle}>减速刹车</h4>
+          <div className={chartColumns}>
+            <div><FilterAxisChoice profile={profile} update={update} field="brake_axis" label="刹车作用轴"/><Numbers sliders object={m} specs={[["brake_strength","减速刹车强度",0,1,0.05],["brake_threshold","刹车触发减速量",0.01,1000,1," °/s / 10 ms"]]} onChange={set}/></div>
+            <StabilityCurve kind="brake" {...graph}/>
+          </div>
+          <p className={styles.hint}>模拟手腕急停到 30 °/s 时，刹车会帮你压掉多少惯性。</p>
+        </div>
+
+        <div className={styles.subGroup} data-setting-section="motion-inertia">
+          <h4 className={styles.subGroupTitle}>惯性滑动</h4>
+          <div className={settingStyles.fieldGrid}>
+            <ControlInput label="保持水平惯性" value={m.trackball.horizontal_input} onChange={v=>nested(update,'trackball','horizontal_input',v)}/>
+            <ControlInput label="保持垂直惯性" value={m.trackball.vertical_input} onChange={v=>nested(update,'trackball','vertical_input',v)}/>
+          </div>
+          <Range label="惯性衰减" value={m.trackball.decay} min={0} max={20} step={0.1} onChange={v=>nested(update,'trackball','decay',v)} help="按住惯性键时，镜头会顺着刚才的甩手方向继续滑行，松手恢复体感控制。0 表示不减速一直滑。"/>
+        </div>
       </div>
-      </div>
-    </SettingSection>
-    <SettingSection id="motion-brake" title="减速刹车" summary={m.brake_strength>0?<>{Math.round(m.brake_strength*100)}%</>:'关闭'}>
-      <div className={chartColumns}>
-        <div><FilterAxisChoice profile={profile} update={update} field="brake_axis" label="刹车作用轴"/><Numbers sliders object={m} specs={[["brake_strength","减速刹车强度",0,1,0.05],["brake_threshold","刹车触发减速量",0.01,1000,1," °/s / 10 ms"]]} onChange={set}/></div>
-        <StabilityCurve kind="brake" {...graph}/>
-      </div>
-      <p className={styles.hint}>模拟手腕急停到 30 °/s 时，刹车会帮你压掉多少惯性。</p>
     </SettingSection>
     </>}
     {!jsm&&<SettingSection id="motion-drift" title="姿态漂移修正" summary={m.drift_correction?'已启用':'关闭'}>

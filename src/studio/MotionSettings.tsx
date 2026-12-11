@@ -5,7 +5,7 @@ import {usesJsmAim} from '../motion-presets';
 import type {ImuFilter, FilterStatus, Gyro, Profile} from '../types';
 import {useLanguage} from '../i18n';
 import styles from './MotionControls.module.css';
-import {FilterAxisChoice, MotionControlSettings, MotionBehavior, AccelerationSettings, StabilitySettings, MotionChoice, MotionOutputChoice, MotionCalibrationSettings} from './AdvancedMotion';
+import {FilterAxisChoice, MotionControlModeChoice, MotionPostureControls, MotionBehavior, AccelerationSettings, StabilitySettings, MotionChoice, MotionOutputChoice, MotionCalibrationSettings} from './AdvancedMotion';
 import {CustomFilters} from './CustomFilters';
 import {MotionActionList} from './MotionActionList';
 import {gyroInputs} from '../types';
@@ -26,6 +26,12 @@ export type MotionSettingsInputs = {
   onMotionAction:(action:string)=>void;
 };
 
+const analogActivationInputs = new Set([
+  'left_trigger', 'right_trigger',
+  'left_stick_up', 'left_stick_down', 'left_stick_left', 'left_stick_right',
+  'right_stick_up', 'right_stick_down', 'right_stick_left', 'right_stick_right',
+]);
+
 export const MotionSettings = memo(function MotionSettings({profile,profileId,update,split,missingImu,
   bindingLocked,onOpenDevice,onPreviewOutput,filtersRunning,filterStatuses,onMotionAction,deviceNoise,
   canMeasure,onOpenCalibration}: MotionSettingsInputs & {
@@ -43,74 +49,131 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
     draft.gyro.ds4_imu_filter={...draft.gyro.ds4_imu_filter,...change};
   });
   const activation=gyro.activation==='always'?'always':gyro.activation_mode;
+  const masterMode: 'off' | 'always' | 'hold' | 'toggle' = !gyro.enabled ? 'off' : activation;
   const passTouch=profile.virtual_gamepad==='dualsense' && !!profile.touchpad?.passthrough;
   const steering=gyro.motion.mode==='steering';
+  const boundInputs=[
+    ...(activation!=='always'?gyroInputs(gyro.activation):[]),
+    ...gyroInputs(gyro.pause_input??''),
+  ];
+  const hasAnalogTriggerOrStick=boundInputs.some(k=>analogActivationInputs.has(k));
+
+  function selectMasterMode(mode: 'off' | 'always' | 'hold' | 'toggle') {
+    if (mode === masterMode) return;
+    if (mode === 'off') {
+      setGyro('enabled', false);
+      return;
+    }
+    update(draft => {
+      draft.gyro.enabled = true;
+      draft.gyro.activation_mode = mode === 'always' ? 'hold' : mode;
+      if (mode === 'always') {
+        draft.gyro.activation = 'always';
+      } else if (draft.gyro.activation === 'always') {
+        const paused = gyroInputs(draft.gyro.pause_input ?? '');
+        draft.gyro.activation = ['left_trigger', 'left_shoulder', 'right_trigger', 'right_shoulder', 'south']
+          .find(input => !paused.includes(input))!;
+      }
+    });
+  }
+
+  const showOutputChoice = gyro.enabled && (profile.virtual_gamepad !== 'none' || gyro.output !== 'mouse');
+  const showControlMode = gyro.enabled && pro && !passthrough && (profile.virtual_gamepad !== 'none' || gyro.motion.mode !== 'pointer');
 
   return <div className={settingStyles.page}>
-    <section className={styles.gyroHeader} data-enabled={gyro.enabled} data-setting-section="motion-main" aria-label="体感设置">
-      <div className={styles.gyroMaster}>
-        <Toggle label="启用体感" value={gyro.enabled} disabled={bindingLocked} onChange={value=>setGyro('enabled',value)}
-          help={passthrough?'开启后按所选方式，把校准后的体感数据直接传给虚拟手柄。':undefined}/>
-      </div>
-      {(profile.virtual_gamepad !== 'none' || gyro.output !== 'mouse') && <MotionOutputChoice profile={profile} update={update} disabled={bindingLocked}/>}
-      {(pro || passthrough) && <button type="button" className="secondary-btn" onClick={passthrough?onOpenDevice:onPreviewOutput}>
-        {passthrough?'打开设备校准':'查看输出预览'}
-      </button>}
-    </section>
-    {gyro.enabled&&<>
-      {pro && !passthrough && (profile.virtual_gamepad !== 'none' || gyro.motion.mode !== 'pointer') && <MotionControlSettings profile={profile} update={update}/>}
-      <SettingSection id="motion-activation" title="开启和暂停" defaultOpen
-        summary={activation==='always'?'始终开启':activation==='hold'?'按住开启':'按一下切换开关'}>
-        <SettingField label="开启和暂停" path={['gyro.activation','gyro.activation_mode','gyro.pause_input']} disabled={bindingLocked}>
-          <SettingField label="开启方式" inheritance={false}><div className={settingStyles.row}><SettingLabel label="开启方式"/>
-            <div className={styles.activationModes} role="group" aria-label="开启方式">
-              {([['always','始终开启'],['hold','按住开启'],['toggle','按一下切换开关']] as const).map(([mode,label])=>
-                <button key={mode} type="button" className="secondary-btn" aria-pressed={mode===activation} disabled={bindingLocked}
-                  onClick={()=>{
-                    if(mode===activation)return;
-                    update(draft=>{
-                      draft.gyro.activation_mode=mode==='always'?'hold':mode;
-                      if(mode==='always')draft.gyro.activation='always';
-                      else if(draft.gyro.activation==='always'){
-                        const paused = gyroInputs(draft.gyro.pause_input ?? '');
-                        draft.gyro.activation = ['left_trigger','left_shoulder','right_trigger','right_shoulder','south']
-                          .find(input => !paused.includes(input))!;
-                      }
-                    });
-                  }}>{label}</button>)}
+    <section className={styles.gyroPrimaryCard} data-enabled={gyro.enabled} data-setting-section="motion-main" aria-label="体感设置">
+      <div className={styles.gyroHeaderTop}>
+        <div className={styles.gyroModeWrap}>
+          <SettingField label="体感开关" path={['gyro.enabled', 'gyro.activation', 'gyro.activation_mode']} disabled={bindingLocked}>
+            <div className={styles.gyroModeControl}>
+              <SettingLabel label="体感开关" help={passthrough ? '开启后按所选方式，把校准后的体感数据直接传给虚拟手柄。' : '选择体感何时生效：关闭、始终开启、按住按键时开启，或按一下切换开关。'}/>
+              <div className={styles.activationModes} role="group" aria-label="体感开启方式">
+                {(
+                  [
+                    ['off', '关闭'],
+                    ['always', '始终开启'],
+                    ['hold', '按住开启'],
+                    ['toggle', '按一下切换'],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className="secondary-btn"
+                    aria-pressed={mode === masterMode}
+                    disabled={bindingLocked}
+                    onClick={() => selectMasterMode(mode)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div></SettingField>
-          <div className={activation === 'toggle' ? settingStyles.fieldGrid : undefined}>
-            {activation!=='always'&&<GyroBindingInput field="activation" value={gyro.activation} passTouch={passTouch}
-              blocked={activation==='toggle' ? gyro.pause_input : null} split={split} locked={bindingLocked}
-              onChange={value=>update(draft=>{
-                const g = draft.gyro;
-                g.activation = value;
-                if (activation==='hold' && g.pause_input) {
-                  const enabled = gyroInputs(value);
-                  const remaining = gyroInputs(g.pause_input).filter(input=>!enabled.includes(input));
-                  g.pause_input = remaining.join(g.pause_input.includes('|')?'|':'+') || null;
-                }
-              })}/>}
-            {activation!=='hold'&&<GyroBindingInput field="pause_input" value={gyro.pause_input} passTouch={passTouch}
-              blocked={gyro.activation} split={split} locked={bindingLocked}
-              onChange={value=>setGyro('pause_input',value||null)}/>}
-          </div>
-        </SettingField>
-        {(activation!=='always'||gyro.pause_input)&&<Range label="扳机与摇杆阈值" value={gyro.activation_threshold}
-          min={0} max={0.95} step={0.05} onChange={value=>setGyro('activation_threshold',value)}/>}
-      </SettingSection>
-      {!passthrough&&gyro.motion.mode!=='stick_rotation'&&<SettingSection id="motion-sensitivity" title="灵敏度" defaultOpen summary={<>{gyro.sensitivity}×</>}>
-        <div className={settingStyles.fieldGrid}>
-          <Range label="体感灵敏度" value={gyro.sensitivity} min={0.1} max={10} step={0.1} unit="×"
-            onChange={value=>setGyro('sensitivity',value)} help="转得太慢就调高，容易转过头就调低。"/>
-          {(!steering||!gyro.motion.steering_exclude_y)&&<Range label="垂直灵敏度比例" value={gyro.vertical_ratio} min={0.1} max={2} step={0.05} unit="×"
-            onChange={value=>setGyro('vertical_ratio',value)}/>}
+          </SettingField>
         </div>
-        {jsm&&gyro.motion.edge.mode!=='off'&&
-          <p className={settingStyles.notice}>此配置的边缘自动转身只在旧版角速度瞄准下生效。</p>}
-      </SettingSection>}
-    </>}
+        {gyro.enabled && (pro || passthrough) && (
+          <button type="button" className="secondary-btn" onClick={passthrough ? onOpenDevice : onPreviewOutput}>
+            {passthrough ? '打开设备校准' : '查看输出预览'}
+          </button>
+        )}
+      </div>
+      {(showOutputChoice || showControlMode) && (
+        <div className={styles.gyroHeaderBody}>
+          <div className={settingStyles.fieldGrid}>
+            {showOutputChoice && <MotionOutputChoice profile={profile} update={update} disabled={bindingLocked}/>}
+            {showControlMode && <MotionControlModeChoice profile={profile} update={update} disabled={bindingLocked}/>}
+          </div>
+        </div>
+      )}
+      {gyro.enabled && (
+        <div className={styles.gyroHeaderBody} data-setting-section="motion-activation">
+          <SettingField label="开启与暂停按键" path={['gyro.activation', 'gyro.pause_input']} disabled={bindingLocked}>
+            <div className={activation === 'toggle' ? settingStyles.fieldGrid : undefined}>
+              {activation !== 'always' && (
+                <GyroBindingInput field="activation" value={gyro.activation} passTouch={passTouch}
+                  blocked={activation === 'toggle' ? gyro.pause_input : null} split={split} locked={bindingLocked}
+                  onChange={value => update(draft => {
+                    const g = draft.gyro;
+                    g.activation = value;
+                    if (activation === 'hold' && g.pause_input) {
+                      const enabled = gyroInputs(value);
+                      const remaining = gyroInputs(g.pause_input).filter(input => !enabled.includes(input));
+                      g.pause_input = remaining.join(g.pause_input.includes('|') ? '|' : '+') || null;
+                    }
+                  })}/>
+              )}
+              {activation !== 'hold' && (
+                <GyroBindingInput field="pause_input" value={gyro.pause_input} passTouch={passTouch}
+                  blocked={gyro.activation} split={split} locked={bindingLocked}
+                  onChange={value => setGyro('pause_input', value || null)}/>
+              )}
+            </div>
+          </SettingField>
+          {hasAnalogTriggerOrStick && (
+            <Range label="扳机与摇杆阈值" value={gyro.activation_threshold}
+              min={0} max={0.95} step={0.05} onChange={value => setGyro('activation_threshold', value)}/>
+          )}
+        </div>
+      )}
+      {gyro.enabled && !passthrough && gyro.motion.mode !== 'stick_rotation' && (
+        <div className={styles.gyroHeaderBody} data-setting-section="motion-sensitivity">
+          <div className={settingStyles.fieldGrid}>
+            <Range label="体感灵敏度" value={gyro.sensitivity} min={0.1} max={10} step={0.1} unit="×"
+              onChange={value => setGyro('sensitivity', value)} help="转得太慢就调高，容易转过头就调低。"/>
+            {(!steering || !gyro.motion.steering_exclude_y) && (
+              <Range label="垂直灵敏度比例" value={gyro.vertical_ratio} min={0.1} max={2} step={0.05} unit="×"
+                onChange={value => setGyro('vertical_ratio', value)}/>
+            )}
+          </div>
+          {jsm && gyro.motion.edge.mode !== 'off' && (
+            <p className={settingStyles.notice}>此配置的边缘自动转身只在旧版角速度瞄准下生效。</p>
+          )}
+        </div>
+      )}
+      {gyro.enabled && pro && !passthrough && !jsm && (
+        <MotionPostureControls profile={profile} update={update}/>
+      )}
+    </section>
     {passthrough&&<SettingSection id="motion-sensor" title={sensorOutputLabel(output)} defaultOpen>
       <p className={styles.hint}>{output==='dualsense_imu'
         ?'把校准后的体感数据直接传给虚拟 DualSense，适合原生支持 DualSense 体感的游戏或 Steam 输入。'

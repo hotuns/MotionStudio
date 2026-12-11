@@ -83,4 +83,14 @@ test('visibleGameTabs hides virtual-gamepad-only tabs in keyboard/mouse mode and
 
   ds.gyro.motion.turns = [{name: 'Turn', input: 'right_stick_click', output: 'mouse', degrees: 180, duration_ms: 100}];
   assert.equal(visibleGameTabs('pro', ds).some(tab => tab.id === 'flick'), true);
+
+  const hybridMouse = baseProfile();
+  hybridMouse.virtual_gamepad = 'xbox360';
+  hybridMouse.gyro.enabled = true;
+  hybridMouse.gyro.output = 'mouse';
+  hybridMouse.stick_mouse = {enabled: true, stick: 'right'};
+  assert.equal(visibleGameTabs('pro', hybridMouse).some(tab => tab.id === 'compensation'), false);
+
+  hybridMouse.gyro.output = 'right_stick';
+  assert.equal(visibleGameTabs('pro', hybridMouse).some(tab => tab.id === 'compensation'), true);
 });

@@ -4,7 +4,7 @@ import {inputConfig, inputDeadzone, setInputDeadzone} from '../controller-input'
 import type {ControllerInputConfig, Profile, StickTuning, StickDirections} from '../types';
 import native from '../native-input-defaults.json';
 import styles from './MotionControls.module.css';
-import {SettingField,SettingLabel,SettingSection,settingStyles} from './SettingLayout';
+import {SettingField,SettingLabel,SettingSection,settingStyles,useSettingUiMode} from './SettingLayout';
 import {StickOverlapPreview} from './StickOverlapPreview';
 
 type Props = {profile: Profile; update: (change: (profile: Profile) => void) => void};
@@ -31,8 +31,9 @@ function StickPreview({axes, offset, zone}: {axes?:number[]; offset:number; zone
 }
 
 export function StickInputSettings({profile,update,axes}:Props & {axes?:number[]}) {
+  const pro = useSettingUiMode() === 'pro';
   return <SettingSection id="stick-deadzone" title="摇杆手感与死区" defaultOpen
-    summary={<>左 {Math.round(inputDeadzone(profile,'left')*100)}% · 右 {Math.round(inputDeadzone(profile,'right')*100)}%</>}>
+    summary={<>左 {Math.round(inputDeadzone(profile,'left')*100)}% · 右 {Math.round(inputDeadzone(profile,'right')*100)}%{profile.stick_rebound_ms!=null?` · 防回弹 ${profile.stick_rebound_ms} ms`:''}</>}>
     <div className={styles.deadzonePair}>
       {(['left','right'] as const).map((side,i)=>{
         const tuning=profile.stick_curves?.[side]?.tuning;
@@ -68,24 +69,26 @@ export function StickInputSettings({profile,update,axes}:Props & {axes?:number[]
     <p className={styles.hint}>绿色区域是输入死区，圆点表示摇杆原始位置。摇杆鼠标、快速转向、方向映射和虚拟摇杆共用这里的死区。</p>
     <p className={styles.hint}>灵敏度同时调整两个轴，垂直比例只调整上下。开启「推到底强制满速」后，摇杆推到底仍会达到 100%。</p>
     <p className={styles.hint}>应用于虚拟摇杆、摇杆鼠标和连续摇杆瞄准，不改变拨动角度和方向触发范围。</p>
+    {(pro || profile.stick_rebound_ms != null) && (
+      <div className={styles.subGroup} data-setting-section="stick-rebound">
+        <div className={settingStyles.fieldGrid}>
+          <Toggle label="启用摇杆防回弹" settingPath="stick_rebound_ms" value={profile.stick_rebound_ms!=null}
+            onChange={enabled=>update(p=>{p.stick_rebound_ms=enabled?40:null;})}/>
+          {profile.stick_rebound_ms!=null&&<Range label="防回弹窗口" value={profile.stick_rebound_ms} min={10} max={150} step={5} unit=" ms" slider={false}
+            onChange={ms=>update(p=>{p.stick_rebound_ms=ms;})}/>}
+        </div>
+        <p className={styles.hint}>抑制快速松杆时摇杆弹过中心引起的反向误触（默认关闭，有回弹漂移再开）。</p>
+      </div>
+    )}
   </SettingSection>;
 }
 
-export function StickReboundSettings({profile,update}:Props) {
-  return <SettingSection id="stick-rebound" title="摇杆防回弹" summary={profile.stick_rebound_ms==null?'关闭':profile.stick_rebound_ms+' ms'}>
-    <Toggle label="启用摇杆防回弹" settingPath="stick_rebound_ms" value={profile.stick_rebound_ms!=null}
-      onChange={enabled=>update(p=>{p.stick_rebound_ms=enabled?40:null;})}/>
-    {profile.stick_rebound_ms!=null&&<Range label="防回弹窗口" value={profile.stick_rebound_ms} min={10} max={150} step={5} unit=" ms" slider={false}
-      onChange={ms=>update(p=>{p.stick_rebound_ms=ms;})}/>}
-    <p className={styles.hint}>抑制快速松杆时摇杆弹过中心引起的反向误触（默认关闭，有回弹漂移再开）。</p>
-  </SettingSection>;
-}
-
-export function StickDirectionSettings({profile,update,onMappings}:Props & {onMappings:()=>void}) {
+export function StickDirectionContent({profile,update}:Props) {
   const c=inputConfig(profile);
   const directionId=useId();
   const defaultOverlap=Number((90-2*Math.atan(native.stick_direction_ratio)*180/Math.PI).toFixed(2));
-  return <SettingSection id="stick-directions" title="方向判定" summary="按轴阈值或八向重叠">
+  return <div className={styles.subGroup} data-setting-section="stick-directions">
+    <h4 className={styles.subGroupTitle}>方向判定</h4>
     <div className={settingStyles.fieldGrid}>
       {(['lstick_directions','rstick_directions'] as const).map((key,index)=>{
         const overlapKey=index===0?'lstick_overlap_degrees':'rstick_overlap_degrees';
@@ -113,8 +116,7 @@ export function StickDirectionSettings({profile,update,onMappings}:Props & {onMa
     </div>
     <p className={styles.hint}>八向重叠：斜推可同时按住两个方向键（如 W+D，适合移动）；按轴阈值：水平和垂直各自达到阈值才触发。</p>
     {(c.lstick_directions==='eight_way'||c.rstick_directions==='eight_way')&&<p className={styles.hint}>重叠角度越大，越容易斜向同时按住两键。0° 只触发单方向，默认约 36.87°。</p>}
-    <button type="button" className="ghost-btn" onClick={onMappings}>前往按键映射</button>
-  </SettingSection>;
+  </div>;
 }
 
 export function StickCalibrationSettings({profile,update}:Props) {

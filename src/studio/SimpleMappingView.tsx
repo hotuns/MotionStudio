@@ -56,7 +56,7 @@ type Props = {
   onRemoveAction: (index: number) => void;
   onRemoveGamepad: (index: number) => void;
   onRemoveMotion?: (kind: 'motion' | 'turn', index: number) => void;
-  onCaptureOutput: (onOutput: (output: string) => void) => void;
+  onCaptureOutput: (onOutput: (output: string) => void, padOutputs?: string[]) => void;
   onCancelCapture: () => void;
   onAssignEscape: () => void;
 };
