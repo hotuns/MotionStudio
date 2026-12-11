@@ -306,7 +306,7 @@ mod tests {
                 assert_eq!(&g[6..8], &u16::MAX.to_le_bytes());
                 assert_eq!(&g[8..10], &1020u16.to_le_bytes());
             } else {
-                assert_eq!(&r[..4], &[127, 127, 127, 127]); // Original DS4 encoder center.
+                assert_eq!(&r[..4], &[128, 128, 128, 128]); // Standard DS4 0x80 center.
                 assert!(gip.is_none());
                 assert_eq!(r[4] & 15, 8);
             }

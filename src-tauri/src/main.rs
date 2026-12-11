@@ -192,6 +192,7 @@ fn save_profile_locked(state: &AppState, entry: ProfileEntry) -> Result<SaveResu
         }
     }
     state.store.save(&entry).map_err(text)?;
+    let entry = state.store.load(&entry.id).map_err(text)?;
     let should_apply = active(state)
         && state
             .client

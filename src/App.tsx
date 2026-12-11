@@ -285,6 +285,7 @@ export default function App() {
     const data = await invoke<Workspace>('workspace');
     if(data.settings.language)setLanguage(data.settings.language);
     workspaceEpoch.current++;
+    snapshotEpoch.current++;
     setWorkspace(data);
     setSnapshot(data.snapshot);
     if (selectId || !draftRef.current) {
@@ -295,6 +296,7 @@ export default function App() {
     const unusable = remembered.toLowerCase().startsWith('xinput#') ||
       data.snapshot.devices.some(device => device.path === remembered && device.origin === 'virtual');
     setDevicePath(previous => previous || (!unusable && remembered) || suggestedDevicePath(data.snapshot.devices));
+    return data;
   }, []);
 
   const run = useCallback(async (task: () => Promise<unknown>, message?: string, propagateError = false) => {
@@ -680,26 +682,35 @@ export default function App() {
 
   async function saveDraft() {
     if(measuringRef.current)throw new Error('请先结束或取消转角测量，再保存配置');
-    if (!draft) throw new Error('请先选择配置');
-    if (hasUnboundActions(draft.profile)) throw new Error('请先给待绑定的动作设置手柄输入。');
-    const result = await invoke<SaveResult>('save_profile', { entry: draft });
+    const target = draft;
+    if (!target) throw new Error('请先选择配置');
+    if (hasUnboundActions(target.profile)) throw new Error('请先给待绑定的动作设置手柄输入。');
+    const result = await invoke<SaveResult>('save_profile', { entry: target });
     recordSave(result);
-    setDraft(current => current === draft ? structuredClone(result.entry) : current);
+    setDraft(current => current === target ? structuredClone(result.entry) : current);
     return result;
   }
 
   async function applyProfile() {
     if(measuringRef.current)throw new Error('请先结束或取消转角测量，再应用配置');
-    if (!draft || !canApply) return;
+    const target = draft;
+    if (!target || !canApply) return;
     let alreadyApplied = false;
+    let savedJson: string | null = null;
     if (dirty) {
       const result = await saveDraft();
       if (result.warning) return;
       alreadyApplied = result.applied;
+      savedJson = JSON.stringify(result.entry);
     }
-    await invoke('activate_profile', { id: draft.id, alreadyApplied });
+    await invoke('activate_profile', { id: target.id, alreadyApplied });
     setFailedApplyId(null);
-    await refresh();
+    const data = await refresh();
+    const fresh = data.profiles.find(item => item.id === target.id);
+    if (fresh && savedJson) {
+      setDraft(current => (current === target || JSON.stringify(current) === savedJson)
+        ? structuredClone(fresh) : current);
+    }
     notify(active ? '已应用当前配置' : '已选中，下次启动映射时就会用这份配置');
   }
 

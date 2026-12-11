@@ -15,22 +15,46 @@ use std::collections::HashSet;
 
 /// FlexInput calls speed_at for the thumb, then travel_at once after mixing.
 /// With rate compensation off, only the thumb may be corrected before the sum.
+/// `Native` keeps FlexInput's power/undeadzone response without its 1% startup
+/// cutoff or zero-speed undeadzone parking so slow gyro turns stay continuous.
 enum StickCarrier<'a> {
     CameraRates(&'a RightStickCurve),
     ThumbOnly(&'a RightStickCurve, f32),
+    Native { inner: f32, livezone: f32, unpower: f32 },
+}
+impl StickCarrier<'_> {
+    fn native(pad: &jsm::PadSettings) -> Option<Self> {
+        let o = &pad.out[1];
+        let livezone = 1. - o.undeadzone_outer - o.undeadzone_inner;
+        (livezone > 0.).then_some(Self::Native {
+            inner: o.undeadzone_inner,
+            livezone,
+            unpower: if o.unpower == 0. { 1. } else { o.unpower },
+        })
+    }
 }
 impl StickResponse for StickCarrier<'_> {
     fn speed_at(&self, travel: f32) -> f32 {
-        match self {
+        match *self {
             Self::CameraRates(curve) if curve.linearize_stick => travel,
             Self::CameraRates(curve) => curve.speed_at(travel),
             Self::ThumbOnly(curve, scale) => curve.travel_at(travel * scale),
+            Self::Native { inner, livezone, unpower } => {
+                ((travel - inner) / livezone).clamp(0., 1.).powf(unpower)
+            }
         }
     }
     fn travel_at(&self, speed: f32) -> f32 {
-        match self {
+        match *self {
             Self::CameraRates(curve) => curve.travel_at(speed),
             Self::ThumbOnly(..) => speed,
+            Self::Native { inner, livezone, unpower } => {
+                if speed <= 0. {
+                    0.
+                } else {
+                    inner + speed.min(1.).powf(1. / unpower) * livezone
+                }
+            }
         }
     }
 }
@@ -340,6 +364,10 @@ impl JsmAim {
         1. - self.settings.analog.left.outer_dz
     }
 
+    pub fn flick_engaged(&self) -> bool {
+        self.aim.flick_engaged(0)
+    }
+
     pub fn clear_gyro(&mut self) {
         self.motion.reset();
         self.gravity = Default::default();
@@ -518,7 +546,11 @@ impl JsmAim {
             flick_dest: jsm::Dest::Mouse,
             ..s.pad
         };
-        let response = s.right_stick_curve.as_ref().map(|curve| curve as &dyn StickResponse);
+        let carrier = s
+            .right_stick_curve
+            .as_ref()
+            .map(StickCarrier::CameraRates)
+            .or_else(|| StickCarrier::native(&pad));
         jsm::Pad::default()
             .tick_with_response(
                 &pad,
@@ -528,7 +560,7 @@ impl JsmAim {
                 Vec2::new(fraction * pad.calibration, 0.),
                 Vec2::ZERO,
                 None,
-                [None, response],
+                [None, carrier.as_ref().map(|curve| curve as &dyn StickResponse)],
             )
             .sticks[1]
             .map(|stick| stick.x)
@@ -613,7 +645,7 @@ impl JsmAim {
                 let scale = std::mem::replace(&mut pad.out[1].virtual_scale, 1.);
                 Some(StickCarrier::ThumbOnly(curve, scale))
             }
-            _ => None,
+            _ => StickCarrier::native(&pad),
         };
         self.right = self
             .pad

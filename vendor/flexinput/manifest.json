@@ -541,8 +541,9 @@
     {
       "path": "crates/hidmaestro/src/descriptor.rs",
       "upstreamSha256": "a883f4a116a19f9e85ac016d160104991bb82cfde16aba8449da1a618f966c85",
-      "vendoredSha256": "a883f4a116a19f9e85ac016d160104991bb82cfde16aba8449da1a618f966c85",
-      "modified": false,
+      "vendoredSha256": "56bde9cee6599e08ba9aba5b8b17659c0c1e10affa6cad1c2557670718204ae9",
+      "modified": true,
+      "patch": "Round normalized HID fields half-up ((v * span + min + 0.5).floor()) so 8-bit unsigned DS4/DualSense stick centers encode to 0x80 (128) instead of truncating 127.5 to 127, preventing upward camera drift during pure horizontal stick/Flick sweeps.",
       "upstreamGitBlob": "a2d1ee41e5a2353163cf5d87f29828bc1d6df7f3"
     },
     {

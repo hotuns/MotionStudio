@@ -232,6 +232,91 @@ fn gyro_and_thumb_compensation_are_independent_for_native_and_custom_responses()
 }
 
 #[test]
+fn slow_gyro_to_right_stick_stays_continuous_below_one_percent() {
+    // 1. Default linear right-stick path: 0.5% of full scale (1.8 °/s of 360 °/s)
+    // must not be gated to zero by FlexInput's 1% fallback threshold.
+    let mut p = profile();
+    gamepad(&mut p);
+    p.gyro.stick_full_scale_dps = 360.;
+    let mut e = Engine::new(p.clone()).unwrap();
+    for ms in [10, 20, 30] {
+        gyro(&mut e, ms, 0., 0., 0.);
+        e.advance_output(0.01, time(ms).host_ns);
+    }
+    assert_eq!(e.frame.pad.unwrap().right_x, 0);
+    for ms in [40, 50, 60] {
+        gyro(&mut e, ms, 0., 0., 1.8);
+        e.advance_output(0.01, time(ms).host_ns);
+    }
+    let x = e.frame.pad.unwrap().right_x as f32 / 32767.;
+    assert!((x - 0.005).abs() < 0.0005, "expected ~0.005, got {x}");
+    assert!((e.compensated_right_travel(0.005).unwrap() - 0.005).abs() < 1e-5);
+
+    // 2. Native anti-deadzone + exponent path: sub-1% post-unpower strength
+    // stays continuous above inner undeadzone while zero speed stays centered.
+    p.gyro.jsm_response.right_undeadzone_inner = 0.15;
+    p.gyro.jsm_response.right_undeadzone_outer = 0.1;
+    p.gyro.jsm_response.right_unpower = 2.;
+    let mut e = Engine::new(p.clone()).unwrap();
+    for ms in [10, 20, 30] {
+        gyro(&mut e, ms, 0., 0., 0.);
+        e.advance_output(0.01, time(ms).host_ns);
+    }
+    assert_eq!(e.frame.pad.unwrap().right_x, 0);
+    // 0.009 / 360 = 2.5e-5; sqrt(2.5e-5) = 0.005 < 0.01; 0.15 + 0.005 * 0.75 = 0.15375.
+    for ms in [40, 50, 60] {
+        gyro(&mut e, ms, 0., 0., 0.009);
+        e.advance_output(0.01, time(ms).host_ns);
+    }
+    let x = e.frame.pad.unwrap().right_x as f32 / 32767.;
+    assert!((x - 0.15375).abs() < 0.0005, "expected ~0.15375, got {x}");
+    assert!((e.compensated_right_travel(0.000025).unwrap() - 0.15375).abs() < 1e-5);
+
+    // 3. Disabling gyro game-curve compensation still stays continuous below 1%.
+    p.gyro.right_stick_curve = Some(motion_core::stick_response::RightStickCurve {
+        enabled: false,
+        linearize_gyro: false,
+        linearize_stick: false,
+        ..Default::default()
+    });
+    let mut e = Engine::new(p.clone()).unwrap();
+    for ms in [10, 20, 30] {
+        gyro(&mut e, ms, 0., 0., 1.8);
+        e.advance_output(0.01, time(ms).host_ns);
+    }
+    let x = e.frame.pad.unwrap().right_x as f32 / 32767.;
+    assert!((x - 0.005).abs() < 0.0005, "expected ~0.005, got {x}");
+
+    // 4. Invalid undeadzone band is still rejected on profile validation.
+    p.gyro.jsm_response.right_undeadzone_inner = 0.6;
+    p.gyro.jsm_response.right_undeadzone_outer = 0.5;
+    assert!(Engine::new(p).is_err());
+}
+
+#[test]
+fn flick_sweep_with_gyro_off_keeps_right_y_centered_and_suppresses_through_hysteresis() {
+    let mut p = profile();
+    gamepad(&mut p);
+    p.virtual_gamepad = GamepadTarget::DualShock4;
+    p.gyro.enabled = false;
+    p.gyro.motion.flick.enabled = true;
+    p.gyro.motion.flick.standalone = true;
+    p.gyro.motion.flick.deadzone = 0.9;
+    p.gyro.motion.flick.suppress = Suppress::Deadzone;
+    let mut e = Engine::new(p).unwrap();
+
+    // Push full up to engage flick, then sweep slightly inside the entry rim (0.85 >= 0.9 * 0.9).
+    axis(&mut e, 3, -i16::MAX);
+    e.advance_output(0.01, time(10).host_ns);
+    // Sweep right while holding radius ~0.85: flick stays engaged and raw Y must not leak.
+    axis(&mut e, 2, (0.3 * 32767.) as i16);
+    axis(&mut e, 3, -(0.8 * 32767.) as i16);
+    let pad = e.advance_output(0.01, time(20).host_ns).pad.unwrap();
+    assert!(pad.right_x > 0, "expected horizontal flick sweep, got {pad:?}");
+    assert_eq!(pad.right_y, 0, "flick sweep must not leak vertical stick input");
+}
+
+#[test]
 fn bezier_gain_on_timestamped_angular_aim_precedes_the_post_filter_and_base_sensitivity() {
     for with_script in [false,true] {
         let mut p = profile();

@@ -260,7 +260,7 @@ pub fn write_bits(buffer: &mut [u8], bit_offset: i32, bit_size: i32, value: i32)
 /// range and clamped. Port of the `WriteField` local in `BuildReportInto`.
 pub fn write_field(report: &mut [u8], id_offset: i32, field: &InputField, normalized: f64) {
     let span = (field.logical_max - field.logical_min) as f64;
-    let mut raw = (normalized * span + field.logical_min as f64) as i32;
+    let mut raw = (normalized * span + field.logical_min as f64 + 0.5).floor() as i32;
     raw = raw.clamp(field.logical_min, field.logical_max);
     write_bits(report, field.bit_offset + id_offset, field.bit_size, raw);
 }
@@ -319,7 +319,7 @@ mod tests {
         let r = parse_descriptor(MINI_DESC);
         let mut report = vec![0u8; r.byte_size()];
 
-        // X = full (1.0) → 255 at byte 0; Y = center (0.5) → 127 at byte 1.
+        // X = full (1.0) → 255 at byte 0; Y = center (0.5) → 128 (0x80) at byte 1.
         write_field(&mut report, 0, r.field(0x01, 0x30).unwrap(), 1.0);
         write_field(&mut report, 0, r.field(0x01, 0x31).unwrap(), 0.5);
         // Button 3 (bit 16+2 = 18) pressed.
@@ -327,7 +327,7 @@ mod tests {
         write_bits(&mut report, b3.bit_offset, b3.bit_size, 1);
 
         assert_eq!(report[0], 255);
-        assert_eq!(report[1], 127);
+        assert_eq!(report[1], 128);
         assert_eq!(report[2], 0b0000_0100); // button 3 → bit 2 of byte 2
     }
 }

@@ -1581,7 +1581,9 @@ impl Engine {
             && match f.suppress {
                 Suppress::Full => true,
                 Suppress::Deadzone => {
-                    f.enabled && self.stick_value_radial(f.stick).length() >= self.jsm.flick_threshold()
+                    let threshold = self.jsm.flick_threshold()
+                        * if self.jsm.flick_engaged() { 0.9 } else { 1.0 };
+                    f.enabled && self.stick_value_radial(f.stick).length() >= threshold
                 }
                 Suppress::Off => false,
             })

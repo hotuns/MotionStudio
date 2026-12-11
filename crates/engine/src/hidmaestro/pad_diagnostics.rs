@@ -112,12 +112,12 @@ impl PadDiagnostics {
             if self.samples.len() == 128 {
                 self.samples.pop_front();
             }
-            // The original DS4 encoder emits [127, 127] at rest. Preserve the
+            // DS4 neutral sticks sit at [128, 128] (0x80). Preserve the
             // last deflected samples instead of replacing them with menu idle.
             // This says nothing about a game's deadzone or actual camera motion.
             if sample
                 .ds4_right_stick
-                .is_some_and(|axes| axes != [127, 127])
+                .is_some_and(|axes| axes != [128, 128])
             {
                 if self.last_motion.len() == 128 {
                     self.last_motion.pop_front();
