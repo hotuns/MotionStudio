@@ -83,7 +83,7 @@
   position: absolute;
   inset-block-start: calc(100% + 6px);
   inset-inline-start: 0;
-  z-index: 40;
+  z-index: 60;
   width: min(360px, calc(100vw - 24px));
   display: grid;
   gap: 8px;
@@ -252,7 +252,7 @@
   position: absolute;
   inset-block-start: calc(100% + 6px);
   inset-inline-end: 0;
-  z-index: 40;
+  z-index: 60;
   min-width: 168px;
   display: grid;
   gap: 2px;
