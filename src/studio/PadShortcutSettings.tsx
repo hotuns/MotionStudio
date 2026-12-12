@@ -24,7 +24,6 @@ export function validatePadShortcut(input: string) {
       parts.some((part, i) => !inputs.includes(part) || parts.slice(0, i).some(other => inputConflict(part, other)))) {
     return '请选择 1–4 个有效且不冲突的手柄输入。';
   }
-  if (parts.includes('back') && parts.includes('start')) return 'View + Menu 已用于进入手柄界面操作，请选择其他组合。';
   return null;
 }
 
@@ -184,6 +183,6 @@ export function PadShortcutSettings({input, status, busy, onChange, onPrepare, o
       <br/>录入期间暂停游戏输出，手柄保持连接。Esc 取消，录入后点击保存。
     </p>}
     {error && <p className={styles.error} role="alert">{error}</p>}
-    <p className={styles.hint}>摇杆内外圈使用当前运行配置基础层的死区和外圈设置。View + Menu 保留用于操作界面。</p>
+    <p className={styles.hint}>摇杆内外圈使用当前运行配置基础层的死区和外圈设置。</p>
   </section>;
 }

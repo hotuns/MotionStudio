@@ -35,7 +35,10 @@ const navGroups: {heading?:string; pages:StudioPage[]}[] = [
 ];
 
 type Command = { label: string; icon: StudioIconName; run: () => void; disabled?: boolean; keywords?: string; context?: string };
+import {actionIds, studioKeyId, windowKey, type StudioKeys} from '../studio-keys';
+import {shortcutLabel} from '../shortcuts';
 type Props = {
+  studioKeys: StudioKeys;
   support: { isOpen: boolean; show: () => void; close: () => void };
   page: StudioPage;
   gameTab: GameTab;
@@ -130,15 +133,17 @@ export function StudioShell(props: Props) {
   };
   useEffect(() => {
     const keyDown = (event: KeyboardEvent) => {
-      if (latest.current.capturing || event.defaultPrevented || event.repeat || event.altKey ||
-          !(event.ctrlKey || event.metaKey) || document.querySelector('dialog[open]')) return;
-      if (event.key.toLowerCase() === 'k') {
+      if (latest.current.capturing || event.defaultPrevented || event.repeat || document.querySelector('dialog[open]')) return;
+      const key = windowKey(event).shortcut;
+      if (!key) return;
+      const action = actionIds.find(id => studioKeyId(latest.current.studioKeys[id]) === studioKeyId(key));
+      if (action === 'search') {
         event.preventDefault();
         openSearch();
-      } else if (event.key.toLowerCase() === 's') {
+      } else if (action === 'save') {
         event.preventDefault();
         latest.current.onSave();
-      } else if (event.key === 'Enter' && latest.current.canApply) {
+      } else if (action === 'apply' && latest.current.canApply) {
         event.preventDefault();
         latest.current.onApply();
       }
@@ -156,7 +161,7 @@ export function StudioShell(props: Props) {
     { label: '软件更新', icon: 'settings', run: openUpdates },
     { label: '打开配置文件夹', icon: 'folder', run: props.onOpenFolder },
     { label: '快速上手', icon: 'help', run: props.onGuide },
-    { label: '帮助与快捷键', icon: 'help', run: props.onHelp },
+    { label: '快捷键', icon: 'help', run: props.onHelp },
   ];
   const allCommands: Command[] = searchOpen ? [
     ...navGroups.flatMap(group=>group.pages.map(page=>{
@@ -205,14 +210,14 @@ export function StudioShell(props: Props) {
         </nav>
         <div className={styles.sidebarBottom}>
           <div className={styles.utilityActions}>
-            <button type="button" title={t('搜索设置和操作') + ' · Ctrl K'} aria-haspopup="dialog" onClick={openSearch}>
+            <button type="button" title={t('搜索设置和操作') + ' · ' + shortcutLabel(props.studioKeys.search)} aria-haspopup="dialog" onClick={openSearch}>
               <StudioIcon name="search" size={16}/>全局搜索
             </button>
             <button type="button" aria-haspopup="dialog" onClick={props.onGuide}>
               <StudioIcon name="play" size={16}/>快速上手
             </button>
-            <button type="button" title={t('帮助与快捷键')} aria-haspopup="dialog" onClick={props.onHelp}>
-              <StudioIcon name="help" size={16}/>帮助中心
+            <button type="button" title={t('快捷键')} aria-haspopup="dialog" onClick={props.onHelp}>
+              <StudioIcon name="help" size={16}/>快捷键
             </button>
             <button type="button" className={styles.supportButton} aria-haspopup="dialog" onClick={props.support.show}>
               <StudioIcon name="heart" size={16} />支持开发
@@ -317,13 +322,13 @@ export function StudioShell(props: Props) {
                   disabled={(!props.canApply && !props.canSave) || outputBlocked}
                   onClick={props.canApply ? props.onApply : props.onSave}
                 >
-                  {props.outputOn ? '保存并应用' : '保存配置'}<kbd>Ctrl S</kbd>
+                  {props.outputOn ? '保存并应用' : '保存配置'}<kbd>{shortcutLabel(props.studioKeys.save)}</kbd>
                 </button>
               ) : (
                 <>
-                  {props.dirty && <button type="button" className="secondary-btn" disabled={!props.canSave || outputBlocked} onClick={props.onSave}>仅保存<kbd>Ctrl S</kbd></button>}
+                  {props.dirty && <button type="button" className="secondary-btn" disabled={!props.canSave || outputBlocked} onClick={props.onSave}>仅保存<kbd>{shortcutLabel(props.studioKeys.save)}</kbd></button>}
                   <button type="button" className="primary-btn" disabled={!props.canApply || outputBlocked} onClick={props.onApply}>
-                    {props.dirty ? '保存并切换应用' : '切换并应用'}<kbd>Ctrl ↵</kbd>
+                    {props.dirty ? '保存并切换应用' : '切换并应用'}<kbd>{shortcutLabel(props.studioKeys.apply)}</kbd>
                   </button>
                 </>
               )}

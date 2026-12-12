@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import type {NavCommand,Status} from '../types';
+import {buttonNames,inputLabel,type UiBindings,type NavCommand,type Status} from '../types';
 import {Dialog} from './Controls';
 import {OptionDialog} from './OptionPicker';
 import {useControllerLayout} from './ControllerLayoutPicker';
@@ -12,17 +12,18 @@ const directions=['up','down','left','right'];
 type Edit={element:HTMLInputElement;original:string};
 type Keyboard={element:HTMLInputElement|HTMLTextAreaElement;value:string;title:string};
 type Choice={element:HTMLSelectElement;options:{value:string;label:string;disabled:boolean}[];original:string;title:string};
-export function GamepadNavigation({active,status,foreground,blocked,onSave,onPlay,onDisable,onGameTab,canPlay,canSave}:{active:boolean;status?:Status;foreground:boolean;blocked:boolean;onSave:()=>void;onPlay:()=>void;onDisable:()=>void;onGameTab:(tab:'actions'|'gameActions')=>void;canPlay:boolean;canSave:boolean}) {
+export function GamepadNavigation({bindings,active,status,foreground,blocked,onSave,onPlay,onDisable,onGameTab,canPlay,canSave}:{bindings:UiBindings;active:boolean;status?:Status;foreground:boolean;blocked:boolean;onSave:()=>void;onPlay:()=>void;onDisable:()=>void;onGameTab:(tab:'actions'|'gameActions')=>void;canPlay:boolean;canSave:boolean}) {
   const [hint,setHint]=useState(''),[edit,setEdit]=useState<Edit|null>(null),[keyboard,setKeyboard]=useState<Keyboard|null>(null),[choice,setChoice]=useState<Choice|null>(null),[quick,setQuick]=useState(false),[caps,setCaps]=useState(false);
   const enabled=active&&!!status?.device&&foreground;
   const [cursorMode,setCursorMode]=useState(()=>localStorage.getItem('motion-studio-ui-cursor')!=='off');
   const pointing=cursorMode&&enabled&&!blocked&&!edit;
   const cursor=useGamepadCursor(pointing);
-  const cursorMoving=pointing&&Math.hypot(status?.axes[0]??0,status?.axes[1]??0)>0.18;
+  const moveAxis=bindings.swap_sticks?2:0;
+  const cursorMoving=pointing&&Math.hypot(status?.axes[moveAxis]??0,status?.axes[moveAxis+1]??0)>0.18;
   const ps=useControllerLayout(status?.device)==='ps';
   const [inGamePanel,setInGamePanel]=useState(false);
   const [dialogHint,setDialogHint]=useState<HTMLElement|null>(null);
-  const axis=status?.axes[3]??0;
+  const axis=status?.axes[bindings.swap_sticks?1:3]??0;
   const scrollAxis=!edit&&!keyboard&&!choice&&Math.abs(axis)>0.35 ? axis : 0;
   const scrolling=scrollAxis!==0;
   const live={status,blocked,enabled,onSave,onPlay,onDisable,canPlay,canSave,scrollAxis,cursorMoving,cursor,pointing};
@@ -82,7 +83,7 @@ export function GamepadNavigation({active,status,foreground,blocked,onSave,onPla
     if(!latest.current.enabled||latest.current.blocked)return;
     const root=dom.scope();let element=document.activeElement;
     if(directions.includes(command)){
-      if(pointing && !latest.current.status?.buttons[11+directions.indexOf(command)])return;
+      if(pointing && !latest.current.status?.buttons[bindings.buttons[8+directions.indexOf(command)]])return;
       if(edit&&edit.element.isConnected){
         const el=edit.element,step=Number(el.step)||1,min=el.min===''?-Infinity:Number(el.min),max=el.max===''?Infinity:Number(el.max),sign=command==='left'||command==='down'?-1:1;
         const value=Math.min(max,Math.max(min,(Number(el.value)||0)+step*sign*(command==='up'||command==='down'?10:1)));
@@ -100,6 +101,11 @@ export function GamepadNavigation({active,status,foreground,blocked,onSave,onPla
     if(command==='previous_zone'||command==='next_zone'){
       setEdit(null);
       const delta=command==='previous_zone'?-1:1;
+      if(root instanceof HTMLDialogElement){
+        const tabs=Array.from(root.querySelectorAll<HTMLButtonElement>('[data-pad-tabs] [role="tab"]:not(:disabled)'));
+        const index=tabs.findIndex(tab=>tab.getAttribute('aria-selected')==='true');
+        if(index>=0){const next=tabs[(index+delta+tabs.length)%tabs.length];dom.focus(next);next.click();return;}
+      }
       if(!(root instanceof HTMLDialogElement)&&element?.closest('[data-pad-zone="game-tabs"],[data-pad-zone="game-panel"]')){
         const tabs=Array.from(root.querySelectorAll<HTMLButtonElement>('[data-pad-zone="game-tabs"] button:not(:disabled)'));
         const index=tabs.findIndex(tab=>tab.getAttribute('aria-current')==='page');
@@ -152,7 +158,7 @@ export function GamepadNavigation({active,status,foreground,blocked,onSave,onPla
       if(!state.enabled||state.blocked){lastFrame.current=0;return;}
       if(lastFrame.current&&now-lastFrame.current>250){pending.current=[];repeat.current=null;baseline.current=state.status?.navigation_serial??0;}
       const dt=lastFrame.current?Math.min((now-lastFrame.current)/1000,0.05):0;lastFrame.current=now;
-      if(state.cursorMoving)state.cursor.move(state.status?.axes[0]??0,state.status?.axes[1]??0,dt);
+      if(state.cursorMoving)state.cursor.move(state.status?.axes[moveAxis]??0,state.status?.axes[moveAxis+1]??0,dt);
       const command=pending.current.shift();
       if(command){action.current(command);repeat.current=directions.includes(command)?{command,next:now+360}:null;}
       const held=state.status?.navigation_held??[];
@@ -167,23 +173,24 @@ export function GamepadNavigation({active,status,foreground,blocked,onSave,onPla
       else lastFrame.current=0;
     };
     animationFrame.current=requestAnimationFrame(tick);
-  },[enabled,blocked,status?.navigation_serial,scrolling,cursorMoving]);
+  },[enabled,blocked,status?.navigation_serial,scrolling,cursorMoving,moveAxis]);
   useEffect(()=>()=>{if(animationFrame.current!==null)cancelAnimationFrame(animationFrame.current);animationFrame.current=null;lastFrame.current=0;},[]);
   const closeKeyboard=()=>{if(keyboard)restore(keyboard.element);setKeyboard(null);};
   const closeChoice=()=>{if(choice)restore(choice.element);setChoice(null);};
   const append=(text:string)=>setKeyboard(current=>{if(!current)return current;const value=current.value+text;return current.element.maxLength>=0&&value.length>current.element.maxLength?current:{...current,value};});
   const inDialog=!!dialogHint?.isConnected;
   const prompt=(key:string,label:string,face=false)=><span className={styles.prompt}><kbd data-face={face}>{key}</kbd>{label}</span>;
+  const keyLabel=(i:number, fallback:string)=>bindings.buttons[i] === [0,1,2,3,4,6,9,10][i] ? fallback : inputLabel(buttonNames[bindings.buttons[i]]);
   const legend=<div className={styles.hint} aria-label="手柄操作提示">
     <strong className={styles.mode}><StudioIcon name="games" size={17}/>手柄模式</strong>
     {blocked?<span>正在录入或处理操作</span>:<>
-      {prompt(edit?'↔ / ↕':pointing?'LS':'✥',edit?'微调 / 快调':pointing?'移动光标':'移动焦点')}
-      {prompt(ps?'×':'A',edit?'完成调整':'确认',true)}
-      {prompt(ps?'○':'B',edit?'撤销调整':'返回',true)}
-      {prompt(ps?'L1 / R1':'LB / RB',inGamePanel&&!inDialog?'切换标签':'切区域')}
-      {!edit&&!keyboard&&!choice&&prompt('RS','滚动')}
-      {!inDialog&&canSave&&prompt(ps?'△':'Y','保存',true)}
-      {!inDialog&&prompt(ps?'Options':'Menu','快捷操作')}
+      {prompt(edit?'↔ / ↕':pointing?(bindings.swap_sticks?'RS':'LS'):'✥',edit?'微调 / 快调':pointing?'移动光标':'移动焦点')}
+      {prompt(keyLabel(0,ps?'×':'A'),edit?'完成调整':'确认',true)}
+      {prompt(keyLabel(1,ps?'○':'B'),edit?'撤销调整':'返回',true)}
+      {prompt(keyLabel(6,ps?'L1':'LB')+' / '+keyLabel(7,ps?'R1':'RB'),inGamePanel&&!inDialog?'切换标签':'切区域')}
+      {!edit&&!keyboard&&!choice&&prompt(bindings.swap_sticks?'LS':'RS','滚动')}
+      {!inDialog&&canSave&&prompt(keyLabel(3,ps?'△':'Y'),'保存',true)}
+      {!inDialog&&prompt(keyLabel(5,ps?'Options':'Menu'),'快捷操作')}
     </>}
     {!blocked&&!pointing&&hint&&<span className={styles.focusLabel} translate="no">{hint}</span>}
   </div>;
@@ -215,7 +222,7 @@ export function GamepadNavigation({active,status,foreground,blocked,onSave,onPla
           document.querySelector<HTMLButtonElement>('[data-profile-picker] button[aria-haspopup="dialog"]')?.click();
         }}>切换当前配置</button>
         <button type="button" className="secondary-btn" onClick={()=>{setQuick(false);onDisable();}}>停用手柄界面操作</button>
-      </div><p>继续游戏后会自动退出手柄操控界面。想切回来调设置时，切回本窗口并同时按 View + Menu 即可。</p>
+      </div><p>{bindings.gesture.map(i=>inputLabel(buttonNames[i])).join(' + ')} · 暂停映射并进入手柄操控，或取消录入</p>
     </Dialog>,document.body)}
   </>;
 }

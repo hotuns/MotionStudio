@@ -248,6 +248,7 @@ export function ActionMappings({
           {uiMode === 'pro' && <MappingStatusPanel status={status} profileId={profileId} />}
           <SimpleMappingView
             profile={overview.profile}
+            baseProfile={overviewBase}
             layerId={layerId}
             layerName={overview.layer?.name}
             entries={overview.entries}
@@ -259,6 +260,9 @@ export function ActionMappings({
             capture={capture}
             uiMode={uiMode}
             onUiMode={onUiMode}
+            onUpdate={onUpdate}
+            onEditBase={onEditBase}
+            onOverviewSetting={onOverviewSetting}
             onFillGamepad={fillGamepad}
             onOpen={openOverviewEntry}
             onAdd={addAction}
@@ -319,6 +323,7 @@ export function ActionMappings({
           profile={profile}
           baseProfile={overviewBase}
           layerId={layerId}
+          layerName={overview.layer?.name}
           device={device}
           blocked={blocked}
           canAdd={canAdd}

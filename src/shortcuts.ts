@@ -34,7 +34,7 @@ export function shortcutLabel(shortcut: Shortcut | null = defaultShortcut()) {
 
 export const shortcutModifier = (key: string) => byName.get(key)?.modifier ?? 0;
 
-export function shortcutFromEvent(event: KeyboardEvent): {shortcut?: Shortcut; error?: string} {
+export function shortcutFromEvent(event: KeyboardEvent, studio = false): {shortcut?: Shortcut; error?: string} {
   if (event.metaKey || event.key === 'Meta') return {error:'请选择不含 Windows 键的组合键。'};
   if (event.key === 'F12' || event.code === 'F12') return {error:'F12 保留用于紧急停止，请选择其他按键。'};
   if (event.isComposing) return {error:'请先结束输入法输入，再录入快捷键。'};
@@ -45,7 +45,7 @@ export function shortcutFromEvent(event: KeyboardEvent): {shortcut?: Shortcut; e
   const ctrl = event.ctrlKey && !(modifier & 0x11);
   const alt = event.altKey && !(modifier & 0x44);
   const shift = event.shiftKey && !(modifier & 0x22);
-  if (ctrl && !alt && ['S', 'K', 'ENTER'].includes(key)) return {error:'此组合已用于保存、搜索或应用配置，请选择其他组合。'};
+  if (!studio && ctrl && !alt && ['S', 'K', 'ENTER'].includes(key)) return {error:'此组合已用于保存、搜索或应用配置，请选择其他组合。'};
   if ((alt && !ctrl && ['F4', 'TAB'].includes(key)) || (ctrl && alt && key === 'DELETE')) return {error:'此组合已由 Windows 使用，请选择其他快捷键。'};
   return {shortcut:{key, ctrl, alt, shift}};
 }

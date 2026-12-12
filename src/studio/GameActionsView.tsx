@@ -12,8 +12,12 @@ import {
   type GamepadBinding,
   type Profile,
 } from '../types';
+import padLayout from '../virtual-gamepad-layout.json';
+import {ActionMapShareDialog} from './ActionMapShareDialog';
 import {actionTemplates, type PresetAction} from './action-templates';
-import {triggerNames} from './BindingFields';
+import {padChoices} from './binding-choices';
+import {inputConflict, triggerNames} from './BindingFields';
+import {CommandGearDrawer} from './CommandGearDrawer';
 import {useControllerLayout} from './ControllerLayoutPicker';
 import {controllerInputLabel} from './controller-layout';
 import {physicalControl} from './controller-mapping-overview';
@@ -22,14 +26,42 @@ import {
   gamepadControlLabel,
   virtualGamepadControls,
 } from './GamepadBindingEditor';
+import {
+  applyCameraSelection,
+  applyOutputToCommand,
+  autoActionName,
+  isAutoNamed,
+  patchCommand,
+  type CameraSelection,
+  type CommandRef,
+} from './mapping-commands';
+import {OptionPicker} from './OptionPicker';
+import {OutputPickerDialog} from './OutputPickerDialog';
 import {PadInputCaptureContext} from './PadInputPicker';
+import {StudioIcon} from './StudioIcon';
 import type {Capture, CaptureKind} from './ActionMappings';
 import styles from './GameActionsView.module.css';
+import cmdStyles from './ControlCommandList.module.css';
+
+type PickerState =
+  | {kind: 'quick'}
+  | {
+      kind: 'row';
+      ref: CommandRef;
+      title: string;
+      input: string;
+      currentOutput: string;
+      currentCycle: boolean;
+      currentRepeatMs: number | null;
+      currentAnalog: boolean;
+      mode: 'replace' | 'add_sub';
+    };
 
 type Props = {
   profile: Profile;
   baseProfile: Profile;
   layerId: string;
+  layerName?: string;
   device?: Device | null;
   blocked: boolean;
   canAdd: boolean;
@@ -53,6 +85,7 @@ export function GameActionsView({
   profile,
   baseProfile,
   layerId,
+  layerName,
   device,
   blocked,
   canAdd,
@@ -68,8 +101,6 @@ export function GameActionsView({
   onFillGamepad,
   onOpenController,
   onUpdate,
-  onEdit,
-  onEditGamepad,
 }: Props) {
   const layout = useControllerLayout(device);
   const split = (device?.touchpads ?? 0) >= 2;
@@ -82,36 +113,19 @@ export function GameActionsView({
   const [templateTab, setTemplateTab] = useState(actionTemplates[0].id);
   const [draftName, setDraftName] = useState('');
   const [draftOutput, setDraftOutput] = useState('');
+  const [draftCycle, setDraftCycle] = useState(false);
+  const [draftRepeatMs, setDraftRepeatMs] = useState<number | null>(null);
   const [draftInput, setDraftInput] = useState('');
-  const [capturingOutputTarget, setCapturingOutputTarget] = useState<'quick' | number | null>(null);
+  const [capturingOutputTarget, setCapturingOutputTarget] = useState<'quick' | string | null>(null);
   const [renamingIndex, setRenamingIndex] = useState<number | null>(null);
   const [renameText, setRenameText] = useState('');
   const [removing, setRemoving] = useState<string | null>(null);
   const [swappingIndex, setSwappingIndex] = useState<number | null>(null);
   const [confirmResetInputs, setConfirmResetInputs] = useState(false);
-  const [openOutputMenu, setOpenOutputMenu] = useState<'quick' | number | null>(null);
-  const popoverHostRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (openOutputMenu === null) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (popoverHostRef.current && !popoverHostRef.current.contains(event.target as Node)) {
-        setOpenOutputMenu(null);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        setOpenOutputMenu(null);
-      }
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [openOutputMenu]);
+  const [expandedRow, setExpandedRow] = useState<string | null>(null);
+  const [chordEditRow, setChordEditRow] = useState<string | null>(null);
+  const [picker, setPicker] = useState<PickerState | null>(null);
+  const [sharingImage, setSharingImage] = useState(false);
 
   useEffect(() => {
     if (!capture) setCapturingOutputTarget(null);
@@ -120,19 +134,22 @@ export function GameActionsView({
   const virtual = profile.virtual_gamepad !== 'none';
   const gamepadOutputs = virtualGamepadControls(profile.virtual_gamepad);
   const padButtonOutputs = gamepadOutputs.filter(control => control !== 'left_stick' && control !== 'right_stick');
-  const gamepadBindings: GamepadBinding[] = profile.gamepad_bindings ?? gamepadOutputs.map(output => ({input: output, output}));
+  const gamepadBindings: GamepadBinding[] =
+    profile.gamepad_bindings ?? gamepadOutputs.map(output => ({input: output, output}));
   const recordingQuickPad = padCapture?.recording?.controlId === quickPadId;
   const recordingQuickKey = capturingOutputTarget === 'quick' && capture?.kind === 'key' && capture.index === null;
-  const recordingRowOutputIndex = typeof capturingOutputTarget === 'number' && capture?.kind === 'key' && capture.index === null ? capturingOutputTarget : null;
+  const recordingRowKey =
+    capturingOutputTarget && capturingOutputTarget !== 'quick' && capture?.kind === 'key' && capture.index === null
+      ? capturingOutputTarget
+      : null;
   const canListenPadOutput = virtual && padButtonOutputs.length > 0 && !!padCapture?.available;
-  const locked = blocked || !!capture || !!padCapture?.recording;
+  const locked = blocked || (!!capture && !picker) || !!padCapture?.recording;
 
   const inputLabel = (parts: string[]) => parts.map(part => controllerInputLabel(part, layout, split)).join(' + ');
   const touches = (part: string) => physicalControl(part) === 'touchpad' || (split && part === 'misc2');
   const search = query.trim().toLowerCase();
   const matches = (...values: string[]) => !search || values.some(value => value.toLowerCase().includes(search));
 
-  // Split profile actions into unassigned (pending controller button) and bound.
   const actionEntries = profile.actions
     .map((value, index) => ({value, index}))
     .filter(({value}) => {
@@ -147,7 +164,6 @@ export function GameActionsView({
   const unassignedActions = actionEntries.filter(item => !item.value.input.trim());
   const boundActions = actionEntries.filter(item => !!item.value.input.trim());
 
-  // Custom virtual gamepad bindings (skip default 1:1 passthrough so they don't clutter Game Actions).
   const customGamepadRows = virtual
     ? gamepadBindings
         .map((value, index) => ({value, index}))
@@ -168,10 +184,15 @@ export function GameActionsView({
         })
     : [];
 
+  const occupiedAnalogOutputs = (excludePadIndex?: number) =>
+    gamepadBindings
+      .filter((b, i) => i !== excludePadIndex && (padLayout.sticks.includes(b.output) || isAnalogGamepadBinding(b)))
+      .map(b => b.output);
+
   function submitQuickAdd() {
     if (locked || !canAdd) return;
     const output = draftOutput.trim();
-    const name = draftName.trim() || (output ? actionOutputLabel(output, profile.virtual_gamepad, profile.layers) : '');
+    const name = draftName.trim() || (output ? autoActionName(output, profile.virtual_gamepad, profile.layers, draftCycle) : '');
     if (!name || !output) return;
     onUpdate(draft => {
       draft.actions.push({
@@ -180,31 +201,19 @@ export function GameActionsView({
         output,
         trigger: 'down',
         threshold: 0.5,
+        cycle: draftCycle || undefined,
+        repeat_ms: draftRepeatMs,
       });
     });
     setDraftName('');
     setDraftOutput('');
+    setDraftCycle(false);
+    setDraftRepeatMs(null);
     setDraftInput('');
     nameInputRef.current?.focus();
   }
 
-  function setRowOutput(index: number, output: string) {
-    if (!output) return;
-    onUpdate(draft => {
-      const action = draft.actions[index];
-      if (!action) return;
-      action.output = output;
-      if (output.startsWith('pad:')) {
-        action.cycle = false;
-        action.repeat_ms = null;
-      } else if (!chordParts(output).some(v => v.startsWith('wheel:'))) {
-        action.repeat_ms = null;
-      }
-    });
-  }
-
   function startQuickOutputCapture() {
-    setOpenOutputMenu(null);
     if (recordingQuickKey) {
       setCapturingOutputTarget(null);
       onCancelCapture();
@@ -215,33 +224,30 @@ export function GameActionsView({
     onCaptureOutput(
       output => {
         setDraftOutput(output);
+        setDraftCycle(false);
         setCapturingOutputTarget(null);
       },
       virtual && padButtonOutputs.length ? padButtonOutputs : undefined,
     );
   }
 
-  function startRowOutputCapture(index: number) {
-    setOpenOutputMenu(null);
-    if (recordingRowOutputIndex === index) {
+  function startRowOutputCapture(rowKey: string, ref: CommandRef) {
+    if (recordingRowKey === rowKey) {
       setCapturingOutputTarget(null);
       onCancelCapture();
       return;
     }
     if (locked) return;
-    setCapturingOutputTarget(index);
+    setCapturingOutputTarget(rowKey);
     onCaptureOutput(
       output => {
-        setRowOutput(index, output);
+        onUpdate(draft => {
+          applyOutputToCommand(draft, ref, output);
+        });
         setCapturingOutputTarget(null);
       },
       virtual && padButtonOutputs.length ? padButtonOutputs : undefined,
     );
-  }
-
-  function setRowPadOutput(index: number, pin: string) {
-    if (!pin) return;
-    setRowOutput(index, 'pad:' + pin);
   }
 
   function startQuickPadCapture() {
@@ -255,6 +261,21 @@ export function GameActionsView({
       controlId: quickPadId,
       allowedInputs: inputs,
       onGamepadInput: input => setDraftInput(input),
+    });
+  }
+
+  function startGamepadRowInputCapture(index: number) {
+    if (!padCapture || !padCapture.available || locked) return;
+    const binding = gamepadBindings[index];
+    if (!binding || padLayout.sticks.includes(binding.output)) return;
+    padCapture.start({
+      controlId: 'gamepad-row:' + index,
+      allowedInputs: inputs,
+      onGamepadInput: nextInput => {
+        onUpdate(draft => {
+          patchCommand(draft, {kind: 'gamepad', index}, {input: nextInput});
+        });
+      },
     });
   }
 
@@ -293,9 +314,9 @@ export function GameActionsView({
 
   function commitRename(index: number) {
     const next = renameText.trim();
-    if (next && profile.actions[index] && profile.actions[index].name !== next) {
+    if (profile.actions[index]) {
       onUpdate(draft => {
-        if (draft.actions[index]) draft.actions[index].name = next;
+        patchCommand(draft, {kind: 'action', index}, {name: next});
       });
     }
     setRenamingIndex(null);
@@ -334,222 +355,346 @@ export function GameActionsView({
     setConfirmResetInputs(false);
   }
 
-  const liveOutputPreview = capture?.kind === 'key' && capture.preview?.length
-    ? actionOutputLabel(capture.preview.join('+'), profile.virtual_gamepad, profile.layers)
-    : '';
-  const quickPadPreview = recordingQuickPad && padCapture?.recording?.preview?.length
-    ? inputLabel(padCapture.recording.preview)
-    : '';
-
-  function renderOutputPopover(currentOutput: string, onPickPad: (pin: string) => void) {
-    const currentPad = currentOutput.startsWith('pad:') && !currentOutput.includes('+') ? currentOutput.slice(4) : '';
-    return (
-      <div className={styles.outputPopover} role="dialog" aria-label="选择虚拟手柄按键">
-        <div className={styles.popoverLabel}>手动选择虚拟手柄按键</div>
-        <div className={styles.popoverPadGrid}>
-          {padButtonOutputs.map(control => (
-            <button
-              key={control}
-              type="button"
-              className={styles.popoverPadChip}
-              aria-pressed={currentPad === control}
-              onClick={() => {
-                onPickPad(control);
-                setOpenOutputMenu(null);
-              }}
-            >
-              {gamepadControlLabel(control, profile.virtual_gamepad)}
-            </button>
-          ))}
-        </div>
-      </div>
-    );
-  }
+  const liveOutputPreview =
+    capture?.kind === 'key' && capture.preview?.length
+      ? actionOutputLabel(capture.preview.join('+'), profile.virtual_gamepad, profile.layers)
+      : '';
+  const quickPadPreview =
+    recordingQuickPad && padCapture?.recording?.preview?.length
+      ? inputLabel(padCapture.recording.preview)
+      : '';
 
   function renderActionRow({value, index}: {value: Action; index: number}) {
     const parts = chordParts(value.input);
     const inText = parts.length ? inputLabel(parts) : '';
+    const outputParts = chordParts(value.output);
     const outText = actionOutputLabel(value.output, profile.virtual_gamepad, profile.layers, value.cycle);
     const trigger = value.trigger ?? 'down';
     const usedBy = layerId ? '' : actionUsers(baseProfile, value).map(item => item.name).join(' / ');
     const isRenaming = renamingIndex === index;
     const isSwapping = swappingAction?.index === index;
     const rowKey = 'binding:' + index;
+    const ref: CommandRef = {kind: 'action', index};
+    const expanded = expandedRow === rowKey;
+    const isChord = parts.length > 1;
+    const editingChord = chordEditRow === rowKey || isChord;
+    const recordingThisRow = recordingRowKey === rowKey;
+    const blockedChordInputs = inputs.filter(
+      candidate => parts.includes(candidate) || parts.some(part => inputConflict(part, candidate)),
+    );
+    const customName = !isAutoNamed(value, profile.virtual_gamepad, profile.layers) ? value.name.trim() : '';
 
     return (
       <div
         key={rowKey}
-        className={styles.actionRow}
-        data-unassigned={!inText || undefined}
+        className={styles.rowCard}
+        data-expanded={expanded || undefined}
         data-swapping={isSwapping || undefined}
       >
-        <div className={styles.nameCell}>
-          {isRenaming ? (
-            <input
-              autoFocus
-              className={styles.renameInput}
-              aria-label="修改动作名称"
-              value={renameText}
-              onChange={e => setRenameText(e.currentTarget.value)}
-              onBlur={() => commitRename(index)}
-              onKeyDown={e => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  commitRename(index);
-                } else if (e.key === 'Escape') {
-                  e.preventDefault();
-                  setRenamingIndex(null);
-                }
-              }}
-            />
-          ) : (
-            <button
-              type="button"
-              className={styles.nameBtn}
-              translate="no"
-              title={t('点击修改动作名称')}
-              disabled={locked}
-              onClick={() => {
-                setRenamingIndex(index);
-                setRenameText(value.name);
-              }}
-            >
-              {value.name}
-            </button>
-          )}
-          <div className={styles.badges}>
-            {value.turbo_ms != null && <span className={styles.badge}>连发</span>}
-            {value.toggle && <span className={styles.badge}>输出保持</span>}
-            {value.allow_simultaneous && <span className={styles.badge}>叠加生效</span>}
-            {usedBy && <span className={styles.badge}>{t('触发层 · {0}').replace('{0}', usedBy)}</span>}
-          </div>
-          {usedBy && removing === rowKey && (
-            <small className={styles.warnText} role="status">
-              {t('请先在管理配置层中更换「{0}」的触发条件。').replace('{0}', usedBy)}
-            </small>
-          )}
-        </div>
-
-        <div className={styles.keyCell} ref={openOutputMenu === index ? popoverHostRef : undefined}>
-          {(() => {
-            const recordingThisRow = recordingRowOutputIndex === index;
-            const hasPadChoices = virtual && padButtonOutputs.length > 0;
-            const menuOpen = openOutputMenu === index;
-            return (
-              <div className={styles.outputAnchor}>
-                <button
-                  type="button"
-                  className={styles.keyPill}
-                  data-cancel-capture
-                  aria-pressed={recordingThisRow || undefined}
-                  disabled={!recordingThisRow && locked}
-                  aria-label={'录入输出 ' + value.name}
-                  title={canListenPadOutput ? t('点击直接按键盘、鼠标或手柄键录入') : t('点击录入键盘 / 鼠标输出')}
-                  onClick={() => startRowOutputCapture(index)}
-                >
-                  <kbd>
-                    {recordingThisRow
-                      ? liveOutputPreview || (canListenPadOutput ? t('请按键盘 / 鼠标 / 手柄键…') : t('请按键盘或鼠标…'))
-                      : outText || t('未设置输出')}
-                  </kbd>
-                  {!recordingThisRow && value.repeat_ms != null && <small> · {value.repeat_ms} ms</small>}
-                </button>
-                {hasPadChoices && (
-                  <button
-                    type="button"
-                    className={styles.outputMenuBtn}
-                    aria-label={t('选择虚拟手柄按键')}
-                    title={t('手动选择虚拟手柄按键')}
-                    aria-expanded={menuOpen}
-                    disabled={locked}
-                    onClick={() => setOpenOutputMenu(current => (current === index ? null : index))}
-                  >
-                    ▾
-                  </button>
-                )}
-                {hasPadChoices && menuOpen && renderOutputPopover(value.output, pin => setRowPadOutput(index, pin))}
-              </div>
-            );
-          })()}
-        </div>
-
-        <div className={styles.padCell}>
-          <button
-            type="button"
-            className={inText ? styles.padPill : styles.padUnassigned}
-            disabled={locked}
-            aria-label={'录入手柄 ' + value.name}
-            onClick={() => onCapture('pad', index)}
-          >
-            {inText || '点击绑手柄键'}
-          </button>
-          {inText && trigger !== 'down' && (
-            <span className={styles.triggerBadge}>{triggerNames[trigger]}</span>
-          )}
-        </div>
-
-        <div className={styles.opsCell}>
-          {removing === rowKey ? (
-            <>
-              {!usedBy && (
-                <button
-                  type="button"
-                  className={styles.dangerTextBtn}
-                  disabled={locked}
-                  onClick={() => {
-                    onUpdate(draft => { draft.actions.splice(index, 1); });
-                    onCancelCapture();
-                    setRemoving(null);
-                  }}
-                >
-                  确认删除
-                </button>
-              )}
-              <button type="button" className="ghost-btn" onClick={() => setRemoving(null)}>取消</button>
-            </>
-          ) : swappingAction && inText ? (
-            isSwapping ? (
-              <button type="button" className="ghost-btn" onClick={() => setSwappingIndex(null)}>
-                取消互换
-              </button>
+        <div className={styles.actionRow} data-unassigned={!inText || undefined}>
+          {/* 1. Action Name (hero column) */}
+          <div className={styles.nameCell}>
+            {isRenaming ? (
+              <input
+                autoFocus
+                className={styles.renameInput}
+                aria-label="修改动作名称"
+                value={renameText}
+                onChange={e => setRenameText(e.currentTarget.value)}
+                onBlur={() => commitRename(index)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitRename(index);
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setRenamingIndex(null);
+                  }
+                }}
+              />
             ) : (
               <button
                 type="button"
-                className="secondary-btn"
+                className={styles.nameBtn}
+                translate="no"
+                title={t('点击修改动作名称')}
                 disabled={locked}
-                onClick={() => swapInputs(swappingAction.index, index)}
+                onClick={() => {
+                  setRenamingIndex(index);
+                  setRenameText(value.name);
+                }}
               >
-                与它互换
+                {value.name}
               </button>
-            )
-          ) : (
-            <>
-              {inText && boundActions.length >= 2 && (
-                <button
-                  type="button"
-                  className="ghost-btn"
-                  disabled={locked}
-                  title={t('与其他动作互换手柄按键，保留游戏键位不变')}
-                  onClick={() => setSwappingIndex(index)}
-                >
-                  换键
-                </button>
-              )}
-              <button type="button" className="ghost-btn" disabled={locked} onClick={() => onEdit(index)}>
-                高级
+            )}
+            <div className={styles.badges}>
+              {trigger !== 'down' && <span className={styles.triggerBadge}>{triggerNames[trigger]}</span>}
+              {isChord && <span className={styles.badge}>组合键</span>}
+              {value.cycle && <span className={styles.badge}>按次循环</span>}
+              {value.turbo_ms != null && <span className={styles.badge}>连发</span>}
+              {value.toggle && <span className={styles.badge}>输出保持</span>}
+              {value.allow_simultaneous && <span className={styles.badge}>叠加生效</span>}
+              {usedBy && <span className={styles.badge}>{t('触发层 · {0}').replace('{0}', usedBy)}</span>}
+            </div>
+            {usedBy && removing === rowKey && (
+              <small className={styles.warnText} role="status">
+                {t('请先在管理配置层中更换「{0}」的触发条件。').replace('{0}', usedBy)}
+              </small>
+            )}
+          </div>
+
+          {/* 2. Gamepad Input */}
+          <div className={styles.padCell}>
+            <button
+              type="button"
+              className={inText ? styles.padPill : styles.padUnassigned}
+              disabled={locked}
+              aria-label={'录入手柄 ' + value.name}
+              onClick={() => onCapture('pad', index)}
+            >
+              {inText || '点击绑手柄键'}
+            </button>
+          </div>
+
+          {/* 3. Output Picker Pill + 1-click live record */}
+          <div className={styles.keyCell}>
+            <div className={styles.outputAnchor}>
+              <button
+                type="button"
+                className={styles.keyPill}
+                disabled={locked}
+                aria-label={t('选择输出') + ' ' + value.name}
+                title={outText || t('选择输出')}
+                onClick={() =>
+                  setPicker({
+                    kind: 'row',
+                    ref,
+                    title: `${value.name} · ${t(triggerNames[trigger])}`,
+                    input: value.input,
+                    currentOutput: value.output,
+                    currentCycle: !!value.cycle,
+                    currentRepeatMs: value.repeat_ms ?? null,
+                    currentAnalog: false,
+                    mode: 'replace',
+                  })
+                }
+              >
+                <kbd>
+                  {recordingThisRow
+                    ? liveOutputPreview || (canListenPadOutput ? t('请按键盘 / 鼠标 / 手柄键…') : t('请按键盘或鼠标…'))
+                    : outText || t('未设置输出')}
+                </kbd>
+                {!recordingThisRow && value.repeat_ms != null && <small> · {value.repeat_ms} ms</small>}
               </button>
               <button
                 type="button"
-                className={styles.dangerTextBtn}
-                disabled={locked}
-                aria-label={'删除 ' + value.name}
-                onClick={() => setRemoving(rowKey)}
+                className={cmdStyles.iconBtn}
+                data-cancel-capture
+                aria-pressed={recordingThisRow}
+                aria-label={recordingThisRow ? t('取消录入') : t('按一下键鼠录入')}
+                title={canListenPadOutput ? t('点击直接按键盘、鼠标或手柄键录入') : t('点击录入键盘 / 鼠标输出')}
+                disabled={!recordingThisRow && locked}
+                onClick={() => startRowOutputCapture(rowKey, ref)}
               >
-                删除
+                <StudioIcon name="keybinds" size={15} />
               </button>
-            </>
-          )}
+            </div>
+          </div>
+
+          {/* 4. Operations: Swap + Inline Gear + Delete */}
+          <div className={styles.opsCell}>
+            {removing === rowKey ? (
+              <>
+                {!usedBy && (
+                  <button
+                    type="button"
+                    className={styles.dangerTextBtn}
+                    disabled={locked}
+                    onClick={() => {
+                      onUpdate(draft => {
+                        draft.actions.splice(index, 1);
+                      });
+                      onCancelCapture();
+                      setRemoving(null);
+                      if (expanded) setExpandedRow(null);
+                    }}
+                  >
+                    确认删除
+                  </button>
+                )}
+                <button type="button" className="ghost-btn" onClick={() => setRemoving(null)}>
+                  取消
+                </button>
+              </>
+            ) : swappingAction && inText ? (
+              isSwapping ? (
+                <button type="button" className="ghost-btn" onClick={() => setSwappingIndex(null)}>
+                  取消互换
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  disabled={locked}
+                  onClick={() => swapInputs(swappingAction.index, index)}
+                >
+                  与它互换
+                </button>
+              )
+            ) : (
+              <>
+                {inText && boundActions.length >= 2 && (
+                  <button
+                    type="button"
+                    className="ghost-btn"
+                    disabled={locked}
+                    title={t('与其他动作互换手柄按键，保留游戏键位不变')}
+                    onClick={() => setSwappingIndex(index)}
+                  >
+                    换键
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={cmdStyles.iconBtn}
+                  aria-label={t('指令设置') + ' ' + value.name}
+                  title={t('指令设置')}
+                  aria-expanded={expanded}
+                  disabled={locked}
+                  onClick={() => setExpandedRow(current => (current === rowKey ? null : rowKey))}
+                >
+                  <StudioIcon name="settings" size={15} />
+                </button>
+                <button
+                  type="button"
+                  className={`${cmdStyles.iconBtn} ${cmdStyles.deleteIconBtn}`}
+                  disabled={locked}
+                  aria-label={'删除 ' + value.name}
+                  title={t('删除')}
+                  onClick={() => setRemoving(rowKey)}
+                >
+                  <StudioIcon name="close" size={15} />
+                </button>
+              </>
+            )}
+          </div>
         </div>
+
+        {/* Inline chord bar, sub-outputs, or Gear Settings Drawer */}
+        {(editingChord || outputParts.length > 1 || expanded) && (
+          <div className={styles.rowExtra}>
+            {editingChord && parts.length >= 1 && (
+              <div className={cmdStyles.chordBar}>
+                <span>{t('组合修饰键')}:</span>
+                {parts.slice(1).map(part => (
+                  <button
+                    key={part}
+                    type="button"
+                    className={cmdStyles.chordChip}
+                    disabled={locked}
+                    onClick={() => {
+                      const next = parts.filter(p => p !== part);
+                      onUpdate(draft => patchCommand(draft, ref, {input: next.join('+')}));
+                      if (next.length <= 1) setChordEditRow(null);
+                    }}
+                  >
+                    <span>+ {controllerInputLabel(part, layout, split)}</span>
+                    <span aria-hidden="true">×</span>
+                  </button>
+                ))}
+                {parts.length < 4 && (
+                  <div className={cmdStyles.chordPickerWrap}>
+                    <OptionPicker
+                      label="添加修饰键"
+                      placeholder={parts.length > 1 ? '+ 添加修饰键' : '选择要同时按住的键…'}
+                      value={null}
+                      groups={padChoices(inputs, blockedChordInputs, split, layout, profile.actions)}
+                      onChange={nextKey =>
+                        onUpdate(draft => patchCommand(draft, ref, {input: [...parts, nextKey].join('+')}))
+                      }
+                    />
+                  </div>
+                )}
+                {parts.length <= 1 && (
+                  <button type="button" className="ghost-btn" onClick={() => setChordEditRow(null)}>
+                    取消
+                  </button>
+                )}
+              </div>
+            )}
+
+            {outputParts.length > 1 && (
+              <div className={cmdStyles.subOutputs}>
+                <span className={cmdStyles.subOutputLabel}>{value.cycle ? t('循环') : t('同时输出')}:</span>
+                {outputParts.map((part, step) => (
+                  <button
+                    key={part}
+                    type="button"
+                    className={cmdStyles.subChip}
+                    disabled={locked}
+                    onClick={() => {
+                      const remaining = outputParts.filter(p => p !== part);
+                      if (!remaining.length) return;
+                      onUpdate(draft =>
+                        applyOutputToCommand(draft, ref, remaining.join('+'), {
+                          cycle: !!value.cycle && remaining.length >= 2,
+                        }),
+                      );
+                    }}
+                  >
+                    {value.cycle && <b>{step + 1}.</b>}
+                    <span>{actionOutputLabel(part, profile.virtual_gamepad, profile.layers)}</span>
+                    <span aria-hidden="true">×</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {expanded && (
+              <CommandGearDrawer
+                profile={profile}
+                refTarget={ref}
+                actionValue={value}
+                gamepadValue={null}
+                outputToken={value.output}
+                outputText={outText}
+                customName={customName}
+                analogPad={false}
+                locked={locked}
+                showNameField={false}
+                showTriggerSelector
+                onUpdate={onUpdate}
+                onAddSubCommand={() =>
+                  setPicker({
+                    kind: 'row',
+                    ref,
+                    title: `${value.name} · ${t(triggerNames[trigger])}`,
+                    input: value.input,
+                    currentOutput: value.output,
+                    currentCycle: false,
+                    currentRepeatMs: value.repeat_ms ?? null,
+                    currentAnalog: false,
+                    mode: 'add_sub',
+                  })
+                }
+                onStartChord={() => setChordEditRow(rowKey)}
+                onEditCycle={() =>
+                  setPicker({
+                    kind: 'row',
+                    ref,
+                    title: `${value.name} · ${t(triggerNames[trigger])}`,
+                    input: value.input,
+                    currentOutput: value.output,
+                    currentCycle: true,
+                    currentRepeatMs: value.repeat_ms ?? null,
+                    currentAnalog: false,
+                    mode: 'replace',
+                  })
+                }
+              />
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -572,6 +717,14 @@ export function GameActionsView({
               清除触控筛选
             </button>
           )}
+          <button
+            type="button"
+            className="primary-btn"
+            disabled={locked}
+            onClick={() => setSharingImage(true)}
+          >
+            分享分布图
+          </button>
           <button
             type="button"
             className="secondary-btn"
@@ -667,39 +820,33 @@ export function GameActionsView({
           value={draftName}
           onChange={e => setDraftName(e.currentTarget.value)}
         />
-        <div className={styles.quickOutputAnchor} ref={openOutputMenu === 'quick' ? popoverHostRef : undefined}>
+        <div className={styles.quickOutputAnchor}>
           <button
             type="button"
             className={styles.quickCaptureBtn}
-            data-cancel-capture
-            aria-pressed={recordingQuickKey}
-            disabled={(!recordingQuickKey && (blocked || !!capture || !!padCapture?.recording)) || !canAdd}
-            title={canListenPadOutput ? t('点击直接按键盘、鼠标或手柄键录入') : t('点击录入键盘 / 鼠标输出')}
-            onClick={startQuickOutputCapture}
+            disabled={locked || !canAdd}
+            onClick={() => setPicker({kind: 'quick'})}
           >
             <span>
               {recordingQuickKey
                 ? liveOutputPreview || (canListenPadOutput ? '请按键盘 / 鼠标 / 手柄键…' : '请按键盘或鼠标…')
                 : draftOutput
-                  ? actionOutputLabel(draftOutput, profile.virtual_gamepad, profile.layers)
-                  : '点击录游戏键位'}
+                  ? actionOutputLabel(draftOutput, profile.virtual_gamepad, profile.layers, draftCycle)
+                  : '选择输出'}
             </span>
           </button>
-          {virtual && padButtonOutputs.length > 0 && (
-            <button
-              type="button"
-              className={styles.quickMenuBtn}
-              aria-label={t('选择虚拟手柄按键')}
-              title={t('手动选择虚拟手柄按键')}
-              aria-expanded={openOutputMenu === 'quick'}
-              disabled={locked || !canAdd}
-              onClick={() => setOpenOutputMenu(current => (current === 'quick' ? null : 'quick'))}
-            >
-              ▾
-            </button>
-          )}
-          {virtual && padButtonOutputs.length > 0 && openOutputMenu === 'quick' &&
-            renderOutputPopover(draftOutput, pin => setDraftOutput('pad:' + pin))}
+          <button
+            type="button"
+            className={styles.quickMenuBtn}
+            data-cancel-capture
+            aria-pressed={recordingQuickKey}
+            aria-label={recordingQuickKey ? t('取消录入') : t('按一下键鼠录入')}
+            title={canListenPadOutput ? t('点击直接按键盘、鼠标或手柄键录入') : t('点击录入键盘 / 鼠标输出')}
+            disabled={(!recordingQuickKey && (blocked || !!capture || !!padCapture?.recording)) || !canAdd}
+            onClick={startQuickOutputCapture}
+          >
+            <StudioIcon name="keybinds" size={15} />
+          </button>
         </div>
         {recordingQuickKey && (
           <button
@@ -730,17 +877,13 @@ export function GameActionsView({
               ? inputLabel(chordParts(draftInput))
               : '手柄键（可先留空）'}
         </button>
-        <button
-          type="submit"
-          className="primary-btn"
-          disabled={locked || !canAdd || !draftOutput}
-        >
+        <button type="submit" className="primary-btn" disabled={locked || !canAdd || !draftOutput}>
           ＋ 添加
         </button>
       </form>
 
       {/* Active row inline capture status */}
-      {(capture?.index != null || recordingRowOutputIndex !== null) && capture && (
+      {(capture?.index != null || recordingRowKey !== null) && capture && !picker && (
         <div className={styles.captureBanner} role="status">
           <span>
             {capture.kind === 'key'
@@ -792,11 +935,11 @@ export function GameActionsView({
       )}
 
       {/* List column headers */}
-      {(unassignedActions.length > 0 || boundActions.length > 0) && (
+      {(unassignedActions.length > 0 || boundActions.length > 0 || customGamepadRows.length > 0) && (
         <div className={styles.listHeader} aria-hidden="true">
-          <span>游戏动作（点击改名）</span>
-          <span>游戏键位 / 输出</span>
+          <span>动作名称</span>
           <span>手柄按键</span>
+          <span>动作输出</span>
           <span>操作</span>
         </div>
       )}
@@ -809,12 +952,7 @@ export function GameActionsView({
             <span className={styles.groupCount}>{unassignedActions.length}</span>
             <small>拿起手柄按顺序连按一遍，或去手柄图点选分配</small>
             <div className={styles.groupActions}>
-              <button
-                type="button"
-                className="primary-btn"
-                disabled={locked}
-                onClick={() => onBatch()}
-              >
+              <button type="button" className="primary-btn" disabled={locked} onClick={() => onBatch()}>
                 {t('拿起手柄连续绑定（{0} 项）').replace('{0}', String(unassignedActions.length))}
               </button>
               {onOpenController && (
@@ -867,7 +1005,7 @@ export function GameActionsView({
         </div>
       )}
 
-      {/* Custom non-passthrough virtual gamepad remaps (if any) */}
+      {/* Custom non-passthrough virtual gamepad remaps */}
       {customGamepadRows.length > 0 && (
         <div className={styles.groupBlock}>
           <div className={styles.groupTitle}>
@@ -877,64 +1015,226 @@ export function GameActionsView({
           <div className={styles.rowList}>
             {customGamepadRows.map(({value, index}) => {
               const rowKey = 'gamepad:' + index;
-              const inText = inputLabel(chordParts(value.input));
+              const ref: CommandRef = {kind: 'gamepad', index};
+              const parts = chordParts(value.input);
+              const inText = inputLabel(parts);
               const outText = gamepadControlLabel(value.output, profile.virtual_gamepad);
+              const analogPad = isAnalogGamepadBinding(value);
+              const trigger = value.trigger ?? 'down';
+              const expanded = expandedRow === rowKey;
+              const isChord = parts.length > 1;
+              const editingChord = chordEditRow === rowKey || isChord;
+              const wholeStick = padLayout.sticks.includes(value.output);
+              const recordingThisRow = recordingRowKey === rowKey;
+              const blockedChordInputs = inputs.filter(
+                candidate => parts.includes(candidate) || parts.some(part => inputConflict(part, candidate)),
+              );
+
               return (
-                <div key={rowKey} className={styles.actionRow}>
-                  <div className={styles.nameCell}>
-                    <button
-                      type="button"
-                      className={styles.nameBtn}
-                      disabled={locked}
-                      onClick={() => onEditGamepad(value, index)}
-                    >
-                      虚拟手柄改键
-                    </button>
-                    <div className={styles.badges}>
-                      {value.turbo_ms != null && <span className={styles.badge}>连发</span>}
-                      {value.toggle && <span className={styles.badge}>输出保持</span>}
-                      {value.allow_simultaneous && <span className={styles.badge}>叠加生效</span>}
+                <div key={rowKey} className={styles.rowCard} data-expanded={expanded || undefined}>
+                  <div className={styles.actionRow}>
+                    <div className={styles.nameCell}>
+                      <span className={styles.plainValue}>虚拟手柄改键</span>
+                      <div className={styles.badges}>
+                        {!analogPad && trigger !== 'down' && <span className={styles.triggerBadge}>{triggerNames[trigger]}</span>}
+                        {analogPad && <span className={styles.badge}>模拟直通</span>}
+                        {value.turbo_ms != null && <span className={styles.badge}>连发</span>}
+                        {value.toggle && <span className={styles.badge}>输出保持</span>}
+                        {value.allow_simultaneous && <span className={styles.badge}>叠加生效</span>}
+                      </div>
                     </div>
-                  </div>
-                  <div className={styles.keyCell}>
-                    <button type="button" className={styles.keyPill} disabled={locked} onClick={() => onEditGamepad(value, index)}>
-                      <kbd>{outText}</kbd>
-                    </button>
-                  </div>
-                  <div className={styles.padCell}>
-                    <button type="button" className={styles.padPill} disabled={locked} onClick={() => onEditGamepad(value, index)}>
-                      {inText}
-                    </button>
-                  </div>
-                  <div className={styles.opsCell}>
-                    {removing === rowKey ? (
-                      <>
+
+                    <div className={styles.padCell}>
+                      <button
+                        type="button"
+                        className={styles.padPill}
+                        disabled={locked || wholeStick || !padCapture?.available}
+                        title={!wholeStick && padCapture?.available ? t('点击录入手柄按键') : undefined}
+                        onClick={() => startGamepadRowInputCapture(index)}
+                      >
+                        {inText}
+                      </button>
+                    </div>
+
+                    <div className={styles.keyCell}>
+                      <div className={styles.outputAnchor}>
                         <button
                           type="button"
-                          className={styles.dangerTextBtn}
+                          className={styles.keyPill}
                           disabled={locked}
-                          onClick={() => {
-                            onUpdate(draft => {
-                              (draft.gamepad_bindings ??= structuredClone(gamepadBindings)).splice(index, 1);
-                            });
-                            setRemoving(null);
-                          }}
+                          onClick={() =>
+                            setPicker({
+                              kind: 'row',
+                              ref,
+                              title: `${inText} · ${analogPad ? t('模拟直通') : t(triggerNames[trigger])}`,
+                              input: value.input,
+                              currentOutput: 'pad:' + value.output,
+                              currentCycle: false,
+                              currentRepeatMs: null,
+                              currentAnalog: analogPad,
+                              mode: 'replace',
+                            })
+                          }
                         >
-                          确认删除
+                          <kbd>
+                            {recordingThisRow
+                              ? liveOutputPreview || t('请按键盘或鼠标…')
+                              : outText}
+                          </kbd>
                         </button>
-                        <button type="button" className="ghost-btn" onClick={() => setRemoving(null)}>取消</button>
-                      </>
-                    ) : (
-                      <>
-                        <button type="button" className="ghost-btn" disabled={locked} onClick={() => onEditGamepad(value, index)}>
-                          设置
-                        </button>
-                        <button type="button" className={styles.dangerTextBtn} disabled={locked} onClick={() => setRemoving(rowKey)}>
-                          删除
-                        </button>
-                      </>
-                    )}
+                        {!wholeStick && (
+                          <button
+                            type="button"
+                            className={cmdStyles.iconBtn}
+                            data-cancel-capture
+                            aria-pressed={recordingThisRow}
+                            aria-label={recordingThisRow ? t('取消录入') : t('按一下键鼠录入')}
+                            disabled={!recordingThisRow && locked}
+                            onClick={() => startRowOutputCapture(rowKey, ref)}
+                          >
+                            <StudioIcon name="keybinds" size={15} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className={styles.opsCell}>
+                      {removing === rowKey ? (
+                        <>
+                          <button
+                            type="button"
+                            className={styles.dangerTextBtn}
+                            disabled={locked}
+                            onClick={() => {
+                              onUpdate(draft => {
+                                (draft.gamepad_bindings ??= structuredClone(gamepadBindings)).splice(index, 1);
+                              });
+                              setRemoving(null);
+                              if (expanded) setExpandedRow(null);
+                            }}
+                          >
+                            确认删除
+                          </button>
+                          <button type="button" className="ghost-btn" onClick={() => setRemoving(null)}>
+                            取消
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className={cmdStyles.iconBtn}
+                            aria-label={t('指令设置')}
+                            title={t('指令设置')}
+                            aria-expanded={expanded}
+                            disabled={locked}
+                            onClick={() => setExpandedRow(current => (current === rowKey ? null : rowKey))}
+                          >
+                            <StudioIcon name="settings" size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className={`${cmdStyles.iconBtn} ${cmdStyles.deleteIconBtn}`}
+                            aria-label={t('移除此指令')}
+                            title={t('删除')}
+                            disabled={locked}
+                            onClick={() => setRemoving(rowKey)}
+                          >
+                            <StudioIcon name="close" size={15} />
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
+
+                  {(editingChord || expanded) && (
+                    <div className={styles.rowExtra}>
+                      {editingChord && !wholeStick && (
+                        <div className={cmdStyles.chordBar}>
+                          <span>{t('组合修饰键')}:</span>
+                          {parts.slice(1).map(part => (
+                            <button
+                              key={part}
+                              type="button"
+                              className={cmdStyles.chordChip}
+                              disabled={locked}
+                              onClick={() => {
+                                const next = parts.filter(p => p !== part);
+                                onUpdate(draft => patchCommand(draft, ref, {input: next.join('+')}));
+                                if (next.length <= 1) setChordEditRow(null);
+                              }}
+                            >
+                              <span>+ {controllerInputLabel(part, layout, split)}</span>
+                              <span aria-hidden="true">×</span>
+                            </button>
+                          ))}
+                          {parts.length < 4 && (
+                            <div className={cmdStyles.chordPickerWrap}>
+                              <OptionPicker
+                                label="添加修饰键"
+                                placeholder={parts.length > 1 ? '+ 添加修饰键' : '选择要同时按住的键…'}
+                                value={null}
+                                groups={padChoices(inputs, blockedChordInputs, split, layout, profile.actions)}
+                                onChange={nextKey =>
+                                  onUpdate(draft => patchCommand(draft, ref, {input: [...parts, nextKey].join('+')}))
+                                }
+                              />
+                            </div>
+                          )}
+                          {parts.length <= 1 && (
+                            <button type="button" className="ghost-btn" onClick={() => setChordEditRow(null)}>
+                              取消
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {expanded && (
+                        <CommandGearDrawer
+                          profile={profile}
+                          refTarget={ref}
+                          actionValue={null}
+                          gamepadValue={value}
+                          outputToken={'pad:' + value.output}
+                          outputText={outText}
+                          customName=""
+                          analogPad={analogPad}
+                          wholeStick={wholeStick}
+                          locked={locked}
+                          showNameField
+                          showTriggerSelector
+                          onUpdate={onUpdate}
+                          onAddSubCommand={() =>
+                            setPicker({
+                              kind: 'row',
+                              ref,
+                              title: `${inText} · ${t(triggerNames[trigger])}`,
+                              input: value.input,
+                              currentOutput: 'pad:' + value.output,
+                              currentCycle: false,
+                              currentRepeatMs: null,
+                              currentAnalog: false,
+                              mode: 'add_sub',
+                            })
+                          }
+                          onStartChord={() => setChordEditRow(rowKey)}
+                          onEditCycle={() =>
+                            setPicker({
+                              kind: 'row',
+                              ref,
+                              title: `${inText} · ${t(triggerNames[trigger])}`,
+                              input: value.input,
+                              currentOutput: 'pad:' + value.output,
+                              currentCycle: true,
+                              currentRepeatMs: null,
+                              currentAnalog: false,
+                              mode: 'replace',
+                            })
+                          }
+                        />
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -969,6 +1269,66 @@ export function GameActionsView({
             </>
           )}
         </div>
+      )}
+
+      {/* Unified Output Picker Dialog for Quick-Add and all rows */}
+      {picker && (
+        <OutputPickerDialog
+          title={
+            picker.kind === 'quick'
+              ? draftName.trim() || t('新动作')
+              : picker.title
+          }
+          input={picker.kind === 'quick' ? draftInput : picker.input}
+          profile={profile}
+          currentOutput={picker.kind === 'quick' ? draftOutput : picker.currentOutput}
+          currentCycle={picker.kind === 'quick' ? draftCycle : picker.currentCycle}
+          currentRepeatMs={picker.kind === 'quick' ? draftRepeatMs : picker.currentRepeatMs}
+          currentContinuousAnalog={picker.kind === 'quick' ? false : picker.currentAnalog}
+          mode={picker.kind === 'quick' ? 'replace' : picker.mode}
+          occupiedPadOutputs={
+            picker.kind === 'row' && picker.ref.kind === 'gamepad'
+              ? occupiedAnalogOutputs(picker.ref.index)
+              : occupiedAnalogOutputs()
+          }
+          allowCamera={
+            picker.kind === 'row' &&
+            picker.mode === 'replace' &&
+            chordParts(picker.input).length === 1
+          }
+          capture={capture}
+          onCaptureOutput={onCaptureOutput}
+          onCancelCapture={onCancelCapture}
+          onAssignEscape={onAssignEscape}
+          onApplyOutput={(output, opts) => {
+            if (picker.kind === 'quick') {
+              setDraftOutput(output);
+              setDraftCycle(opts.cycle);
+              setDraftRepeatMs(opts.repeat_ms);
+              return;
+            }
+            onUpdate(draft => {
+              applyOutputToCommand(draft, picker.ref, output, opts);
+            });
+          }}
+          onApplyCamera={(selection: CameraSelection) => {
+            if (picker.kind !== 'row' || !picker.input) return;
+            onUpdate(draft => {
+              applyCameraSelection(draft, picker.input, selection);
+            });
+          }}
+          onClose={() => setPicker(null)}
+        />
+      )}
+
+      {sharingImage && (
+        <ActionMapShareDialog
+          profile={profile}
+          layerName={layerName}
+          initialLayout={layout}
+          split={split}
+          onClose={() => setSharingImage(false)}
+        />
       )}
     </section>
   );

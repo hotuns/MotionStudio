@@ -1207,6 +1207,7 @@ fn convert_files(files: &[JsmFile]) -> Result<JsmImport> {
             sustain: true,
             turbo_ms: None,
             allow_simultaneous: false,
+            haptic: Default::default(), layer_cues: Default::default(),
             chord_wait_ms: crate::profile::default_chord_wait_ms(),
             toggle: false,
         });

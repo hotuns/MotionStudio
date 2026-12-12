@@ -8,12 +8,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub fn start(state: AppState) {
+pub fn start(state: AppState, app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut cursor = CursorEdges::default();
         let mut shortcut_edges = Vec::new();
         let mut input_revision = 0;
         let mut last_rules = Vec::new();
+        let mut previous_start = None;
+        let mut applied_ui = None;
         let mut last_scope = None;
         let mut last_cursor_settings = None;
         let mut pending_edge = None;
@@ -22,6 +24,26 @@ pub fn start(state: AppState) {
         while !state.client.stopping.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(50));
             let snapshot = state.client.snapshot.lock().unwrap().clone();
+            let ui = state.settings.lock().unwrap().ui_bindings.clone();
+            let start = ui.start_function;
+            let down = |vk| unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) < 0 };
+            let pressed = start != 0 && down(0x6f + i32::from(start));
+            if previous_start.replace((start,pressed)) == Some((start,false)) && pressed
+                && snapshot.engine_ready && !snapshot.status.emitting && !snapshot.status.binding_capture
+                && ![0x10,0x11,0x12,0x5b,0x5c,0x7b,0x6f+i32::from(ui.stop_function)].into_iter().any(down)
+                && !state.shortcut_capture_until.lock().unwrap().is_some_and(|until| Instant::now() < until)
+            {
+                use tauri::Emitter;
+                let _ = app.emit_to("main","studio-tray","shortcut-start");
+            }
+            let desired = (snapshot.restart_count, ui);
+            if snapshot.engine_ready && applied_ui.as_ref() != Some(&desired) {
+                if let Ok(_operation) = state.operations.try_lock() {
+                    if state.client.request(Command::SetUiBindings { bindings: desired.1.clone() }).is_ok() {
+                        applied_ui = Some(desired);
+                    }
+                }
+            }
             let profile_id = snapshot.status.profile_id.as_deref();
             let (scope, settings) = state.settings.lock().unwrap().switching_for(profile_id);
             let rules = &settings.shortcut_rules;

@@ -158,6 +158,17 @@ impl Client {
     fn receive(&self, event: Event) {
         *self.last_seen.lock().unwrap() = Instant::now();
         match event {
+            Event::LayerNotice { name } => {
+                let app = self.app.clone();
+                let _ = self.app.run_on_main_thread(move || {
+                    if let Some(state) = app.try_state::<crate::AppState>() {
+                        if let Ok(settings) = state.settings.lock() {
+                            let base = if settings.language == motion_core::storage::Language::En { "Base layer" } else { "基础层" };
+                            let _ = state.overlay.show(&settings, name.as_deref().unwrap_or(base));
+                        }
+                    }
+                });
+            }
             Event::StickTrace { trace } => {
                 if let Ok(mut cache) = self.stick_trace.lock() {
                     cache.ingest(*trace);

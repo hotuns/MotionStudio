@@ -78,14 +78,14 @@ export function ControllerInputChoices({value, combo, split = false, layout = 'x
   </>;
 }
 
-export const triggerNames={down:'按住',short:'短按',long:'长按',double:'双击',on_press:'按下一次',on_release:'松开一次'};
+export const triggerNames={down:'普通按压',double:'双击',long:'长按',on_press:'开始按压',on_release:'释放按压',short:'短按'};
 const triggerHints={
-  down:'按住按键期间一直输出，松手即停。',
+  down:'按下按键期间持续输出，松手即停。',
   short:'快速点按并松开时触发，按住过久则不触发。',
   long:'按住达到设定时间后触发。',
   double:'在间隔内连续按两下触发，第二次按住期间持续输出。',
-  on_press:'按下的瞬间点按输出一次。',
-  on_release:'松开的瞬间点按输出一次。',
+  on_press:'刚按下按键的瞬间触发一次。',
+  on_release:'松开按键的瞬间触发一次。',
 };
 export function ActionTriggerFields({action,onChange,peers=[],cycling=false}:{cycling?:boolean;action:TriggerBinding;onChange:(patch:Partial<TriggerSettings>)=>void;peers?:TriggerBinding[]}){
  const trigger=action.trigger??'down';

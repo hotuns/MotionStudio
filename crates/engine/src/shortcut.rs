@@ -69,9 +69,7 @@ fn pad_shortcut_parts(input: &str) -> Result<Vec<&str>> {
     if parts.iter().any(|p| crate::profile::AXES[..4].contains(p)) {
         bail!("请使用摇杆方向或内外圈作为快捷键");
     }
-    if parts.contains(&"back") && parts.contains(&"start") {
-        bail!("View + Menu 已用于进入手柄界面操作，请选择其他组合");
-    }
+
     Ok(parts)
 }
 
@@ -384,7 +382,7 @@ mod pad_tests {
         }
     }
     #[test]
-    fn pad_validation_reuses_input_chords_and_reserves_navigation() {
+    fn pad_validation_reuses_input_chords() {
         for input in [
             "south",
             "left_shoulder+right_trigger",
@@ -399,8 +397,7 @@ mod pad_tests {
         }
         for input in [
             "",
-            "back+start",
-            "back+start+south",
+
             "left_stick_inner+left_stick_outer",
             "left_stick_outer_up+left_stick_outer_right",
             "right_stick_inner+right_stick_outer_down",

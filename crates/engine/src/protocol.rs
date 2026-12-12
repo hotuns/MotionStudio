@@ -7,7 +7,7 @@ use std::{
 };
 
 // v46 adds on-demand, unthinned stick traces outside the normal status stream.
-pub const PROTOCOL_VERSION: u32 = 46;
+pub const PROTOCOL_VERSION: u32 = 48;
 pub const MAX_MESSAGE: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -92,6 +92,7 @@ pub enum Command {
         align: bool,
     },
     CancelCurveProbe { session_id: CalibrationSessionId },
+    SetUiBindings { bindings: crate::navigation::UiBindings },
     SetPadShortcuts {
         bindings: Vec<crate::shortcut::PadShortcut>,
     },
@@ -511,6 +512,7 @@ pub enum CalibrationButton {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
+    LayerNotice { name: Option<String> },
     StickTrace { trace: Box<StickTrace> },
     Hello {
         protocol: u32,

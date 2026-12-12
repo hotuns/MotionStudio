@@ -2,12 +2,10 @@ import {useMemo, useState} from 'react';
 import {flickOutput} from '../motion-presets';
 import {isSensorOutput, sensorOutputLabel} from '../sensor-passthrough';
 import {isAnalogGamepadBinding} from '../mapping-triggers';
-import {modifierOutputs} from '../keyboard';
 import {t} from '../i18n';
 import {
   buttonNames,
   chordParts,
-  outputLabel,
   type Device,
   type Profile,
   type Status,
@@ -22,15 +20,18 @@ import padLayout from '../virtual-gamepad-layout.json';
 import {
   actionOutputLabel,
   gamepadControlLabel,
-  virtualGamepadControls,
 } from './GamepadBindingEditor';
 import {motionActionLabels} from './MotionActionEditor';
+import {ControlCommandList} from './ControlCommandList';
+import {cameraControlEntries} from './mapping-commands';
 import type {Capture} from './ActionMappings';
 import type {UiMode} from './ui-mode';
 import styles from './SimpleMappingView.module.css';
+import cmdStyles from './ControlCommandList.module.css';
 
 type Props = {
   profile: Profile;
+  baseProfile: Profile;
   layerId: string;
   layerName?: string;
   entries: OverviewEntry[];
@@ -42,6 +43,9 @@ type Props = {
   capture: Capture | null;
   uiMode: UiMode;
   onUiMode: (mode: UiMode) => void;
+  onUpdate: (change: (profile: Profile) => void) => void;
+  onEditBase?: () => void;
+  onOverviewSetting?: (tab: 'motion' | 'sticks' | 'flick') => void;
   onFillGamepad: () => void;
   onOpen: (entry: OverviewEntry) => void;
   onAdd: (input: string) => void;
@@ -65,38 +69,28 @@ const stickButtons = [
   ['up', '↑'], ['left', '←'], ['click', ''], ['right', '→'], ['down', '↓'],
 ] as const;
 
-function isSimpleBinding(entry: OverviewEntry, layerId: string): entry is Extract<OverviewEntry, {kind: 'binding'}> {
-  if (entry.kind !== 'binding') return false;
-  if (layerId && !entry.layerId) return false;
-  const v = entry.value;
-  return (
-    chordParts(v.input).length === 1 &&
-    (v.trigger ?? 'down') === 'down' &&
-    !v.cycle && !v.toggle &&
-    v.turbo_ms == null &&
-    !v.allow_simultaneous
-  );
-}
-
-function isSimpleGamepad(entry: OverviewEntry, layerId: string): entry is Extract<OverviewEntry, {kind: 'gamepad'}> {
-  if (entry.kind !== 'gamepad') return false;
-  if (layerId && !entry.layerId) return false;
-  const v = entry.value;
-  return (
-    chordParts(v.input).length === 1 &&
-    (isAnalogGamepadBinding(v) || (v.trigger ?? 'down') === 'down') &&
-    !v.toggle &&
-    v.turbo_ms == null &&
-    !v.allow_simultaneous
-  );
-}
+const touchpadSubInputs: readonly (readonly [string, string])[] = [
+  ['touchpad', '按下'],
+  ['touch1', '接触 1'],
+  ['touch2', '接触 2'],
+  ['touch_swipe_up', '上滑'],
+  ['touch_swipe_down', '下滑'],
+  ['touch_swipe_left', '左滑'],
+  ['touch_swipe_right', '右滑'],
+];
 
 function isPassthroughEntry(entry: OverviewEntry): boolean {
   return entry.kind === 'gamepad' && entry.value.input === entry.value.output && (entry.value.trigger ?? 'down') === 'down' && !entry.value.toggle && entry.value.turbo_ms == null;
 }
 
+function entryInputs(entry: OverviewEntry): string[] {
+  if (entry.kind === 'setting') return [entry.input];
+  return chordParts(entry.value.input);
+}
+
 export function SimpleMappingView({
   profile,
+  baseProfile,
   layerId,
   layerName,
   entries,
@@ -107,13 +101,12 @@ export function SimpleMappingView({
   canFillGamepad,
   capture,
   uiMode,
-  onUiMode,
+  onUpdate,
+  onEditBase,
+  onOverviewSetting,
   onFillGamepad,
   onOpen,
-  onAdd,
-  onQuickBind,
   onAssignPending,
-  onRenameAction,
   onApplyTemplate,
   onApplyStickPreset,
   onBatch,
@@ -133,8 +126,9 @@ export function SimpleMappingView({
   const [showExtensions, setShowExtensions] = useState(false);
   const split = (device?.touchpads ?? 0) >= 2;
   const virtual = profile.virtual_gamepad !== 'none';
-  const padOutputs = virtualGamepadControls(profile.virtual_gamepad);
   const locked = blocked || !!capture;
+
+  const cameraByControl = useMemo(() => cameraControlEntries(profile), [profile]);
 
   // In virtual gamepad mode, highlight customized controls on the SVG so passthrough doesn't light up the whole pad.
   const counts = useMemo(() => {
@@ -145,8 +139,11 @@ export function SimpleMappingView({
         map.set(control, (map.get(control) ?? 0) + 1);
       }
     }
+    for (const [control, list] of cameraByControl) {
+      map.set(control, (map.get(control) ?? 0) + list.length);
+    }
     return map;
-  }, [entries, virtual]);
+  }, [entries, virtual, cameraByControl]);
 
   const hasMappedExtensions = useMemo(
     () => extensionControls.some(control => (counts.get(control) ?? 0) > 0),
@@ -198,64 +195,53 @@ export function SimpleMappingView({
     if (entry.value.turbo_ms != null) badges.push(t('连发'));
     return {
       title: entry.value.name || inputName(entry.value.input),
-      output: actionOutputLabel(entry.value.output, profile.virtual_gamepad, profile.layers,entry.value.cycle) || t('未设置输出'),
+      output: actionOutputLabel(entry.value.output, profile.virtual_gamepad, profile.layers, entry.value.cycle) || t('未设置输出'),
       badge: badges.join(' · ') || undefined,
     };
   }
 
   const physical = selected ? physicalControl(selected) : null;
   const selectedStick = physical && padLayout.sticks.includes(physical) ? physical : null;
+  const selectedTrigger = physical && padLayout.triggers.includes(physical) ? physical : null;
+  const selectedTouchpad = physical === 'touchpad';
   const wholeStick = !!selectedStick && selected === selectedStick;
 
-  // The diagram groups inputs by physical control. Editing must preserve the exact member of a chord.
-  const stickEntries = useMemo(() => {
+  // Map exact sub-inputs for sticks, triggers, and touchpad.
+  const subInputMap = useMemo(() => {
     const byInput = new Map<string, OverviewEntry[]>();
-    if (!selectedStick) return byInput;
+    if (!physical) return byInput;
     for (const entry of entries) {
-      if (!entry.controls.includes(selectedStick)) continue;
-      const inputs = entry.kind === 'setting' ? [entry.input] : chordParts(entry.value.input);
-      for (const input of inputs) {
-        if (physicalControl(input) !== selectedStick) continue;
+      if (!entry.controls.includes(physical)) continue;
+      for (const input of entryInputs(entry)) {
+        if (physicalControl(input) !== physical) continue;
         const items = byInput.get(input);
         if (items) items.push(entry);
         else byInput.set(input, [entry]);
       }
     }
     return byInput;
-  }, [entries, selectedStick]);
+  }, [entries, physical]);
+
   const selectedEntries = useMemo(() => {
     if (!selected) return [];
-    if (selectedStick) return stickEntries.get(selected) ?? [];
+    if (selectedStick || selectedTrigger || selectedTouchpad) {
+      return subInputMap.get(selected) ?? [];
+    }
     return entries.filter(entry => entry.controls.includes(selected));
-  }, [entries, selected, selectedStick, stickEntries]);
-
-  const singleEntry = selectedEntries.length === 1 ? selectedEntries[0] : null;
-  const directBinding = singleEntry && isSimpleBinding(singleEntry, profile.layers?.find(l=>l.id===layerId)?.patch?'':layerId) ? singleEntry : null;
-  const directGamepad = singleEntry && isSimpleGamepad(singleEntry, profile.layers?.find(l=>l.id===layerId)?.patch?'':layerId) ? singleEntry : null;
-  const isEmpty = selected !== null && selectedEntries.length === 0;
-  const isDirectMode = selected !== null && !wholeStick && (isEmpty || !!directBinding || !!directGamepad);
-
-  const isPassthrough = !!directGamepad && isPassthroughEntry(directGamepad);
-  const canRestorePassthrough = !!selected && virtual && padOutputs.includes(selected) &&
-    (!wholeStick || !entries.some(entry => entry.kind === 'gamepad' &&
-      (entry.value.input === selected || entry.value.output === selected)));
-  const unavailableTriggers = padLayout.triggers.filter(control =>
-    entries.some(entry => entry.kind === 'gamepad' && entry !== directGamepad && entry.value.output === control),
-  );
-  const recordingKey = capture?.kind === 'key';
-  const capturePreview = recordingKey && capture.preview?.length ? outputLabel(capture.preview.join('+')) : '';
+  }, [entries, selected, selectedStick, selectedTrigger, selectedTouchpad, subInputMap]);
 
   // Only list customized mappings (in virtual gamepad mode, skip default 1:1 passthrough buttons).
   const customControls = useMemo(() => {
     const seen = new Set<string>();
     const list: {control: string; name?: string; output: string}[] = [];
-    for (const entry of entries) {
-      if (virtual && isPassthroughEntry(entry)) continue;
-      for (const control of entry.controls) {
-        if (control === 'motion' || control === 'unbound' || seen.has(control)) continue;
-        seen.add(control);
-        const items = entries.filter(item => item.controls.includes(control) && !(virtual && isPassthroughEntry(item)));
-        if (!items.length) continue;
+    const pushControl = (control: string) => {
+      if (control === 'motion' || control === 'unbound' || seen.has(control)) return;
+      seen.add(control);
+      const items = entries.filter(item => item.controls.includes(control) && !(virtual && isPassthroughEntry(item)));
+      const cams = cameraByControl.get(control) ?? [];
+      const total = items.length + cams.length;
+      if (!total) return;
+      if (items.length) {
         const first = entrySummary(items[0]);
         const cName = controlName(control);
         const cleanName =
@@ -263,12 +249,22 @@ export function SimpleMappingView({
         list.push({
           control,
           name: cleanName,
-          output: items.length > 1 ? `${first.output} (+${items.length - 1})` : first.output,
+          output: total > 1 ? `${first.output} (+${total - 1})` : first.output,
+        });
+      } else {
+        list.push({
+          control,
+          output: total > 1 ? `${cams[0].label} (+${total - 1})` : cams[0].label,
         });
       }
+    };
+    for (const entry of entries) {
+      if (virtual && isPassthroughEntry(entry)) continue;
+      for (const control of entry.controls) pushControl(control);
     }
+    for (const control of cameraByControl.keys()) pushControl(control);
     return list;
-  }, [entries, virtual, layout, split, profile]);
+  }, [entries, virtual, layout, split, profile, cameraByControl]);
 
   const controlHints = useMemo(() => {
     const hints = new Map<string, string>();
@@ -278,18 +274,6 @@ export function SimpleMappingView({
     }
     return hints;
   }, [customControls, layout, split]);
-
-  function startKeyRecord() {
-    if (!selected || wholeStick || blocked) return;
-    if (recordingKey) {
-      onCancelCapture();
-      return;
-    }
-    const existingIndex = directBinding ? directBinding.index : null;
-    onCaptureOutput(output => {
-      onQuickBind(selected, output, existingIndex);
-    });
-  }
 
   const unassignedActions = useMemo(
     () =>
@@ -332,7 +316,7 @@ export function SimpleMappingView({
   }
 
   function stickButton(input: string, label: string, area?: string) {
-    const outputs = (stickEntries.get(input) ?? []).map(entry => entrySummary(entry).output);
+    const outputs = (subInputMap.get(input) ?? []).map(entry => entrySummary(entry).output);
     const name = controlName(input);
     const description = name + ' · ' + (outputs.join(' / ') || t('未绑定'));
     const liveActive = isStickInputLive(input);
@@ -348,7 +332,7 @@ export function SimpleMappingView({
         title={description}
         aria-pressed={input === selected}
         disabled={locked}
-        onClick={() => activeAssigning ? handleSelectControl(input) : setSelected(input)}
+        onClick={() => (activeAssigning ? handleSelectControl(input) : setSelected(input))}
       >
         <strong>{label}</strong>
         <span className={styles.stickOutput} data-bound={!!outputs.length}>
@@ -406,7 +390,7 @@ export function SimpleMappingView({
             controlHints={controlHints}
             showAllControls
             showBindingCounts={false}
-            selectedControl={selectedStick ?? selected}
+            selectedControl={physical ?? selected}
             onSelectControl={locked ? undefined : handleSelectControl}
             onHoverControl={setHovered}
           />
@@ -533,7 +517,7 @@ export function SimpleMappingView({
                   )}
                 </div>
                 <p className={styles.hint}>
-                  {virtual ? '未改动的按键默认直通，点任意按键即可单独修改。' : '选中按键后，按一下键盘或鼠标就能完成改键。'}
+                  {virtual ? '未改动的按键默认直通，点任意按键即可编辑指令、长按/双击或组合键。' : '选中按键后可直接切换触发方式、选键鼠/层/体感输出，或一键录键。'}
                 </p>
               </div>
             )}
@@ -575,12 +559,14 @@ export function SimpleMappingView({
           <div className={styles.detail}>
             <div className={styles.inspectorHead}>
               <div>
-                <h3>{controlName(selectedStick ?? selected)}</h3>
-                {selectedStick && (
+                <h3>{controlName(selectedStick ?? selectedTrigger ?? (selectedTouchpad ? 'touchpad' : selected))}</h3>
+                {(selectedStick || selectedTrigger || selectedTouchpad) && (
                   <small className={styles.subLabel}>
                     {activeAssigning
                       ? t('选择位置以绑定「{0}」').replace('{0}', activeAssigning.action.name)
-                      : wholeStick ? t('选择方向或摇杆按下进行映射') : t('当前编辑：{0}').replace('{0}', controlName(selected))}
+                      : wholeStick
+                        ? t('选择方向或摇杆按下进行映射')
+                        : t('当前编辑：{0}').replace('{0}', controlName(selected))}
                   </small>
                 )}
               </div>
@@ -589,11 +575,57 @@ export function SimpleMappingView({
               </button>
             </div>
 
+            {selectedTrigger && (
+              <div className={cmdStyles.subTabs} role="group" aria-label="扳机分段">
+                {([
+                  [selectedTrigger, '整段扳机'],
+                  [`${selectedTrigger}_soft`, '轻拉'],
+                  [`${selectedTrigger}_full`, '全拉'],
+                ] as const).map(([input, label]) => {
+                  const hasCustom = (subInputMap.get(input) ?? []).some(e => !(virtual && isPassthroughEntry(e)));
+                  return (
+                    <button
+                      key={input}
+                      type="button"
+                      className={cmdStyles.subTab}
+                      aria-pressed={selected === input}
+                      disabled={locked}
+                      onClick={() => setSelected(input)}
+                    >
+                      <span>{t(label)}</span>
+                      {hasCustom && <span className={cmdStyles.dot} aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {selectedTouchpad && (
+              <div className={cmdStyles.subTabs} role="group" aria-label="触摸板输入">
+                {touchpadSubInputs.map(([input, label]) => {
+                  const hasCustom = (subInputMap.get(input) ?? []).some(e => !(virtual && isPassthroughEntry(e)));
+                  return (
+                    <button
+                      key={input}
+                      type="button"
+                      className={cmdStyles.subTab}
+                      aria-pressed={selected === input}
+                      disabled={locked}
+                      onClick={() => setSelected(input)}
+                    >
+                      <span>{t(label)}</span>
+                      {hasCustom && <span className={cmdStyles.dot} aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {selectedStick && (() => {
-              const hasRingMappings = [...stickEntries.keys()].some(key => key.includes('_outer') || key.endsWith('_inner'));
+              const hasRingMappings = [...subInputMap.keys()].some(key => key.includes('_outer') || key.endsWith('_inner'));
               const showRings = uiMode === 'pro' || hasRingMappings;
-              const showWholeBtn = !activeAssigning && (virtual || stickEntries.has(selectedStick));
-              const hasDirectionMappings = ['up', 'down', 'left', 'right'].some(dir => stickEntries.has(`${selectedStick}_${dir}`));
+              const showWholeBtn = !activeAssigning && (virtual || subInputMap.has(selectedStick));
+              const hasDirectionMappings = ['up', 'down', 'left', 'right'].some(dir => subInputMap.has(`${selectedStick}_${dir}`));
               const clickShort = layout === 'ps'
                 ? (selectedStick === 'left_stick' ? 'L3' : 'R3')
                 : (selectedStick === 'left_stick' ? 'LS' : 'RS');
@@ -659,215 +691,34 @@ export function SimpleMappingView({
               );
             })()}
 
-            {selectedStick && activeAssigning ? null : isDirectMode ? (
-              <div className={styles.directEditor}>
-                {directBinding && onRenameAction && (
-                  <label className={styles.nameField}>
-                    <span>动作名称</span>
-                    <input
-                      type="text"
-                      maxLength={60}
-                      value={directBinding.value.name}
-                      placeholder={t('动作名称（如：换弹、跳跃）')}
-                      disabled={locked}
-                      onChange={event => onRenameAction(directBinding.index, event.target.value)}
-                    />
-                  </label>
-                )}
+            {!(selectedStick && activeAssigning) && (
+              <>
+                <ControlCommandList
+                  key={selected}
+                  activeInput={selected}
+                  entries={selectedEntries}
+                  profile={profile}
+                  baseProfile={baseProfile}
+                  layerId={layerId}
+                  device={device}
+                  layout={layout}
+                  split={split}
+                  blocked={blocked}
+                  canAdd={canAdd}
+                  capture={capture}
+                  onUpdate={onUpdate}
+                  onEditBase={onEditBase}
+                  onOpenLegacyEntry={onOpen}
+                  onRemoveAction={onRemoveAction}
+                  onRemoveGamepad={onRemoveGamepad}
+                  onRemoveMotion={onRemoveMotion}
+                  onQuickGamepadBind={onQuickGamepadBind}
+                  onCaptureOutput={onCaptureOutput}
+                  onCancelCapture={onCancelCapture}
+                  onAssignEscape={onAssignEscape}
+                  onOverviewSetting={onOverviewSetting}
+                />
 
-                <button
-                  type="button"
-                  className={styles.captureCard}
-                  data-cancel-capture
-                  aria-pressed={recordingKey}
-                  disabled={blocked || (!canAdd && isEmpty) || (!!capture && !recordingKey)}
-                  onClick={startKeyRecord}
-                >
-                  <small>{recordingKey ? '请按下键盘或鼠标…' : '点击录入键盘 / 鼠标'}</small>
-                  <strong>
-                    {recordingKey
-                      ? capturePreview || '等待按键输入'
-                      : directBinding
-                        ? actionOutputLabel(directBinding.value.output, profile.virtual_gamepad, profile.layers)
-                        : directGamepad
-                          ? `${t(isPassthrough ? '默认直通' : '虚拟手柄')} · ${gamepadControlLabel(directGamepad.value.output, profile.virtual_gamepad)}`
-                          : '未绑定'}
-                  </strong>
-                  <span>{recordingKey ? '松开完成 · Esc 取消' : '支持键盘、鼠标按键与滚轮'}</span>
-                </button>
-
-                {recordingKey && (
-                  <div className={styles.captureActions}>
-                    <button
-                      type="button"
-                      className="secondary-btn"
-                      data-cancel-capture
-                      disabled={(capture.preview ?? []).filter(v => modifierOutputs.includes(v)).length >= 4}
-                      onClick={onAssignEscape}
-                    >
-                      映射 Esc
-                    </button>
-                    <button type="button" className="secondary-btn" data-cancel-capture onClick={onCancelCapture}>
-                      取消录入
-                    </button>
-                  </div>
-                )}
-
-                {virtual && padOutputs.length > 0 && (
-                  <label className={styles.padQuickLabel}>
-                    <span>改为其他手柄按键</span>
-                    <select
-                      value={directGamepad ? directGamepad.value.output : ''}
-                      disabled={locked}
-                      onChange={event => {
-                        const next = event.currentTarget.value;
-                        if (!next) return;
-                        onQuickGamepadBind(selected, next, directGamepad ? directGamepad.index : null);
-                      }}
-                    >
-                      <option value="">选择目标虚拟按键…</option>
-                      {padOutputs.filter(control => !padLayout.sticks.includes(control)).map(control => (
-                        <option key={control} value={control} disabled={unavailableTriggers.includes(control)}>
-                          {gamepadControlLabel(control, profile.virtual_gamepad)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-
-                {onAssignPending && unassignedActions.length > 0 && (
-                  <div className={styles.pendingAssign}>
-                    <span>分配待绑定游戏动作</span>
-                    <div className={styles.pendingChips}>
-                      {unassignedActions.map(({action, index}) => (
-                        <button
-                          key={index}
-                          type="button"
-                          className={styles.pendingChip}
-                          disabled={locked}
-                          onClick={() => onAssignPending(index, selected)}
-                        >
-                          <span translate="no">{action.name}</span>
-                          <kbd>{actionOutputLabel(action.output, profile.virtual_gamepad, profile.layers, action.cycle)}</kbd>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className={styles.detailActions}>
-                  {(directBinding || directGamepad) && (
-                    <button
-                      type="button"
-                      className="secondary-btn"
-                      disabled={locked}
-                      onClick={() => {
-                        if (directBinding) onOpen(directBinding);
-                        else if (directGamepad) onOpen(directGamepad);
-                      }}
-                    >
-                      高级触发…
-                    </button>
-                  )}
-                  {(uiMode === 'pro' || selectedStick) && (
-                    <button
-                      type="button"
-                      className="secondary-btn"
-                      disabled={locked || !canAdd}
-                      onClick={() => onAdd(selected)}
-                    >
-                      添加动作
-                    </button>
-                  )}
-                  {directBinding && (
-                    <button
-                      type="button"
-                      className={styles.clearBtn}
-                      disabled={locked}
-                      onClick={() => onRemoveAction(directBinding.index)}
-                    >
-                      {canRestorePassthrough ? '恢复默认直通' : '清除映射'}
-                    </button>
-                  )}
-                  {directGamepad && !isPassthrough && canRestorePassthrough && (
-                    <button
-                      type="button"
-                      className="secondary-btn"
-                      disabled={locked}
-                      onClick={() => onQuickGamepadBind(selected, selected, directGamepad.index)}
-                    >
-                      恢复默认直通
-                    </button>
-                  )}
-                  {directGamepad && (
-                    <button
-                      type="button"
-                      className={styles.clearBtn}
-                      disabled={locked}
-                      onClick={() => onRemoveGamepad(directGamepad.index)}
-                    >
-                      {isPassthrough ? '禁用此键' : '清除映射'}
-                    </button>
-                  )}
-                  {isEmpty && canRestorePassthrough && (
-                    <button
-                      type="button"
-                      className="secondary-btn"
-                      disabled={locked}
-                      onClick={() => onQuickGamepadBind(selected, selected, null)}
-                    >
-                      恢复默认直通
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className={styles.ruleList}>
-                {selectedEntries.map(entry => {
-                  const summary = entrySummary(entry);
-                  const inherited = !!layerId && !entry.layerId && entry.kind !== 'setting';
-                  const isLegacyLayer = !!layerId && !profile.layers?.find(l => l.id === layerId)?.patch;
-                  const canDelete = entry.kind !== 'setting' && !(isLegacyLayer && inherited);
-                  return (
-                    <div key={entry.id} className={styles.ruleCard}>
-                      <button
-                        type="button"
-                        className={styles.ruleMain}
-                        disabled={locked}
-                        onClick={() => onOpen(entry)}
-                      >
-                        <div className={styles.ruleTop}>
-                          <strong translate="no">{summary.title}</strong>
-                          {(summary.badge || inherited) && (
-                            <span className={styles.ruleBadge}>
-                              {inherited ? '继承基础层' : summary.badge}
-                            </span>
-                          )}
-                        </div>
-                        <div className={styles.ruleBottom}>
-                          <kbd>{summary.output}</kbd>
-                          <span className={styles.ruleAction}>编辑 →</span>
-                        </div>
-                      </button>
-                      {canDelete && (
-                        <button
-                          type="button"
-                          className={styles.ruleDeleteBtn}
-                          disabled={locked}
-                          aria-label={t('删除') + ' ' + summary.title}
-                          title={t('删除')}
-                          onClick={() => {
-                            if (entry.kind === 'binding') onRemoveAction(entry.index);
-                            else if (entry.kind === 'gamepad') onRemoveGamepad(entry.index);
-                            else if (entry.kind === 'motion' || entry.kind === 'turn') onRemoveMotion?.(entry.kind, entry.index);
-                          }}
-                        >
-                          删除
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
                 {!wholeStick && onAssignPending && unassignedActions.length > 0 && (
                   <div className={styles.pendingAssign}>
                     <span>分配待绑定游戏动作</span>
@@ -887,33 +738,7 @@ export function SimpleMappingView({
                     </div>
                   </div>
                 )}
-
-                {wholeStick && (
-                  <p className={styles.hint}>
-                    {virtual
-                      ? '整杆当前默认直通虚拟摇杆；如需给某个方向或按下单独改键，直接点上方格子。'
-                      : '点上方任意方向或中心「按下」，即可为该方向单独录键或编辑。'}
-                  </p>
-                )}
-                {wholeStick ? (
-                  canRestorePassthrough && (
-                    <button type="button" className="secondary-btn" disabled={locked} onClick={() => onQuickGamepadBind(selected, selected, null)}>
-                      恢复默认直通
-                    </button>
-                  )
-                ) : (
-                  <div className={styles.detailActions}>
-                    <button type="button" className="secondary-btn" disabled={locked || !canAdd} onClick={() => onAdd(selected)}>
-                      添加动作
-                    </button>
-                    {uiMode === 'simple' && (
-                      <button type="button" className="ghost-btn" disabled={locked} onClick={() => onUiMode('pro')}>
-                        专业模式
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
+              </>
             )}
           </div>
         )}

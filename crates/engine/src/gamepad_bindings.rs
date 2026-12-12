@@ -11,6 +11,8 @@ const MAX_GAMEPAD_BINDINGS: usize = 64;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GamepadBinding {
+    #[serde(default, skip_serializing_if = "crate::profile::CueStrength::off")]
+    pub haptic: crate::profile::CueStrength,
     pub input: String,
     pub output: String,
     #[serde(default)]
@@ -40,6 +42,7 @@ impl GamepadBinding {
 
     pub(crate) fn action(&self) -> Action {
         Action {
+            haptic: self.haptic, layer_cues: Default::default(),
             id: None,
             cycle: false,
             name: format!("pad:{}", self.output),
@@ -84,6 +87,7 @@ pub(crate) fn standard_bindings(target: GamepadTarget) -> Vec<GamepadBinding> {
                 .filter(|_| matches!(target, GamepadTarget::DualShock4 | GamepadTarget::DualSense)),
         )
         .map(|name| GamepadBinding {
+            haptic: Default::default(),
             input: name.clone(),
             output: name.clone(),
             threshold: crate::profile::default_threshold(),

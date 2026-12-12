@@ -36,6 +36,7 @@ pub enum RetiredGamepadBackend { Vigem, HidMaestro, UsbIp }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    pub ui_bindings: crate::navigation::UiBindings,
     pub version: u32,
     pub onboarding_pending: bool,
     pub selected_profile: String,
@@ -79,6 +80,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: 1,
+            ui_bindings: Default::default(),
             onboarding_pending: false,
             selected_profile: "gyro".into(),
             device_profiles: BTreeMap::new(),
@@ -443,6 +445,18 @@ impl Settings {
         }
         if self.hide_targets.iter().any(|(path,id)| path.is_empty() || path.len()>2048 || (id!="off" && !crate::visibility::policy::valid_physical_id(id))) {
             bail!("Invalid controller hiding association");
+        }
+        self.ui_bindings.validate()?;
+        let start = format!("F{}", self.ui_bindings.start_function);
+        let stop = format!("F{}", self.ui_bindings.stop_function);
+        let gesture = self.ui_bindings.gesture.map(|index| crate::profile::BUTTONS[usize::from(index)]);
+        let global = self.effective_shortcut_rules();
+        for rule in global.iter().chain(self.games.iter().filter_map(|game| game.switching.as_ref()).flat_map(|policy| &policy.shortcut_rules)) {
+            let conflict = match &rule.trigger {
+                crate::shortcut::ShortcutTrigger::Keyboard { key } => key.key == stop || key.key == start,
+                crate::shortcut::ShortcutTrigger::Gamepad { input } => gesture.iter().all(|id| input.split('+').any(|part| part.trim() == *id)),
+            };
+            anyhow::ensure!(!conflict, "快捷键已被占用");
         }
         self.io_rates.validate()?;
         self.validate_games()?;

@@ -4,6 +4,7 @@ import {StudioIcon} from './StudioIcon';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {t} from '../i18n';
+import {readStudioKeys, studioKeyId} from '../studio-keys';
 import {shortcutFromEvent, shortcutKeys, shortcutLabel, shortcutModifier, shortcutRules, shortcutTriggerIdentity} from '../shortcuts';
 import styles from './CursorSwitchPanel.module.css';
 import {PadShortcutSettings, validatePadShortcut} from './PadShortcutSettings';
@@ -391,6 +392,9 @@ function ShortcutRuleEditor({initial, otherRules, profiles, busy, status, onPrep
     const failure = trigger.kind === 'gamepad' ? validatePadShortcut(trigger.input) : null;
     if (failure) { setError(failure);return; }
     const identity = shortcutTriggerIdentity(trigger);
+    if (trigger.kind === 'keyboard' && Object.values(readStudioKeys()).some(key => studioKeyId(key) === identity)) {
+      setError('快捷键已被占用'); return;
+    }
     if (otherRules.some(rule => shortcutTriggerIdentity(rule.trigger) === identity)) {
       setError(trigger.kind === 'keyboard' ? '同一个键盘快捷键只能用于一条切换规则' : '同一个手柄快捷键只能用于一条切换规则');
       return;

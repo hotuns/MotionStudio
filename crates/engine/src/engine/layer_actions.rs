@@ -5,6 +5,7 @@ use crate::chord_wait::ChordWait;
 
 #[derive(Default)]
 pub(crate) struct Commands {
+    pub cues: [crate::profile::LayerCue; 8],
     pub held: u8,
     pub on: u8,
     pub off: u8,
@@ -13,6 +14,7 @@ pub(crate) struct Commands {
 }
 
 struct Observed {
+    cues: Vec<(u8, crate::profile::LayerCue)>,
     commands: Commands,
     holding: u8,
     shadowed_by: u8,
@@ -95,7 +97,17 @@ impl LayerActions {
                     }
                 { shadowed_by |= 1 << i; }
             }
-            Some(Observed {
+            let cues = action.output.split('+').filter_map(|token| {
+                let token = token.trim();
+                let cue = action.layer_cues.get(token).copied().unwrap_or(crate::profile::LayerCue { haptic: action.haptic, show_name: false });
+                if cue == Default::default() { return None; }
+                let (kind, id) = crate::layers::operation(token)?;
+                let mask = if kind == "reset" { u8::MAX } else {
+                    1 << base.layers.iter().position(|layer| layer.id == id)?
+                };
+                Some((mask,cue))
+            }).collect();
+            Some(Observed { cues,
                 shadowed_by,
                 commands, holding: 0,
                 index,
@@ -137,14 +149,29 @@ impl LayerActions {
             // Two distinct short pulses can overlap without a low report.
             item.fresh = !item.action.toggle && active && state.active
                 && state.gate.activation_serial() != serial;
+            let prior_hold = item.holding;
+            let mut issued = 0;
             if !active || !enabled { item.holding = 0; }
             if enabled && item.shadowed_by & higher == 0 && active && (!state.active || item.fresh) {
                 item.holding = item.commands.held;
                 if edges {
+                    issued = item.commands.on | item.commands.off | item.commands.toggle;
+                    if item.commands.reset { issued = u8::MAX; }
                     out.on |= item.commands.on;
                     out.off |= item.commands.off;
                     out.toggle |= item.commands.toggle;
                     out.reset |= item.commands.reset;
+                }
+            }
+            if edges {
+                let touched = issued | (prior_hold ^ item.holding);
+                for &(mask, cue) in &item.cues {
+                    for (i, dest) in out.cues.iter_mut().enumerate() {
+                        if touched & mask & (1 << i) != 0 {
+                            dest.haptic = dest.haptic.max(cue.haptic);
+                            dest.show_name |= cue.show_name;
+                        }
+                    }
                 }
             }
             out.held |= item.holding;

@@ -307,7 +307,7 @@
 
 .listHeader {
   display: grid;
-  grid-template-columns: minmax(140px, 1.35fr) minmax(120px, 1fr) minmax(130px, 1fr) 156px;
+  grid-template-columns: minmax(150px, 1.4fr) minmax(130px, 1fr) minmax(150px, 1.15fr) 124px;
   gap: 12px;
   padding: 6px 12px;
   font-size: 11px;
@@ -370,27 +370,54 @@
 
 .rowList {
   display: grid;
-  gap: 2px;
+  gap: 4px;
 }
 
-.actionRow {
+.rowCard {
   display: grid;
-  grid-template-columns: minmax(140px, 1.35fr) minmax(120px, 1fr) minmax(130px, 1fr) 156px;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
+  gap: 0;
   border: 1px solid transparent;
   border-radius: var(--control-radius);
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
-.actionRow[data-swapping='true'] {
+.rowCard:hover {
+  background: color-mix(in srgb, var(--bg-btn-hover) 55%, transparent);
+}
+
+.rowCard[data-expanded='true'] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--panel-border));
+  background: var(--bg-1);
+}
+
+.rowCard[data-swapping='true'] {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, var(--bg-1));
 }
 
-.actionRow:hover {
-  background: color-mix(in srgb, var(--bg-btn-hover) 55%, transparent);
+.actionRow {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.4fr) minmax(130px, 1fr) minmax(150px, 1.15fr) 124px;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 12px;
+}
+
+.rowExtra {
+  display: grid;
+  gap: 8px;
+  padding: 0 12px 10px;
+}
+
+.triggerCell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.triggerCell select {
+  width: 100%;
+  min-width: 0;
 }
 
 .nameCell {
@@ -408,7 +435,7 @@
   border-radius: var(--control-radius);
   background: transparent;
   color: var(--text-strong);
-  font: 550 13px/1.4 inherit;
+  font: 600 14px/1.35 inherit;
   text-align: left;
   cursor: pointer;
   overflow-wrap: anywhere;
@@ -566,15 +593,17 @@
   margin-top: 8px;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 860px) {
   .listHeader {
     display: none;
+  }
+  .rowCard {
+    border-top: 1px solid var(--panel-border);
+    border-radius: 0;
   }
   .actionRow {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 8px;
-    border-top: 1px solid var(--panel-border);
-    border-radius: 0;
   }
   .nameCell {
     grid-column: 1 / -1;

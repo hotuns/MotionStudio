@@ -1,4 +1,4 @@
-import {layerOps} from '../types';
+import {layerOps,type CueStrength,type LayerCue} from '../types';
 import {useControllerLayout} from './ControllerLayoutPicker';
 import {controllerInputLabel, type ControllerIdentity} from './controller-layout';
 import {useEffect,useRef,useState} from 'react';
@@ -14,9 +14,16 @@ import {ActionTriggerFields,InputCaptureButton,ControllerInputChoices} from './B
 import {OptionPicker} from './OptionPicker';
 import {t} from '../i18n';
 import {outputChoices} from './binding-choices';
+import {MotionChoice} from './AdvancedMotion';
 import {Dialog,Range,Toggle} from './Controls';
 import styles from './ActionEditor.module.css';
 import {keyboardKeys,modifierOutputs as modifiers} from '../keyboard';
+
+const cueOptions = [['off','关闭'],['low','轻'],['medium','中'],['high','强']] as const;
+function CuePicker({label,value,onChange}:{label:string;value?:CueStrength;onChange:(strength:CueStrength)=>void}) {
+  return <MotionChoice label={label} value={value??'off'} options={cueOptions}
+    onChange={value=>onChange(value as CueStrength)}/>;
+}
 
 const primaryModifiers=['key:CTRL','key:ALT','key:SHIFT'];
 const keyboardRows=[['ESC',...keyboardKeys.filter(key=>key.group==='function'&&Number(key.name.slice(1))<=12).map(key=>key.name)],['GRAVE',...'1234567890','MINUS','EQUALS','BACKSPACE'],['TAB',...'QWERTYUIOP','LEFTBRACKET','RIGHTBRACKET','BACKSLASH'],['CAPSLOCK',...'ASDFGHJKL','SEMICOLON','APOSTROPHE','ENTER'],[...'ZXCVBNM','COMMA','PERIOD','SLASH'],['SPACE','LEFT','UP','DOWN','RIGHT','DELETE']];
@@ -32,7 +39,7 @@ const sectionForOutput=(value:string):KeyboardSection=>{
   return key?.group==='numpad'?'numpad':key?.group==='navigation'||key?.group==='modifier'&&!primaryModifiers.includes('key:'+key.name)||key?.group==='function'&&Number(key.name.slice(1))>12?'extended':'main';
 };
 
-export function ActionEditor({action,isNew,profile,baseActions,index,previousPad,stickRecording,canRecordStick,onRecordStick,onChange,onClose,onSubmit,onDelete,capture,onCapture,onCancelCapture,onAssignEscape,busy,error,layerName,navigation=false,split=false,device}:{action:Action;isNew:boolean;profile?:Profile;baseActions?:Action[];index:number|null;previousPad?:number;stickRecording?:GamepadBindingRecording;canRecordStick:boolean;onRecordStick:(onInput:(input:string)=>void)=>void;onChange:(patch:Partial<Action>)=>void;onClose:()=>void;onSubmit:(travel:boolean)=>void;onDelete?:()=>void;capture:Capture|null;onCapture:(kind:CaptureKind,outerRing?:boolean,replaceOutput?:boolean)=>void;onCancelCapture:()=>void;onAssignEscape:()=>void;busy:boolean;error?:string;layerName?:string;navigation?:boolean;split?:boolean;device?:ControllerIdentity|null}) {
+export function ActionEditor({action,isNew,profile,baseActions,index,previousPad,stickRecording,canRecordStick,onRecordStick,onChange,onClose,onSubmit,onDelete,capture,onCapture,onCancelCapture,onAssignEscape,busy,error,layerName,gestureLabel,navigation=false,split=false,device}:{action:Action;isNew:boolean;profile?:Profile;baseActions?:Action[];index:number|null;previousPad?:number;stickRecording?:GamepadBindingRecording;canRecordStick:boolean;onRecordStick:(onInput:(input:string)=>void)=>void;onChange:(patch:Partial<Action>)=>void;onClose:()=>void;onSubmit:(travel:boolean)=>void;onDelete?:()=>void;capture:Capture|null;onCapture:(kind:CaptureKind,outerRing?:boolean,replaceOutput?:boolean)=>void;onCancelCapture:()=>void;onAssignEscape:()=>void;busy:boolean;error?:string;layerName?:string;gestureLabel?:string;navigation?:boolean;split?:boolean;device?:ControllerIdentity|null}) {
   const layout=useControllerLayout(device);
   const [multi,setMulti]=useState(chordParts(action.output).length>1);
   const [continuousTrigger,setContinuousTrigger]=useState(previousPad!==undefined && padLayout.triggers.includes(action.input) && padLayout.triggers.includes(action.output.slice(4)));
@@ -52,6 +59,7 @@ export function ActionEditor({action,isNew,profile,baseActions,index,previousPad
     previousCapture.current=capture?.kind;
   },[capture?.kind,action.output]);
   const input=chordParts(action.input),output=chordParts(action.output),locked=busy||!!capture||!!stickRecording;
+  const layerOutputs=output.filter(token=>token.startsWith('layer:'));
   const target=profile?.virtual_gamepad ?? 'none';
   const padButtons=virtualGamepadControls(target);
   const padOutput=output.length===1 && output[0].startsWith('pad:') ? output[0].slice(4) : '';
@@ -157,6 +165,8 @@ export function ActionEditor({action,isNew,profile,baseActions,index,previousPad
           </div>}
 
           {!travel&&<><div className={styles.sectionHeading}>触发方式</div><ActionTriggerFields cycling={action.cycle} action={action} onChange={onChange} peers={triggerPeers(profile,previousPad===undefined?'action':'gamepad',previousPad??index)}/></>}
+          {!layerOutputs.length&&<CuePicker label="触发触觉强度" value={action.haptic} onChange={haptic=>onChange({haptic})}/>}
+          {travel&&action.haptic&&action.haptic!=='off'&&<Range label="触觉触发阈值" value={action.threshold} min={0} max={0.95} step={0.05} onChange={threshold=>onChange({threshold})}/>}
           {analog&&!travel&&<Range label="触发阈值" value={action.threshold} min={0} max={0.95} step={0.05} onChange={threshold=>onChange({threshold})} help="扳机或摇杆推到这个比例时才算按下。"/>}
         </fieldset>
       </section>
@@ -200,7 +210,16 @@ export function ActionEditor({action,isNew,profile,baseActions,index,previousPad
             <option value="one">单个输出</option><option value="multi">组合输出</option>
             <option value="cycle" disabled={action.output.includes('layer:')}>按次循环</option>
           </select>}</div>
-          {invalidHold&&<p role="alert">按住启用层需要选择按住触发，并关闭输出保持。</p>}
+          {layerOutputs.map(token=>{
+            const cue=action.layer_cues?.[token]??{haptic:action.haptic};
+            const patch=(update:LayerCue)=>onChange({layer_cues:{...action.layer_cues,[token]:{...cue,...update}}});
+            return <div className={styles.reuseBar} key={token}>
+              <span>{actionOutputLabel(token,target,profile?.layers)}</span>
+              <CuePicker label="切层震动" value={cue.haptic} onChange={haptic=>patch({haptic})}/>
+              <Toggle label="切换时显示层名" value={!!cue.show_name} onChange={show_name=>patch({show_name})}/>
+            </div>;
+          })}
+          {invalidHold&&<p role="alert">按住启用层需要选择普通按压，并关闭输出保持。</p>}
           {tab==='layer'?<div className={styles.layerChoices}>
             <select aria-label="层操作" value={operation} onChange={e=>setOperation(e.target.value)}>
               {Object.entries(layerOps).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}
@@ -248,7 +267,7 @@ export function ActionEditor({action,isNew,profile,baseActions,index,previousPad
         </fieldset>
       </section>
     </div>
-    {capture&&<p className={styles.recording} role="status">{capture.kind==='key'?'按下组合键或鼠标按钮，全部松开后完成；也可滚动滚轮。':'同时按住手柄按键或摇杆方向，全部松开后完成。'} Esc 取消录入。{navigation&&' View + Menu 取消录入。'}
+    {capture&&<p className={styles.recording} role="status">{capture.kind==='key'?'按下组合键或鼠标按钮，全部松开后完成；也可滚动滚轮。':'同时按住手柄按键或摇杆方向，全部松开后完成。'} Esc 取消录入。{navigation&&gestureLabel&&<> {gestureLabel} · {t('取消录入')}</>}
       {!!capture.preview?.length&&<strong> {capture.kind==='key'?outputLabel(capture.preview.join('+')):inputName(capture.preview.join('+'))}</strong>}</p>}
   </Dialog>;
 }

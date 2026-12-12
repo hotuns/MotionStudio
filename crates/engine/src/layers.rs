@@ -62,6 +62,7 @@ struct LayerState {
 /// Lifecycle and physical-condition adapter; the latch is FlexInput's switch.
 #[derive(Default)]
 pub struct LayerActivation {
+    pub change_cue: crate::profile::LayerCue,
     states: Vec<LayerState>,
     stack: Vec<usize>,
     latched: u8,
@@ -238,6 +239,14 @@ impl LayerActivation {
         }
         for (owner, actions) in &mut self.scoped {
             if active & (1 << *owner) == 0 { actions.cancel_holds(u8::MAX); }
+        }
+        self.change_cue = Default::default();
+        let previous = self.stack.iter().fold(0u8, |mask,i| mask | (1 << i));
+        for (i, cue) in commands.cues.iter().enumerate() {
+            if (previous ^ active) & (1 << i) != 0 {
+                self.change_cue.haptic = self.change_cue.haptic.max(cue.haptic);
+                self.change_cue.show_name |= cue.show_name;
+            }
         }
         self.stack.retain(|&i| active & (1 << i) != 0);
         for i in 0..profile.layers.len() {

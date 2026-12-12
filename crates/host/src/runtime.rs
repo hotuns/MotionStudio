@@ -237,6 +237,10 @@ pub struct Runtime {
     consumed_calibration_buttons: BTreeSet<u8>,
     pad_shortcut_edges: Vec<PadShortcutEdges>,
     feedback: motion_core::feedback::FeedbackRouter,
+    cue_until: Option<Instant>,
+    cue_level: f32,
+    relay_game_grip: [u8; 4],
+    last_game_levels: motion_core::feedback::FeedbackFrame,
     grip_rumble: Option<motion_core::dualsense::GripRumble>,
     sony_relay: Option<motion_core::dualsense_relay::Relay>,
     haptics: Option<motion_core::haptics::Session>,
@@ -384,6 +388,8 @@ impl Runtime {
             consumed_calibration_buttons: BTreeSet::new(),
             pad_shortcut_edges: vec![],
             feedback: Default::default(),
+            last_game_levels: Default::default(),
+            cue_until: None, cue_level: 0., relay_game_grip: [0;4],
             grip_rumble: None,
             sony_relay: None,
             haptics: None,
@@ -415,6 +421,11 @@ impl Runtime {
         Ok(())
     }
     fn reset_feedback(&mut self) -> Result<()> {
+        let cue_owned = self.cue_until.take().is_some();
+        self.cue_level = 0.;
+        self.relay_game_grip = [0;4];
+        self.last_game_levels = Default::default();
+        if let Some(engine) = &mut self.engine { engine.pending_haptic = Default::default(); }
         self.end_grip_playback();
         self.signals.motors([0.; 2]);
         self.apex_mode=None;
@@ -422,7 +433,7 @@ impl Runtime {
         if let Some(session) = &self.haptics {
             session.bus.suspend();
         }
-        let owned = self.feedback.status.active
+        let owned = cue_owned || self.feedback.status.active
             || self.feedback.status.rumble != [0.; 2]
             || self.feedback.status.lightbar.is_some();
         let sequence = self
@@ -435,6 +446,7 @@ impl Runtime {
             .as_ref()
             .map(|engine| engine.profile.feedback.clone())
             .unwrap_or_default();
+        self.last_game_levels.sequence = sequence;
         self.feedback.suspend(sequence, &config);
         if let Some(sdl) = self.sdl.as_mut().filter(|_| owned && self.sony_relay.is_none()) {
             if self.haptics.is_some() {
@@ -548,7 +560,28 @@ impl Runtime {
             && self.gamepad_output_configured()
             && (probing || !self.output_paused())
             && !self.status.ui_navigation;
-        if let Some(mut frame) = self.output.as_mut().and_then(|output| output.feedback()) {
+        let pending = self.engine.as_mut().map(|e| std::mem::take(&mut e.pending_haptic)).unwrap_or_default();
+        let was_cue = self.cue_until.is_some();
+        let enabled = self.status.emitting && !self.status.ui_navigation && !self.output_paused()
+            && self.engine.as_ref().is_some_and(|e| !e.is_measuring() && e.profile.feedback.rumble_enabled);
+        let now = Instant::now();
+        if enabled && !pending.off() {
+            self.cue_until = Some(now + Duration::from_millis(65));
+            self.cue_level = pending.level();
+        } else if !enabled || self.cue_until.is_some_and(|until| now >= until) {
+            self.cue_until = None;
+            self.cue_level = 0.;
+        }
+        let frame = self.output.as_mut().and_then(|output| output.feedback());
+        if frame.is_some() || was_cue || self.cue_until.is_some() {
+            // A worker tick without a new frame must preserve game levels while
+            // the cue expires, without replaying trigger, grip or speaker edges.
+            let mut frame = if let Some(frame) = frame {
+                self.last_game_levels.sequence = frame.sequence;
+                self.last_game_levels.rumble = frame.rumble;
+                self.last_game_levels.lightbar = frame.lightbar;
+                frame
+            } else { self.last_game_levels.clone() };
             let mut cfg = self
                 .engine
                 .as_ref()
@@ -582,8 +615,24 @@ impl Runtime {
                 self.grip_rumble.as_ref()
                     .map_or([0.; 2], |bus| bus.levels(active && cfg.rumble_enabled))
             };
-            let mut plan = self.feedback.tick(&frame, &cfg, active, now, grips);
+            let cue = self.cue_level;
+            let mixed = grips.map(|level| level.max(cue));
+            let mut plan = self.feedback.tick(&frame, &cfg, active || self.cue_until.is_some(), now, mixed);
             if let Some(relay) = &mut self.sony_relay {
+                if let Some(command) = frame.grip_updates.last() { self.relay_game_grip = *command; }
+                if cue > 0. || was_cue {
+                    let mut grip = self.relay_game_grip;
+                    if cue > 0. {
+                        grip[0] |= 1;
+                        let motor = (255. * cue * cfg.rumble_gain) as u8;
+                        grip[2] = grip[2].max(motor);
+                        grip[3] = grip[3].max(motor);
+                        for update in &mut frame.grip_updates {
+                            update[0] |= 1; update[2] = update[2].max(motor); update[3] = update[3].max(motor);
+                        }
+                    }
+                    if frame.grip_updates.last() != Some(&grip) { frame.grip_updates.push(grip); }
+                }
                 if let Err(error) = relay.update(
                     active,
                     frame.trigger_updates,
@@ -1494,7 +1543,7 @@ impl Runtime {
                 let watching = matches!(request.command, Command::WatchSignals | Command::WatchOutput
                     | Command::StartStickPrecision { .. } | Command::EndStickPrecision { .. });
                 let shutdown = matches!(request.command, Command::Shutdown);
-                let shortcut_update = matches!(&request.command, Command::SetPadShortcuts { .. });
+                let shortcut_update = matches!(&request.command, Command::SetPadShortcuts { .. } | Command::SetUiBindings { .. });
                 let status_before_reply = shortcut_update
                     || matches!(
                         &request.command,
@@ -1614,6 +1663,14 @@ impl Runtime {
                             self.start_curve_probe(session_id, expected_revision, push, percent, travel, laps, align)
                         }
                         Command::CancelCurveProbe { session_id } => self.cancel_curve_probe(session_id),
+                        Command::SetUiBindings { bindings } => {
+                            bindings.validate()?;
+                            motion_core::output::STOP_FUNCTION.store(bindings.stop_function, std::sync::atomic::Ordering::Relaxed);
+                            self.navigation.bindings = bindings;
+                            self.navigation.update(&self.status.buttons, &self.status.axes, true);
+                            self.status.navigation_held = self.navigation.held.clone();
+                            Ok(())
+                        }
                         Command::SetPadShortcuts { bindings } => self.set_pad_shortcuts(bindings),
                         Command::Scan => self.scan(),
                         Command::Calibrate => {
@@ -2397,8 +2454,17 @@ impl Runtime {
             .map(|i| config.profile.layers[*i].name.clone())
             .collect();
         self.active_layers = active;
+        let cue = self.layer_activation.change_cue;
         if feedback_changed {
             self.reset_feedback()?;
+        }
+        if allow_edges && self.status.emitting && !self.output_paused() {
+            if let Some(engine) = &mut self.engine {
+                if !cue.haptic.off() { engine.pending_haptic = cue.haptic; }
+            }
+            if cue.show_name {
+                let _ = self.publisher.0.try_send(Event::LayerNotice { name: self.status.active_layers.last().cloned() });
+            }
         }
         // Dispatcher diffs desired state: a shared ADS key remains held.
         self.publish_status();
@@ -2946,7 +3012,7 @@ impl Runtime {
     pub fn tick(&mut self) -> Result<()> {
         if self.config.is_some() && (emergency_stop()
             || matches!(&self.output, Some(Output::Live(w)) if w.emergency())) {
-            self.stop_mapping("F12 紧急停止：输出已释放")?;
+            self.stop_mapping("紧急停止：输出已释放")?;
             self.publish_status();
         }
         if let Some(Output::Live(writer)) = &self.output {
@@ -3961,6 +4027,7 @@ mod tests {
             sustain: true,
             turbo_ms: None,
             allow_simultaneous: false,
+            haptic: Default::default(), layer_cues: Default::default(),
             chord_wait_ms: 80,
             toggle: false,
         }];
@@ -4556,6 +4623,23 @@ mod tests {
             sensor_queue_drops: None,
             protected_devices: Vec::new(),
         }
+    }
+
+    #[test]
+    fn binding_cue_without_a_virtual_pad_expires_and_capture_suppresses_it() {
+        use motion_core::profile::CueStrength;
+        let (mut runtime, _, _rx) = fixture();
+        runtime.status.emitting = true;
+        runtime.engine.as_mut().unwrap().pending_haptic = CueStrength::Medium;
+        runtime.update_feedback();
+        assert_eq!(runtime.feedback.status.rumble, [CueStrength::Medium.level(); 2]);
+        runtime.cue_until = Some(Instant::now());
+        runtime.update_feedback();
+        assert_eq!(runtime.feedback.status.rumble, [0.; 2]);
+        runtime.status.binding_capture = true;
+        runtime.engine.as_mut().unwrap().pending_haptic = CueStrength::High;
+        runtime.update_feedback();
+        assert!(runtime.cue_until.is_none());
     }
 
     #[test]

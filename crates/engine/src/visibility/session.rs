@@ -107,7 +107,7 @@ impl Session {
             ensure!(Instant::now() < end, "手柄隐藏恢复进程响应超时");
             if initializing_output {
                 crate::hidmaestro::heartbeat()?;
-                ensure!(!crate::output::emergency_stop(), "F12 已取消手柄隐藏准备");
+                ensure!(!crate::output::emergency_stop(), "停止键已取消手柄隐藏准备");
             }
             std::thread::sleep(Duration::from_millis(2));
         }

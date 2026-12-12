@@ -591,6 +591,10 @@ pub enum TimestampSource {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Action {
+    #[serde(default, skip_serializing_if = "CueStrength::off")]
+    pub haptic: CueStrength,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub layer_cues: std::collections::BTreeMap<String, LayerCue>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cycle: bool,
     /// Stable only when referenced by a layer. Old profiles require no migration.
@@ -618,6 +622,16 @@ pub struct Action {
     #[serde(default = "default_chord_wait_ms")]
     pub chord_wait_ms: u32,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CueStrength { #[default] Off, Low, Medium, High }
+impl CueStrength {
+    pub fn off(&self) -> bool { *self == Self::Off }
+    pub fn level(self) -> f32 { match self { Self::Off=>0., Self::Low=>0.18, Self::Medium=>0.4, Self::High=>0.7 } }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LayerCue { pub haptic: CueStrength, pub show_name: bool }
 pub(crate) fn default_chord_wait_ms() -> u32 {
     80
 }

@@ -1,0 +1,433 @@
+.wrap {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.subTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.subTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 999px;
+  background: var(--bg-1);
+  color: var(--text-mid);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.subTab:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text-strong);
+}
+
+.subTab[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-1));
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.commandList {
+  display: grid;
+  gap: 8px;
+}
+
+.commandCard {
+  display: grid;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--control-radius);
+  background: var(--bg-1);
+  transition: border-color .12s ease;
+}
+
+.commandCard[data-expanded='true'] {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--panel-border));
+}
+
+.commandCard[data-recording='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-1));
+}
+
+.commandRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.triggerSelect {
+  flex: 0 0 auto;
+  min-width: 90px;
+  max-width: 114px;
+  min-height: 32px;
+  padding: 3px 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: 7px;
+  background: var(--bg-2);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.triggerSelect:hover:not(:disabled),
+.triggerSelect:focus-visible {
+  border-color: var(--accent);
+}
+
+.staticTag {
+  flex: 0 0 auto;
+  padding: 5px 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: 7px;
+  background: var(--bg-2);
+  color: var(--text-mid);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cameraTag {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--panel-border));
+  color: var(--accent);
+}
+
+.outputBtn {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 7px;
+  background: var(--bg-2);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.outputBtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.outputText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outputName {
+  flex-shrink: 0;
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 450;
+  color: var(--text-muted);
+}
+
+.iconBtn {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-mid);
+  cursor: pointer;
+}
+
+.iconBtn:hover:not(:disabled) {
+  border-color: var(--panel-border);
+  background: var(--bg-2);
+  color: var(--text-strong);
+}
+
+.iconBtn[aria-expanded='true'],
+.iconBtn[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-2));
+  color: var(--accent);
+}
+
+.iconBtn:disabled {
+  opacity: .4;
+  cursor: default;
+}
+
+.deleteIconBtn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--danger-text) 40%, var(--panel-border));
+  color: var(--danger-text);
+  background: color-mix(in srgb, var(--danger-text) 10%, var(--bg-2));
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding-left: 2px;
+}
+
+.metaBadge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--panel-border);
+  background: var(--bg-2);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.chordBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-2);
+  border: 1px dashed var(--panel-border);
+  font-size: 11px;
+  color: var(--text-mid);
+}
+
+.chordChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--panel-border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-1));
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.chordChip:hover:not(:disabled) {
+  border-color: var(--danger-text);
+  color: var(--danger-text);
+}
+
+.chordPickerWrap {
+  min-width: 140px;
+  flex: 1 1 140px;
+}
+
+.subOutputs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding-left: 2px;
+}
+
+.subOutputLabel {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.subChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  background: var(--bg-2);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.subChip:hover:not(:disabled) {
+  border-color: var(--danger-text);
+  color: var(--danger-text);
+}
+
+.gearDrawer {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--panel-border);
+}
+
+.gearSection {
+  display: grid;
+  gap: 8px;
+}
+
+.gearActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gearActions button {
+  min-height: 28px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.nameField {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-mid);
+}
+
+.nameField input {
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--control-radius);
+  background: var(--bg-2);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 12px;
+}
+
+.nameField input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.cueRow {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--bg-2);
+  border: 1px solid var(--panel-border);
+}
+
+.cueHeader {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-strong);
+}
+
+.cueChoice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-mid);
+}
+
+.cueChoice select {
+  min-height: 28px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.emptyCard {
+  display: grid;
+  gap: 10px;
+  padding: 16px 14px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--section-radius);
+  background: var(--bg-1);
+  text-align: center;
+}
+
+.emptyCard p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.footerActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.addBtn {
+  width: 100%;
+  justify-content: center;
+}
+
+.competitionHint {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--panel-border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-1));
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-mid);
+}
+
+.recordingBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-1));
+  font-size: 12px;
+  color: var(--text-strong);
+}
+
+.recordingActions {
+  display: flex;
+  gap: 6px;
+}
+
+.hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}

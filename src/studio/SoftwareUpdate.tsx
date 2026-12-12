@@ -6,7 +6,7 @@ import type { StudioUpdate } from './software-update';
 import type { UpdateSource } from '../types';
 import styles from './SettingsPage.module.css';
 
-export function SoftwareUpdate({ update, preference, busy, onSourceChange, blocked, onInstall, onOpenReleases }: {
+export function SoftwareUpdate({ update, preference, busy, onSourceChange, blocked, onInstall, onOpenReleases, onShowNotes }: {
   update: StudioUpdate;
   preference?: UpdateSource | null;
   busy: boolean;
@@ -14,6 +14,7 @@ export function SoftwareUpdate({ update, preference, busy, onSourceChange, block
   blocked: string | null;
   onInstall: () => void;
   onOpenReleases: () => void;
+  onShowNotes: () => void;
 }) {
   const [confirm, setConfirm] = useState(false);
   const { result, release, activity, transfer, error } = update;
@@ -33,8 +34,11 @@ export function SoftwareUpdate({ update, preference, busy, onSourceChange, block
           {result && <> · {development ? '开发版' : portable ? '免安装版' : '安装版'}</>}
         </p>
       </div>
-      <button type="button" className="secondary-btn"
-        disabled={development || !!activity} onClick={() => void update.check()}>检查更新</button>
+      <div className={styles.actions}>
+        <button type="button" className="secondary-btn" aria-haspopup="dialog" onClick={onShowNotes}>查看更新说明</button>
+        <button type="button" className="secondary-btn"
+          disabled={development || !!activity} onClick={() => void update.check()}>检查更新</button>
+      </div>
     </div>
     <label className={styles.field}>
       <span>更新来源</span>

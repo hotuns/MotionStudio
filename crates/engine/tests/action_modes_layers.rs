@@ -22,6 +22,7 @@ fn action(mode: Trigger) -> Action {
         sustain: true,
         turbo_ms: None,
         allow_simultaneous: false,
+        haptic: Default::default(), layer_cues: Default::default(),
         chord_wait_ms: 80,
         toggle: false,
     }
@@ -521,5 +522,50 @@ fn cycle_steps_once_per_press_and_releases_only_the_selected_key() {
         assert_eq!(e.mapping_status()[0].output, key);
         e.process(&button_at(false, now+100_000_000));
         assert!(e.frame.held.is_empty());
+    }
+}
+
+#[test]
+fn binding_haptic_follows_long_press_decision_and_does_not_repeat_while_held() {
+    use motion_core::profile::CueStrength::*;
+    let mut p = profile();
+    let mut binding = action(Trigger::Long);
+    binding.haptic = Medium;
+    p.actions.push(binding);
+    let mut e = Engine::new(p).unwrap();
+    e.process(&button(true));
+    assert_eq!(e.pending_haptic, Off);
+    e.process(&button(false));
+    assert_eq!(e.pending_haptic, Off);
+    e.process(&button(true));
+    for _ in 0..3 { e.advance(0.04, 0); }
+    assert_eq!(std::mem::take(&mut e.pending_haptic), Medium);
+    e.advance(0.04, 0);
+    e.process(&button(false));
+    assert_eq!(e.pending_haptic, Off);
+}
+
+#[test]
+fn layer_cue_belongs_to_its_command_and_requires_a_changed_layer() {
+    use motion_core::profile::{CueStrength, LayerCue};
+    let mut p = profile();
+    p.layers = vec![overlay("a")];
+    let token = "layer:hold:a";
+    let mut hold = command("south",token);
+    let cue = LayerCue { haptic: CueStrength::Low, show_name: true };
+    hold.haptic = CueStrength::High;
+    hold.layer_cues.insert(token.into(),cue);
+    p.actions = vec![hold, command("east","layer:on:a")];
+    let p = parse_profile(&toml::to_string_pretty(&p).unwrap()).unwrap();
+    let mut state = layers::LayerActivation::default();
+    let mut engine = Engine::new(p.clone()).unwrap();
+    engine.process(&button(true));
+    assert_eq!(engine.pending_haptic, CueStrength::Off);
+    for (pins, expected) in [
+        (vec!["south"],cue), (vec!["south"],LayerCue::default()), (vec![],cue),
+        (vec!["east"],LayerCue::default()), (vec!["east","south"],LayerCue::default()),
+    ] {
+        state.sample(&p,true,|pin,_| f32::from(pins.contains(&pin)));
+        assert_eq!(state.change_cue,expected);
     }
 }

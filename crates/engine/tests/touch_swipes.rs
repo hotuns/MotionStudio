@@ -25,6 +25,7 @@ fn profile() -> Profile {
             sustain: true,
             turbo_ms: None,
             allow_simultaneous: false,
+            haptic: Default::default(), layer_cues: Default::default(),
             chord_wait_ms: 80,
             toggle: false,
         });

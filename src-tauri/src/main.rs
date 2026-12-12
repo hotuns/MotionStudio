@@ -346,6 +346,24 @@ async fn set_ui_navigation(
     .await
 }
 #[tauri::command]
+async fn save_action_map_png(window: tauri::WebviewWindow, filename: String, png: Vec<u8>) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    background(move || {
+        if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err("Invalid PNG image".into());
+        }
+        let Some(file) = window.dialog().file().set_parent(&window)
+            .add_filter("PNG", &["png"]).set_file_name(filename).blocking_save_file()
+        else { return Ok(false); };
+        let path = file.into_path().map_err(text)?;
+        if !path.extension().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("png")) {
+            return Err("Please choose a .png filename".into());
+        }
+        motion_core::storage::atomic_write(&path, &png).map_err(text)?;
+        Ok(true)
+    }).await
+}
+#[tauri::command]
 async fn export_profile(
     state: State<'_, AppState>,
     id: String,
@@ -1046,7 +1064,7 @@ fn main() {
                     overlay_state.client.log(error);
                 }
             });
-            policy::start(state);
+            policy::start(state, app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1115,6 +1133,7 @@ fn main() {
             set_ui_navigation,
             import_files::read_import_file,
             export_profile,
+            save_action_map_png,
             delete_profile,
             save_settings,
             hide_target_ready,

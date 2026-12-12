@@ -484,7 +484,21 @@ fn same_competitors(action: &Action, old: &[Action], new: &[Action]) -> bool {
 // Validated analog destinations each have exactly one physical source. Keep
 // those direct wires separate so a moving stick cannot invalidate unrelated
 // button conditions. Thresholds, chords and directions remain graph inputs.
+#[derive(Default)]
+struct TravelCue {
+    strength: crate::profile::CueStrength,
+    threshold: f32,
+    held: bool,
+}
+impl TravelCue {
+    fn sample(&mut self, amount: f32, edges: bool, cue: &mut crate::profile::CueStrength) {
+        let active = amount > if self.held { (self.threshold - 0.08).max(0.) } else { self.threshold };
+        if edges && active && !self.held { *cue = (*cue).max(self.strength); }
+        self.held = active;
+    }
+}
 struct TriggerWire {
+    cue: TravelCue,
     input: String,
     output: String,
     digital: &'static str,
@@ -494,7 +508,7 @@ struct TriggerWire {
 // Only this graph is combinational. Physical calibration, trigger stages, press
 // competition and action timers run outside it, including on unchanged ticks.
 struct ControlGraph {
-    stick_wires: Vec<(Stick, Stick)>,
+    stick_wires: Vec<(Stick, Stick, TravelCue)>,
     trigger_wires: Vec<TriggerWire>,
     repeats: Vec<usize>,
     runner: GraphRunner,
@@ -510,10 +524,11 @@ impl ControlGraph {
         if profile.virtual_gamepad != GamepadTarget::None {
             for binding in profile.gamepad_bindings.iter().flatten().filter(|b| b.is_analog()) {
                 let input = binding.input.trim();
+                let cue = TravelCue { strength: binding.haptic, threshold: binding.threshold, held: false };
                 if let Some(output) = pad_binding::stick(&binding.output) {
-                    stick_wires.push((pad_binding::stick(input).expect("validated stick"), output));
+                    stick_wires.push((pad_binding::stick(input).expect("validated stick"), output, cue));
                 } else {
-                    trigger_wires.push(TriggerWire {
+                    trigger_wires.push(TriggerWire { cue,
                         input: input.into(),
                         output: binding.output.clone(),
                         digital: pad_binding::trigger_button(&binding.output).expect("validated trigger"),
@@ -709,6 +724,7 @@ pub struct Engine {
     mapped_actions: Vec<Action>,
     action_states: Vec<ActionState>,
     chord_wait: crate::chord_wait::ChordWait,
+    pub pending_haptic: crate::profile::CueStrength,
     action_time_ns: u64,
     rotated_stick: Option<(Stick, Vec2)>,
     turn_stick: f32,
@@ -745,6 +761,7 @@ struct ActionState {
     gate: flexinput_engine::eval::PressGate,
     latch: flexinput_engine::eval::SwitchLatch,
     turbo_gate: flexinput_engine::eval::PressGate,
+    cue_serial: u64,
     latch_serial: u64,
     reason: &'static str,
     hold_back: flexinput_engine::eval::OutputHoldBack,
@@ -768,6 +785,7 @@ impl ActionState {
             self.hold_back = Default::default();
             self.latch = Default::default();
             self.latch_serial = 0;
+            self.cue_serial = 0;
             self.turbo_gate = Default::default();
             self.reason = "consumed";
             // Suppress this release, but clear the baseline immediately.
@@ -789,6 +807,7 @@ impl ActionState {
                 self.blocked = false;
                 self.gate = Default::default();
                 self.latch_serial = 0;
+                self.cue_serial = 0;
             }
             false
         } else {
@@ -948,6 +967,7 @@ impl Engine {
                     ..Default::default()
                 })
                 .collect(),
+            pending_haptic: Default::default(),
             action_time_ns: 0,
             gyro: gyro_graph(&profile),
             jsm: Box::new(jsm::JsmAim::new(&profile.gyro, profile.input.deadzone(&profile, profile.gyro.motion.flick.stick == Stick::Left))),
@@ -1233,7 +1253,9 @@ impl Engine {
             self.flick_snapshot_blocked =
                 flick.enabled && self.stick_value_radial(flick.stick).length() >= self.jsm.flick_threshold();
         }
+        let pending = self.pending_haptic;
         self.eval_controls(true, self.action_time_ns);
+        self.pending_haptic = pending;
         let guard = &self.profile.gyro.motion.button_stability;
         if guard.enabled {
             let mut levels = [0.; 8];
@@ -1379,6 +1401,7 @@ impl Engine {
         self.base_positions
     }
     pub fn reset(&mut self) {
+        self.pending_haptic = Default::default();
         self.mouse_gyro_enabled_at = None;
         self.touchpad.reset();
         self.stick_time = 0.;
@@ -1762,9 +1785,14 @@ impl Engine {
             });
         if let Some(pad) = &mut self.physical_pad {
             *pad = PadState::default();
-            for &(input, output) in &self.controls.stick_wires {
+            for (input, output, cue) in &mut self.controls.stick_wires {
+                let (input,output) = (*input,*output);
                 if blocked == Some(input) {
                     continue;
+                }
+                if !cue.strength.off() {
+                    let [x,y] = pad_binding::stick_pins(input).map(|pin| signals.get_pin(SOURCE,pin).map_or(0., |v| v.as_float()));
+                    cue.sample(x.hypot(y),allow_toggle,&mut self.pending_haptic);
                 }
                 for (source, target) in pad_binding::stick_pins(input).into_iter()
                     .zip(pad_binding::stick_pins(output))
@@ -1781,6 +1809,7 @@ impl Engine {
                 let value = wire.hold_back.sample(
                     raw, self.chord_wait.analog(&wire.input), self.action_time_ns,
                 );
+                wire.cue.sample(value,allow_toggle,&mut self.pending_haptic);
                 pad.set(&wire.output, Signal::Float(value));
                 pad.set(wire.digital, Signal::Float(value));
             }
@@ -1806,6 +1835,13 @@ impl Engine {
             let was_active = state.active;
             let serial = state.gate.activation_serial();
             let active = state.recognize(action, condition, raw, disposition, allow_toggle, self.action_time_ns);
+            let recognized = state.gate.activation_serial();
+            if recognized != state.cue_serial && (active || action.toggle) && !disposition.waiting {
+                if allow_toggle && !action.haptic.off() && !action.output.contains("layer:") {
+                    self.pending_haptic = self.pending_haptic.max(action.haptic);
+                }
+                state.cue_serial = recognized;
+            }
             let advance = action.cycle && active && allow_toggle
                 && (!was_active || serial != state.gate.activation_serial());
             if advance {

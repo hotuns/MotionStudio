@@ -1,0 +1,9 @@
+{
+  "触觉触发阈值": "Haptic activation threshold",
+  "触发触觉强度": "Activation haptics",
+  "切层震动": "Layer change haptics",
+  "切换时显示层名": "Show layer name on change",
+  "轻": "Low",
+  "中": "Medium",
+  "强": "High"
+}

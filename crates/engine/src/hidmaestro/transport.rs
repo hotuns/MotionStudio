@@ -140,7 +140,7 @@ impl Pipe {
                 bail!("输出辅助进程未能就绪");
             }
             if crate::output::emergency_stop() {
-                bail!("F12 已取消输出初始化");
+                bail!("停止键已取消输出初始化");
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -242,7 +242,7 @@ impl Pipe {
                     bail!("HIDMaestro 输出辅助进程响应超时");
                 }
                 if crate::output::emergency_stop() {
-                    bail!("F12 已取消输出初始化");
+                    bail!("停止键已取消输出初始化");
                 }
             }
             std::thread::sleep(poll_interval);
