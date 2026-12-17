@@ -1,4 +1,5 @@
 import {MappingArrivals} from './automatic-mapping';
+import {batchKey,progressKey,readBatchProgress,readBindingDraft,saveBatchProgress,storeProgress,type BindingDraft} from './binding-progress';
 import type {CenterPanel} from './studio/DualSenseCenter';
 import {TouchpadSettings as CenterTouch,FeedbackSettings as CenterFeedback} from './studio/PeripheralSettings';
 import {triggerOutput} from './trigger-output';
@@ -101,11 +102,11 @@ function componentSettings(settings:Settings,path:string) {
   return settings.hide_targets?.[path.toLowerCase()]==='off'?{...settings,auto_hide:false}:settings;
 }
 
-function batchScope(entry: Entry, layerId: string): BatchScope {
+function batchScope(entry: Entry, layerId: string, directory:string): BatchScope {
   const actions = editingProfile(entry.profile,layerId).actions;
   const total = (entry.profile.layers??[]).reduce((count,layer)=>count+layer.actions.length,entry.profile.actions.length);
   return {
-    profileId: entry.id,
+    directory, profileId: entry.id,
     profileName: entry.profile.name,
     layerId,
     layerName: entry.profile.layers?.find(layer=>layer.id===layerId)?.name,
@@ -115,7 +116,7 @@ function batchScope(entry: Entry, layerId: string): BatchScope {
 }
 
 function hasUnboundActions(profile: Profile) {
-  const unbound = (action:Action) => !action.input;
+  const unbound = (action:Action) => !action.input.trim();
   return profile.actions.some(unbound) || (profile.layers??[]).some(layer=>layer.actions.some(unbound));
 }
 
@@ -358,7 +359,40 @@ export default function App() {
   const editingActive = !draft || !appliedId || draft.id === appliedId;
   const pending = dirty || !!(draft && (draft.id !== appliedId || (active && draft.id === failedApplyId)));
   const needsBindings = useMemo(() => !!baseProfile && hasUnboundActions(baseProfile), [baseProfile]);
-  const canSave = dirty && !needsBindings;
+  const canSave = dirty;
+  const progressId=progressKey(workspace?.data_dir??'',draft?.id??'');
+  const [resume,setResume]=useState<BindingDraft|null>(null);
+  const [checkpoint,setCheckpoint]=useState<Entry|null>(null);
+  const loadedProgress=useRef('');
+  const clearProgress=useCallback(()=>{
+    storeProgress(progressId,null);
+    setCheckpoint(null);
+    setResume(null);
+  },[progressId]);
+  const saveProgress=useCallback((entry:Entry,base:Entry,layer:string)=>{
+    try {storeProgress(progressId,{entry,base,layer});}
+    catch {throw new Error('进度暂存失败，请勿退出');}
+    setCheckpoint(entry);
+  },[progressId]);
+  // Offer recovery only on entering a profile. Never replace a running profile
+  // or merge a previously recorded list into a new set of actions by index.
+  useLayoutEffect(()=>{
+    if(!saved||!draft||!workspace||loadedProgress.current===progressId)return;
+    loadedProgress.current=progressId;
+    setCheckpoint(null);
+    setResume(readBindingDraft(progressId,draft.id));
+  },[progressId,saved,draft,!!workspace]);
+  useLayoutEffect(()=>{
+    if(!draft||!saved||resume)return;
+    if(!dirty){
+      if(checkpoint?.id===draft.id)clearProgress();
+      return;
+    }
+    if(checkpoint===draft)return;
+    if(!needsBindings&&checkpoint?.id!==draft.id)return;
+    try {saveProgress(draft,saved,editingLayer);}
+    catch(error){notify(String(error),true);}
+  },[draft,saved,dirty,needsBindings,checkpoint,resume,clearProgress,saveProgress,editingLayer,notify]);
   const canApply = !!draft && pending && !needsBindings;
   const canObserve = !!(draft && devicePath && snapshot?.engine_ready);
   const deviceCount = snapshot?.devices.filter(device => device.gamepad && device.origin !== 'virtual' && !device.open_error).length ?? 0;
@@ -834,6 +868,7 @@ export default function App() {
     manualProfileSelection.current=true;
     if (measuringRef.current) return;
     if (entry.id === draft?.id) {
+      if(!dirty)setResume(readBindingDraft(progressId,entry.id));
       if (openEditor) navigate('games');
       return;
     }
@@ -849,8 +884,14 @@ export default function App() {
     if(measuringRef.current)throw new Error('请先结束或取消转角测量，再保存配置');
     const target = draft;
     if (!target) throw new Error('请先选择配置');
-    if (hasUnboundActions(target.profile)) throw new Error('请先给待绑定的动作设置手柄输入。');
+    if (hasUnboundActions(target.profile)) {
+      if(!saved)throw new Error('请先选择配置');
+      saveProgress(target,saved,editingLayer);
+      notify('录入进度已保存，补齐手柄按键后即可应用。');
+      return {entry:target,applied:false,warning:null};
+    }
     const result = await invoke<SaveResult>('save_profile', { entry: target });
+    if(checkpoint)clearProgress();
     recordSave(result);
     setDraft(current => current === target ? structuredClone(result.entry) : current);
     return result;
@@ -1065,7 +1106,9 @@ export default function App() {
   }
 
   function prepareBatch(scope: BatchScope) {
-    const progress = emptyBatchProgress(scope);
+    const previous=readBatchProgress(scope);
+    const progress = previous??emptyBatchProgress(scope);
+    if(previous)notify('已恢复上次的录入进度。');
     setBatch(scope);
     setBatchProgress(progress);
     return progress;
@@ -1074,7 +1117,12 @@ export default function App() {
   function openBatch(floating=false) {
     if (!draft || !profile || (!floating && !profile.actions.length) || busy || calibrating || captureActive || measuringRef.current) return;
     setNotice(null);
-    const scope = {...batchScope(draft, editingLayer),stopFunction:uiBindings.stop_function};
+    // A restored recording needs the same action list, including unsaved edits.
+    if(dirty&&saved&&checkpoint!==draft){
+      try {saveProgress(draft,saved,editingLayer);}
+      catch(error){notify(String(error),true);return;}
+    }
+    const scope = {...batchScope(draft, editingLayer,workspace?.data_dir??''),stopFunction:uiBindings.stop_function};
     const progress = prepareBatch(scope);
     if (floating) openBatchWindow(scope,progress);
   }
@@ -1104,7 +1152,8 @@ export default function App() {
     const replacements=progress.values.slice(0,batch.actions.length).map((value,i)=>value ? replaceKeyMouseOutput(batch.actions[i].output,value) : '');
     if(replacements.includes(null)){notify('一个动作最多可选 4 项输出。',true);return;}
     const added = addedDraftActions(progress,batch.actions.length);
-    update(current=>{
+    const next=structuredClone(draft);
+    updateLayer(next.profile,editingLayer,current=>{
       replacements.forEach((value,index)=>{
         const action = current.actions[index];
         if (value && action && action.output !== value) {
@@ -1115,8 +1164,16 @@ export default function App() {
       });
       current.actions.push(...added);
     });
+    if(!saved)return;
+    try {
+      if(JSON.stringify(next)!==JSON.stringify(saved))saveProgress(next,saved,editingLayer);
+      else clearProgress();
+      storeProgress(batchKey(batch),null);
+    } catch(error){notify(String(error),true);return;}
+    setDraft(next);
     closeBatch();
-    notify(added.length||needsBindings?'已写入草稿，绑定手柄输入后可应用。':'已写入配置草稿，核对后可应用修改。');
+    if(added.length)navigate('games','gameActions');
+    notify(added.length||needsBindings?'录入进度已保存，补齐手柄按键后即可应用。':'已写入配置草稿，核对后可应用修改。');
   }
 
   const keepBatchRef = useRef(keepBatch);
@@ -1704,7 +1761,7 @@ export default function App() {
   const runtimeTitle = faulted ? '映射异常' : status?.reload_error ? '配置应用失败' : '自动切换失败';
   const actionError = !noticeInDialog && dialogError;
   const shellStatus = faulted || calibrating ? status.message :
-    needsBindings ? '请先给待绑定的动作设置手柄输入。' :
+    needsBindings ? (checkpoint===draft?'录入进度已保存，补齐手柄按键后即可应用。':'请先给待绑定的动作设置手柄输入。') :
     dirty ? '保存到文件，或应用为当前配置。' :
     pending ? '点击应用修改可切换当前配置。' : status?.message || '插上手柄就可以开始测试了。';
 
@@ -1891,14 +1948,14 @@ export default function App() {
         progress: calibrating ? status.calibration_progress : undefined,
         onStart: calibrate,
       }}
-      canSave={canSave} canApply={canApply} deviceCount={deviceCount} status={shellStatus} capturing={captureActive}
+      canSave={canSave} canApply={canApply} bindingProgress={needsBindings?(checkpoint===draft?'saved':'pending'):undefined} deviceCount={deviceCount} status={shellStatus} capturing={captureActive}
       language={workspace?.settings.language??getLanguage()} languageDisabled={busy||!workspace||!!capture}
       uiMode={uiMode} onUiMode={changeUiMode}
       updateVersion={studioUpdate.release?.version}
       onLanguage={language=>void run(()=>saveLanguage(language))}
       onSave={() => { if (dirty && !locked && !captureActive) void run(saveDraft); }}
       onApply={() => { if (!locked && !captureActive && canApply) void run(applyProfile); }}
-      onDiscard={() => { if (saved) { setDraft(structuredClone(saved)); cancelCapture(); } }}>
+      onDiscard={() => { if (saved) { if(checkpoint)clearProgress(); setDraft(structuredClone(saved)); cancelCapture(); } }}>
       {notice && !notice.error && <div key={notice.id} className="studio-toast" role="status">{notice.text}</div>}
       {workspace?.warnings.map((warning, index) => <div className="studio-note studio-error" key={index}>{warning}</div>)}
 
@@ -2163,6 +2220,18 @@ export default function App() {
         </label>)}
       </fieldset>
     </Dialog>}
+    {resume&&draft&&resume.entry.id===draft.id&&!wizardOpen&&!releaseNotesOpen&&!batch&&!dirty&&
+      <Dialog title="继续上次的动作录入？" onClose={()=>setResume(null)} actions={<>
+        <button type="button" className="secondary-btn" onClick={()=>setResume(null)}>稍后继续</button>
+        <button type="button" className="primary-btn" disabled={locked||captureActive} onClick={()=>{
+          setDraft(resume.entry);setCheckpoint(resume.entry);setEditingLayer(resume.layer);setResume(null);
+          navigate('games','gameActions');
+        }}>继续录入</button>
+      </>}>
+        <strong translate="no">{resume.entry.profile.name}</strong>
+        <p>已保留动作名称、游戏键位和手柄绑定。继续录入只会恢复编辑草稿。</p>
+        {JSON.stringify(saved)!==JSON.stringify(resume.base)&&<p role="alert">原配置已修改，恢复后请核对差异再保存。</p>}
+      </Dialog>}
     {batch && batchProgress && (bindingWindowId
       ? <Dialog title="正在悬浮窗中填键" description="小窗已置顶。切到游戏键位页，在小窗里点「新增动作」开始录键。"
           error={dialogError}
@@ -2178,7 +2247,12 @@ export default function App() {
       : <BatchBindings scope={batch} progress={batchProgress} onProgress={setBatchProgress} busy={locked}
           captureLease={!!status?.binding_capture} split={(device?.touchpads ?? 0)>=2}
           error={dialogError} onOpenWindow={progress=>openBatchWindow(batch,progress)}
-          onClose={closeBatch} onKeep={keepBatch}/>)}
+          onClose={progress=>{
+            try {saveBatchProgress(batch,progress);}
+            catch {notify('进度暂存失败，请勿退出',true);return;}
+            closeBatch();
+            if(progress.added.length||progress.values.some(Boolean))notify('重新打开同一配置的悬浮窗即可继续录入。');
+          }} onKeep={keepBatch}/>)}
     {editor && <ActionEditor device={device} key={editingLayer+':'+String(editor.index)} action={editor.action} previousPad={editor.previousPad} isNew={editor.index===null&&editor.previousPad===undefined} profile={profile} baseActions={draft?.profile.actions} index={editor.index} split={(device?.touchpads ?? 0)>=2}
       stickRecording={gamepadRecording} canRecordStick={!!devicePath && !!snapshot?.engine_ready && !waiting && !measuring && !status?.binding_capture}
       onRecordStick={onGamepadInput=>beginCapture({kind:'pad',index:null,wholeStick:true,onGamepadInput})}
@@ -2189,6 +2263,8 @@ export default function App() {
       <button type="button" className="secondary-btn" onClick={() => setDeleting(null)}>取消</button>
       <button type="button" className="danger-btn" disabled={busy} onClick={() => void run(async () => {
         await invoke('delete_profile', { id: deleting.id });
+        storeProgress(progressKey(workspace?.data_dir??'',deleting.id),null);
+        for(const layer of ['',...(deleting.profile.layers??[]).map(l=>l.id)])storeProgress(progressKey(workspace?.data_dir??'',deleting.id,layer),null);
         if (draftRef.current?.id === deleting.id) {
           draftRef.current = null;
           setDraft(null);
@@ -2203,17 +2279,18 @@ export default function App() {
       <button type="button" className="ghost-btn" disabled={busy} onClick={() => setConfirmDiscard(null)}>取消</button>
       <button type="button" className="secondary-btn" disabled={busy} onClick={() => {
         const next = confirmDiscard;
+        if(checkpoint)clearProgress();
         setConfirmDiscard(null);
         if (saved && next.kind !== 'select') setDraft(structuredClone(saved));
         executeGuarded(next);
       }}>放弃修改并继续</button>
-      <button type="button" className="primary-btn" disabled={busy || needsBindings} onClick={() => void run(async () => {
+      <button type="button" className="primary-btn" disabled={busy} onClick={() => void run(async () => {
         const next = confirmDiscard;
         const result = await saveDraft();
         if (result.warning) return;
         setConfirmDiscard(null);
         executeGuarded(next);
-      })}>保存并继续</button>
+      })}>{needsBindings?'暂存并继续':'保存并继续'}</button>
     </>}>
       <p>
         {confirmDiscard.kind === 'select'
@@ -2222,7 +2299,7 @@ export default function App() {
             ? '新建配置前，要如何处理当前未保存的修改？'
             : '导入配置前，要如何处理当前未保存的修改？'}
       </p>
-      {needsBindings && <p role="status">当前配置仍有待绑定手柄的动作，暂时无法保存。</p>}
+      {needsBindings && <p role="status">暂存后可回到这份配置继续录入，当前映射保持不变。</p>}
     </Dialog>}
     {releaseNotesOpen && !wizardOpen && <ReleaseNotesDialog onClose={() => { markReleaseNotesSeen(); setReleaseNotesOpen(false); }} />}
   </PadInputCaptureContext.Provider>;

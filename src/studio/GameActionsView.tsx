@@ -16,6 +16,7 @@ import {
 } from '../types';
 import padLayout from '../virtual-gamepad-layout.json';
 import {ActionMapShareDialog} from './ActionMapShareDialog';
+import {Dialog} from './Controls';
 import {actionTemplates, type PresetAction} from './action-templates';
 import {ChordModifiers, inputConflict, triggerNames} from './BindingFields';
 import {CommandGearDrawer} from './CommandGearDrawer';
@@ -82,6 +83,46 @@ type Props = {
   onEditGamepad: (value: GamepadBinding, index: number) => void;
 };
 
+type SelectionRow = {key:string; name:string; input:string; output:string; protected:boolean};
+
+function ActionSelection({rows, locked, close, remove}: {
+  rows: SelectionRow[]; locked:boolean; close:()=>void; remove:(keys:Set<string>)=>void;
+}) {
+  const [selected,setSelected]=useState(new Set<string>());
+  const [confirm,setConfirm]=useState(false);
+  const available=rows.filter(row=>!row.protected);
+  const all=available.length>0 && selected.size===available.length;
+  const count=String(selected.size);
+  return <Dialog title={confirm?t('确认删除这 {0} 条绑定？').replace('{0}',count):t('多选删除')}
+    onClose={close} className={styles.selectionDialog}
+    actions={<>
+      <button type="button" className="ghost-btn" onClick={()=>confirm?setConfirm(false):close()}>{confirm?t('返回选择'):t('取消')}</button>
+      <button type="button" className="danger-btn" disabled={locked||!selected.size}
+        onClick={()=>confirm?remove(selected):setConfirm(true)}>{confirm?t('确认删除'):t('删除所选')}</button>
+    </>}>
+    {!confirm&&<div className={styles.toolbar}>
+      <button type="button" className="secondary-btn" disabled={!available.length}
+        onClick={()=>setSelected(new Set(all?[]:available.map(row=>row.key)))}>{all?t('取消选择'):t('全选可删除项')}</button>
+      <span aria-live="polite">{t('已选 {0} 条绑定').replace('{0}',count)}</span>
+    </div>}
+    {rows.map(row=>{
+      const checked=selected.has(row.key);
+      if(confirm&&!checked)return null;
+      return <label key={row.key} className={styles.selectionRow} data-selected={checked&&!confirm}>
+        {!confirm&&<input type="checkbox" checked={checked} disabled={row.protected}
+          onChange={()=>{
+            const next=new Set(selected);
+            if(checked)next.delete(row.key);else next.add(row.key);
+            setSelected(next);
+          }}/>}
+        <span translate="no"><strong>{row.name}</strong> · {row.output}</span>
+        <span translate="no">{row.input}</span>
+        {row.protected&&<small>用于触发配置层，无法删除</small>}
+      </label>;
+    })}
+  </Dialog>;
+}
+
 export function GameActionsView({
   profile,
   baseProfile,
@@ -125,6 +166,7 @@ export function GameActionsView({
   const [chordEditRow, setChordEditRow] = useState<string | null>(null);
   const [picker, setPicker] = useState<PickerState | null>(null);
   const [sharingImage, setSharingImage] = useState(false);
+  const [selecting,setSelecting]=useState(false);
 
   useEffect(() => {
     if (!capture) setCapturingOutputTarget(null);
@@ -160,13 +202,15 @@ export function GameActionsView({
   const actionEntries = profile.actions
     .map((value, index) => ({value, index}))
     .filter(({value}) => !touchOnly || chordParts(value.input).some(touches));
-  const actionGroups = groupGameActions(actionEntries).filter(group => !search || group.some(({value}) => {
+  function matchesAction({value}: {value:Action}) {
+    if(!search)return true;
     const parts = chordParts(value.input);
     const inText = parts.length ? inputLabel(parts) : t('待绑定手柄');
     const outText = rowOutput(value);
     const tag = triggerNames[value.trigger ?? 'down'];
     return matches(value.name, inText, value.input, outText, tag, t(tag));
-  }));
+  }
+  const actionGroups = groupGameActions(actionEntries).filter(group => group.some(matchesAction));
   const unassignedActions = actionGroups.filter(group => !group[0].value.input.trim()).flat();
   const boundActions = actionGroups.filter(group => group[0].value.input.trim());
   const canSwap = boundActions.length > 1 || boundActions[0]?.length > 1;
@@ -617,8 +661,32 @@ export function GameActionsView({
     );
   }
 
+  const selectionRows:SelectionRow[]=selecting?[
+    ...[...unassignedActions,...boundActions.flat()].filter(matchesAction).map(({index,value})=>({
+      key:'action:'+index,name:value.name,output:rowOutput(value),
+      input:(value.input.trim()?inputLabel(chordParts(value.input)):t('待绑定手柄'))+' · '+t(triggerNames[value.trigger??'down']),
+      protected:!layerId&&actionUsers(baseProfile,value).length>0,
+    })),
+    ...customGamepadRows.map(({index,value})=>({
+      key:'pad:'+index,name:t('虚拟手柄改键'),output:gamepadControlLabel(value.output,profile.virtual_gamepad),
+      input:inputLabel(chordParts(value.input))+' · '+t(triggerNames[value.trigger??'down']),protected:false,
+    })),
+  ]:[];
+  function removeSelected(keys:Set<string>) {
+    if(locked)return;
+    onUpdate(draft=>{
+      if(selectionRows.some(row=>row.key.startsWith('action:')&&keys.has(row.key)))
+        draft.actions=draft.actions.filter((_,i)=>!keys.has('action:'+i));
+      if(selectionRows.some(row=>row.key.startsWith('pad:')&&keys.has(row.key)))
+        draft.gamepad_bindings=(draft.gamepad_bindings??structuredClone(gamepadBindings)).filter((_,i)=>!keys.has('pad:'+i));
+    });
+    setSelecting(false);
+    setExpandedRow(null);setChordEditRow(null);setRemoving(null);setRenamingIndex(null);setSwappingIndex(null);setConfirmResetInputs(false);
+  }
   return (
     <section className={styles.container} aria-label="游戏动作" data-pad-zone="mapping-actions">
+      {selecting&&<ActionSelection key={JSON.stringify([layerId,selectionRows,profile.actions,gamepadBindings])}
+        rows={selectionRows} locked={locked} close={()=>setSelecting(false)} remove={removeSelected}/>}
       {/* Top concise toolbar */}
       <div className={styles.toolbar}>
         <input
@@ -630,6 +698,8 @@ export function GameActionsView({
           onChange={event => setQuery(event.target.value)}
         />
         <div className={styles.tools}>
+          <button type="button" className="secondary-btn" disabled={locked||(!actionGroups.length&&!customGamepadRows.length)}
+            onClick={()=>setSelecting(true)}>多选</button>
           {touchOnly && (
             <button type="button" className="ghost-btn" onClick={onClearTouch}>
               清除触控筛选

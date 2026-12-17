@@ -1,0 +1,10 @@
+{
+  "多选": "Select multiple",
+  "多选删除": "Select bindings to delete",
+  "全选可删除项": "Select all removable bindings",
+  "已选 {0} 条绑定": "{0} bindings selected",
+  "删除所选": "Delete selected",
+  "确认删除这 {0} 条绑定？": "Delete these {0} bindings?",
+  "返回选择": "Back to selection",
+  "用于触发配置层，无法删除": "Used to activate a layer and cannot be deleted"
+}

@@ -1,0 +1,15 @@
+{
+  "进度暂存失败，请勿退出": "Could not save progress. Keep the window open.",
+  "录入进度已暂存": "Recording progress saved locally",
+  "稍后继续": "Resume later",
+  "保存进度": "Save progress",
+  "录入进度已保存，补齐手柄按键后即可应用。": "Progress saved locally. Assign the remaining controller inputs to apply.",
+  "已恢复上次的录入进度。": "Previous recording progress restored.",
+  "继续上次的动作录入？": "Resume recording actions?",
+  "继续录入": "Resume recording",
+  "已保留动作名称、游戏键位和手柄绑定。继续录入只会恢复编辑草稿。": "Action names, game controls and controller bindings are saved. Resuming restores the editor draft only.",
+  "原配置已修改，恢复后请核对差异再保存。": "The original profile has changed. Review the restored draft before saving.",
+  "暂存并继续": "Save progress and continue",
+  "暂存后可回到这份配置继续录入，当前映射保持不变。": "Return to this profile to resume. The current mapping will keep running unchanged.",
+  "重新打开同一配置的悬浮窗即可继续录入。": "Reopen the floating window for this profile to resume recording."
+}

@@ -97,6 +97,7 @@ type Props = {
   dirty: boolean;
   pending: boolean;
   canSave: boolean;
+  bindingProgress?: 'saved'|'pending';
   canApply: boolean;
   deviceCount: number;
   status: string;
@@ -447,7 +448,7 @@ export function StudioShell(props: Props) {
             <div className={styles.editState} role="status">
               <span className={styles.dirtyDot} />
               <strong>
-                {props.dirty
+                {props.bindingProgress==='saved'?'录入进度已暂存':props.dirty
                   ? props.editingActive
                     ? '有未保存的修改'
                     : '有未保存的修改（与运行中的配置不同）'
@@ -456,14 +457,14 @@ export function StudioShell(props: Props) {
             </div>
             <div className={styles.footerActions}>
               {props.dirty && <button type="button" className="ghost-btn" disabled={blocked} onClick={props.onDiscard}>撤销修改</button>}
-              {props.dirty && props.editingActive ? (
+              {props.dirty && (props.editingActive||props.bindingProgress) ? (
                 <button
                   type="button"
                   className="primary-btn"
                   disabled={(!props.canApply && !props.canSave) || outputBlocked}
                   onClick={props.canApply ? props.onApply : props.onSave}
                 >
-                  {props.outputOn ? '保存并应用' : '保存配置'}{props.studioKeys.save&&<kbd>{shortcutLabel(props.studioKeys.save)}</kbd>}
+                  {props.bindingProgress?'保存进度':props.outputOn ? '保存并应用' : '保存配置'}{props.studioKeys.save&&<kbd>{shortcutLabel(props.studioKeys.save)}</kbd>}
                 </button>
               ) : (
                 <>

@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
+import {saveBatchProgress} from '../binding-progress';
 import {invoke} from '@tauri-apps/api/core';
 import {t,type Language} from '../i18n';
 import {modifierOutputs} from '../keyboard';
@@ -10,6 +11,7 @@ import {Dialog} from './Controls';
 import styles from './BatchBindings.module.css';
 
 export type BatchScope = {
+  directory:string;
   stopFunction?:number;
   profileId: string;
   profileName: string;
@@ -151,6 +153,7 @@ export function BatchBindings({scope,progress,onProgress,busy=false,captureLease
   const [mode,setMode] = useState<'row'|'new'>('row');
   const [manual,setManual] = useState(false);
   const [localError,setLocalError] = useState<string>();
+  const [storageError,setStorageError] = useState(false);
   const {phase,start,stop,isRecording} = useCaptureLease(setLocalError);
   const recording = phase==='recording';
   const adding = mode==='new' && phase!=='idle';
@@ -167,6 +170,8 @@ export function BatchBindings({scope,progress,onProgress,busy=false,captureLease
 
   function update(next:BatchProgress) {
     latest.current = next;
+    try {saveBatchProgress(scope,next);setStorageError(false);}
+    catch {setStorageError(true);}
     callbacks.current.onProgress(next);
   }
   function resetInput() {
@@ -259,8 +264,9 @@ export function BatchBindings({scope,progress,onProgress,busy=false,captureLease
   const assignEscape = () => recordValue([...preview.filter(value=>modifierOutputs.includes(value)),'key:ESC'].join('+'));
 
   const actionsBar = <>
+    {storageError?<small role="alert">进度暂存失败，请勿退出</small>:filled>0&&<small className={styles.saved} role="status" title={t('重新打开同一配置的悬浮窗即可继续录入。')}>录入进度已暂存</small>}
     <button type="button" className="secondary-btn" data-cancel-capture onClick={close} disabled={busyTransition}>
-      {recording?(floating?'取消录入':'暂停录入'):floating?'返回 Studio':'取消'}
+      {recording?(floating?'取消录入':'暂停录入'):floating?'返回 Studio':filled?'稍后继续':'取消'}
     </button>
     <button type="button" className="primary-btn" disabled={!ready||recording||!filled}
       onClick={()=>onKeep(latest.current)}>写入配置草稿</button>

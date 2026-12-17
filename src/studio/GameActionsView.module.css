@@ -1,3 +1,13 @@
+.selectionDialog { width: min(680px, calc(100vw - 32px)); }
+.selectionRow { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; padding:12px 8px; border-bottom:1px solid var(--panel-border); overflow-wrap:anywhere; }
+.selectionRow:has(input:enabled) { cursor:pointer; }
+.selectionRow:has(input:enabled):hover { background:var(--bg-1); }
+.selectionRow[data-selected=true] { background:color-mix(in srgb,var(--accent) 10%,transparent); }
+.selectionRow input { accent-color:var(--accent); width:16px; height:16px; }
+.selectionRow span:first-of-type { flex:1 1 180px; }
+.selectionRow span:last-of-type, .selectionRow small { color:var(--text-muted); }
+.selectionRow small { flex-basis:100%; padding-left:28px; }
+
 .container {
   container: game-actions / inline-size;
   display: grid;

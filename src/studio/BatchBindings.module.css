@@ -99,6 +99,7 @@
 .surfaceBody .prompt p { color: var(--text-muted); font-size: 12px; }
 .surfaceBody .rows { flex: 1; min-height: 95px; max-height: none; margin-top: 10px; }
 .surfaceBody .rows th, .surfaceBody .rows td { padding: 6px 8px; }
+.saved { align-self:center; margin-right:auto; color:var(--text-mid); font-size:12px; }
 .surfaceFooter {
   display: flex;
   flex-wrap: wrap;

@@ -21,6 +21,8 @@ pub const LABEL: &str = "binding-window";
 #[serde(rename_all = "camelCase")]
 pub struct BatchScope {
     #[serde(default)]
+    directory: String,
+    #[serde(default)]
     stop_function: Option<u8>,
     profile_id: String,
     profile_name: String,
