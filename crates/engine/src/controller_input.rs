@@ -317,6 +317,21 @@ pub(crate) struct NativeInput {
     trigger_blocked: [bool; 2],
 }
 impl NativeInput {
+    /// Only the selected stick's calibrated vector feeds the JSM gesture.
+    /// Direction buttons and trigger stages are evaluated separately.
+    pub(crate) fn stick_transform_changed(old: &Profile, new: &Profile, left: bool) -> bool {
+        let (a, b) = (&old.input, &new.input);
+        let dz = a.deadzone(old, left);
+        old.stick_rebound_ms != new.stick_rebound_ms
+            || dz != b.deadzone(new, left)
+            || (dz > 0. && a.square(left) != b.square(left))
+            || if left {
+                a.lstick_center != b.lstick_center || a.lstick_radial != b.lstick_radial
+            } else {
+                a.rstick_center != b.rstick_center || a.rstick_radial != b.rstick_radial
+            }
+    }
+
     fn deadzones(profile: &Profile) -> [crate::stick_curves::DeadzoneShape; 2] {
         [true, false].map(|left| crate::stick_curves::DeadzoneShape::new(
             profile.input.deadzone(profile, left), profile.input.square(left),

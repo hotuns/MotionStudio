@@ -781,6 +781,13 @@ FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, `crates/engine/src/eval/co
 
 ## Independent Flick Stick output
 
+Layer transitions reuse FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`,
+`crates/engine/src/eval/device_cal.rs` and `crates/engine/src/eval/modules/jsm/aim.rs::Aim::reset_sticks`.
+Studio owns the layer lifecycle. It compares the selected stick's effective
+calibration, deadzone shape and shared rebound settings and rechecks activation
+after refreshing input. Unrelated input edits preserve the native gesture and
+queued samples. No vendor changes.
+
 FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, `crates/engine/src/eval/modules/jsm/aim.rs::Aim::tick_sampled` computes stick mouse displacement in `cam` but drops it from `Aimed.mouse` when the gyro destination is a stick. Expose that existing vector as `Aimed.stick_mouse` before the compatibility gate. The original combined output and timing are unchanged. Studio consumes this vector only for a mouse gesture paired with right-stick gyro. It supplies separate `gyro_dest` and `flick_dest` to the existing `jsm/pad.rs` mixer and uses the original native flick, rotation, and stick aim math. The profile defaults to following gyro output. The new destination key is distinct from the retired output key to avoid reactivating legacy overrides.
 
 DualSense Bluetooth feedback pacing reuses FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be `crates/virtual/src/composite_device.rs` (ordered grip commands and per-side trigger updates). The virtual device has no physical transport pacing. Studio's `crates/engine/src/dualsense_relay.rs` folds the last Bluetooth grip command into a pending control write and limits redundant standalone sustained motor refreshes to one per 16 ms. Mode, amplitude and stop transitions remain immediate. USB and raw SDL input are unchanged. The interval is a tuning choice pending physical latency measurements.

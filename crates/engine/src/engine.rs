@@ -1135,6 +1135,10 @@ impl Engine {
         if touch_changed {
             self.touchpad.configure(profile.touchpad.clone());
         }
+        let flick_was_active = self.flick_active();
+        let flick_source_changed = NativeInput::stick_transform_changed(
+            &self.profile, &profile, profile.gyro.motion.flick.stick == Stick::Left,
+        );
         let input_changed =
             profile.input.parameters(&profile) != self.profile.input.parameters(&self.profile)
                 || profile.trigger_stages != self.profile.trigger_stages;
@@ -1338,7 +1342,9 @@ impl Engine {
         if pointer_mode_changed || flick_changed
             || (gyro_enabled_changed && !self.profile.gyro.motion.flick.standalone)
             || gyro_output_changed
-            || input_changed
+            || flick_source_changed
+            // Recalibration may cross a hold/pause threshold without a physical edge.
+            || (input_changed && flick_was_active != self.flick_active())
         {
             self.clear_flick_output();
             let flick = &self.profile.gyro.motion.flick;

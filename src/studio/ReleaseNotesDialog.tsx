@@ -1,7 +1,7 @@
 import {Dialog} from './Controls';
 import styles from './ReleaseNotesDialog.module.css';
 
-export const RELEASE_NOTES_VERSION = '0.29.1';
+export const RELEASE_NOTES_VERSION = '0.29.2';
 const RELEASE_NOTES_STORAGE_KEY = 'motion-studio-seen-release-notes';
 
 export function hasSeenReleaseNotes(): boolean {
@@ -35,11 +35,11 @@ export function ReleaseNotesDialog({onClose}: {onClose: () => void}) {
     >
       <div className={styles.content}>
         <section className={styles.highlights} aria-label="体验升级亮点">
-          <h3>游戏动作录入与整理</h3>
+          <h3>开镜切层与快速转向</h3>
           <ul>
-            <li>悬浮窗自动暂存动作名称和游戏键位。下次打开同一配置、同一层的悬浮窗即可继续。</li>
-            <li>手柄按键没填完也能保存进度。重新打开配置时选择「继续录入」，补齐后再保存或应用。</li>
-            <li>游戏动作列表支持多选删除。用于触发配置层的绑定会保留。</li>
+            <li>修复开镜或退出开镜时，另一侧摇杆的死区变化打断快速转向的问题。</li>
+            <li>左右摇杆均适用。可以保留开镜层的独立死区，无需修改现有配置。</li>
+            <li>如果切层改变了用于转向的摇杆死区，仍需回中再拨动，避免误触发。</li>
           </ul>
         </section>
       </div>

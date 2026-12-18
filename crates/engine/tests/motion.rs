@@ -1272,6 +1272,89 @@ fn virtual_stick_flick_uses_full_speed_for_the_calibrated_duration() {
 }
 
 #[test]
+fn flick_survives_aim_layer_entry_and_exit_with_other_stick_deadzone() {
+    use motion_core::layers::LayerActivation;
+
+    let mut p = profile();
+    p.input.deadzone_left = Some(0.1);
+    p.input.deadzone_right = Some(0.15);
+    p.gyro.motion.flick.enabled = true;
+    p.layers.push(serde_json::from_value(serde_json::json!({
+        "id": "ads", "name": "ADS", "input": "left_trigger",
+        "settings": { "input": { "deadzone_left": 0.5 } }
+    })).unwrap());
+    let mut layers = LayerActivation::default();
+    layers.prepare(&p).unwrap();
+    let mut e = Engine::new(p.clone()).unwrap();
+    let mut control = Engine::new(p.clone()).unwrap();
+    for engine in [&mut e, &mut control] {
+        axis(engine, 0, 10000);
+        axis(engine, 2, 32767);
+    }
+    let mut total = 0.;
+    for n in 1..=100 {
+        let now = n * 10_000_000;
+        if n == 2 || n == 4 {
+            let pressed = n == 2;
+            let lt = InputEvent::Axis {
+                time: time(n * 10), index: 4, value: if pressed { 32767 } else { 0 },
+            };
+            e.process(&lt);
+            control.process(&lt);
+            let active = layers.sample_at(&p, true, now, |pin, held| {
+                e.layer_input_value(pin, &p, held)
+            });
+            assert_eq!(active.len(), usize::from(pressed));
+            layers.apply(&p, &active, &mut e).unwrap();
+            assert_eq!(e.input_value("left_stick_x") == 0., pressed);
+        }
+        let step = e.advance(0.01, now).mouse_delta[0];
+        assert_eq!(step, control.advance(0.01, now).mouse_delta[0], "frame {n}");
+        total += step;
+    }
+    assert!((total - 900.).abs() < 0.01, "{total}");
+}
+
+#[test]
+fn pending_left_flick_survives_right_stick_and_trigger_edits() {
+    let mut p = profile();
+    p.gyro.motion.flick.enabled = true;
+    p.gyro.motion.flick.stick = Stick::Left;
+    let mut e = Engine::new(p.clone()).unwrap();
+    axis(&mut e, 0, 32767);
+    e.advance_input(1_000_000);
+    axis(&mut e, 0, 0);
+    e.advance_input(2_000_000);
+    p.input.deadzone_right = Some(0.25);
+    p.input.ltrig_min = 0.1;
+    e.apply_layer(p).unwrap();
+    let counts: f64 = (1..=20)
+        .map(|n| e.advance(0.01, n * 10_000_000).mouse_delta[0])
+        .sum();
+    assert!((counts - 900.).abs() < 0.01, "{counts}");
+}
+
+#[test]
+fn changing_the_flick_stick_deadzone_still_requires_recenter() {
+    let mut p = profile();
+    p.gyro.motion.flick.enabled = true;
+    let mut e = Engine::new(p.clone()).unwrap();
+    axis(&mut e, 2, 32767);
+    e.advance(0.01, 10_000_000);
+    assert!(e.advance(0.01, 20_000_000).mouse_delta[0] > 0.);
+    p.input.deadzone_right = Some(0.25);
+    e.apply_layer(p).unwrap();
+    for n in 3..=6 {
+        assert_eq!(e.advance(0.01, n * 10_000_000).mouse_delta[0], 0.);
+    }
+    e.process(&InputEvent::Axis { time: time(65), index: 2, value: 0 });
+    e.advance(0.01, 70_000_000);
+    e.process(&InputEvent::Axis { time: time(75), index: 2, value: 32767 });
+    e.advance(0.01, 80_000_000);
+    assert!(e.advance(0.01, 90_000_000).mouse_delta[0] > 0.);
+}
+
+#[test]
 fn a_layer_changing_trackball_settings_preserves_a_flick_in_progress() {
     let mut p = profile();
     gamepad(&mut p);
