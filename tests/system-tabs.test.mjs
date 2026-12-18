@@ -12,6 +12,27 @@ const {outputFiles}=await build({
     import {StudioShell} from './src/studio/StudioShell';
     import {pinnedPlugins} from './src/studio/plugin-manager';
     import {PluginsPage} from './src/studio/PluginsPage';
+    import {SystemPage} from './src/studio/SystemPage';
+    import {ConnectionReport,connectionReport} from './src/studio/ConnectionReport';
+    import {ConnectionAssistant} from './src/studio/ConnectionAssistant';
+    export function renderConnectionGuide(){
+      setLanguage('zh-CN');
+      return renderToStaticMarkup(<ConnectionAssistant busy={false}/>);
+    }
+    export function renderReport(props,language='zh-CN'){
+      setLanguage(language);
+      return {html:renderToStaticMarkup(<ConnectionReport {...props}/>),...connectionReport(props)};
+    }
+    import {componentPlan} from './src/component-setup';
+    export {controllerHiding,changeHiding} from './src/controller-visibility';
+    export function renderVisibility(active,missing=false){
+      setLanguage('zh-CN');
+      const components={hidhide:{status:missing?'missing':'running'},devices:[{name:'Pad',id:'physical',xinputAvailable:true}],
+        cliAvailable:!missing,controlAvailable:!missing,engineAllowed:true,hiddenCount:0};
+      return renderToStaticMarkup(<SystemPage page="components" components={components} ioRates={{}}
+        plan={componentPlan({auto_hide:true},'none',components)} pendingRestart={[]} outputActive={active}
+        snapshot={{logs:[],status:{visibility:{active,requested:active,hidden_paths:[]}}}}/>);
+    }
     import {SystemIntegration} from './src/studio/SystemIntegration';
     import {NotificationSettings} from './src/studio/NotificationSettings';
     import {SoftwareUpdate} from './src/studio/SoftwareUpdate';
@@ -34,12 +55,104 @@ const {outputFiles}=await build({
   plugins:[{name:'sdk-text',setup(build){
     build.onLoad({filter:/plugin-sdk[\\/].*\.(md|d\.ts)$/},()=>({contents:'',loader:'text'}));
   }}],
-  loader:{'.module.css':'empty','.css':'empty','.png':'empty','.jpg':'empty'},
+  loader:{'.md':'text','.module.css':'empty','.css':'empty','.png':'empty','.jpg':'empty'},
 });
 const module={exports:{}};
 runInNewContext(outputFiles[0].text,{module,require:createRequire(import.meta.url),process,Buffer,TextEncoder,TextDecoder,
   setImmediate,clearImmediate,setTimeout,clearTimeout,window:{},document:{documentElement:{dataset:{}}}});
-const {render}=module.exports;
+const {render,renderVisibility,controllerHiding,changeHiding}=module.exports;
+
+test('connection report checks engine permissions even without readable controllers',()=>{
+  const snapshot={engine_ready:true,devices:[{gamepad:true,name:'HIDMaestro',path:'private'}]};
+  const components={hidhide:{status:'running'},controlAvailable:true,engineAllowed:false,
+    enginePath:'private',hiddenCount:1,cloakEnabled:true};
+  const report=module.exports.renderReport({snapshot,components});
+  assert.match(report.html,/授权 MS 并重新检测/);
+  assert.match(report.text,/可用 0/);
+  assert.match(report.text,/当前引擎未获授权/);
+  for(const [change,label] of [
+    [{engineAllowed:null},'状态未知'],[{engineAllowed:true},'已在白名单'],
+    [{inverse:true},'反向应用列表'],[{controlAvailable:false,hidhide:{status:'missing'}},'不适用'],
+    [{controlAvailable:false,hidhide:{status:'busy'}},'状态未知'],
+  ]){
+    const other=module.exports.renderReport({snapshot,components:{...components,...change}});
+    assert.ok(other.text.includes('MS 引擎白名单 · '+label));
+    assert.doesNotMatch(other.html,/授权 MS 并重新检测/);
+  }
+  const live=module.exports.renderReport({snapshot,components,status:{visibility:{active:true}}});
+  assert.match(live.text,/映射会话中/);
+  assert.doesNotMatch(live.html,/不在白名单|授权 MS 并重新检测/);
+});
+
+test('connection assistant keeps setup guidance separate from input checks',()=>{
+  const html=module.exports.renderConnectionGuide();
+  assert.match(html,/搜索手柄型号/);
+  assert.match(html,/无线接收器/);
+  assert.doesNotMatch(html,/测试手柄输入|测试背键|返回输入测试/);
+  const pad={id:1,name:'Pad',gamepad:true,origin:'physical',path:'pad',vendor:1,product:2,gyro:true};
+  const other={...pad,id:2,path:'other'};
+  const report=(device,state='idle')=>module.exports.renderReport({device,status:{state},components:{hidhide:{status:'missing'}},
+    snapshot:{engine_ready:true,devices:[device,other]}});
+  assert.match(report(pad).text,/手柄已连接 · 接口可读取/);
+  assert.equal(report({...pad,open_error:'busy'}).verdict,'读取失败');
+  assert.equal(report(pad,'waiting').verdict,'等待重连');
+  assert.doesNotMatch(report(pad).html,/下方测试/);
+});
+
+test('connection summary excludes raw errors, logs, paths and unrelated device transport',()=>{
+  const device={name:'Pad',gamepad:true,origin:'physical',vendor:1356,product:3302,
+    path:'private-path',open_error:'private-error'};
+  const snapshot={engine_ready:true,devices:[device],logs:['private-log']};
+  const status={device:{path:'another'},power:{connection:'bluetooth'}};
+  const report=module.exports.renderReport({snapshot,device,status,components:{hidhide:{status:'missing'}}},'en');
+  assert.ok(report.text.includes('054C / 0CE6'));
+  assert.match(report.text,/Read errors 1/);
+  assert.doesNotMatch(report.text+report.html,/private|Bluetooth/);
+});
+
+test('interface reports separate planned and verified rules and omit instance identifiers',()=>{
+  const device={name:'Pad',gamepad:true,origin:'physical',vendor:1,product:2,path:'private-path'};
+  const hid='HID\\VID_0001&PID_0002&IG_00\\private-serial';
+  const xusb='USB\\VID_0001&PID_0002&MI_01\\private-receiver';
+  const source={snapshot:{engine_ready:true,devices:[device]},device,hiding:{enabled:true},
+    preview:{interfaces:[{id:hid,kind:'game',planned:true},{id:xusb,kind:'xusb',planned:true}]}};
+  const summary=status=>module.exports.renderReport({...source,status}).text;
+  const live={device,state:'running',visibility:{active:true,requested:true,hidden_paths:[hid.toLowerCase()]}};
+  assert.match(summary(),/MI_01 · 计划隐藏/);
+  assert.match(summary(live),/IG_00 · 本次已核验/);
+  assert.match(summary(live),/MI_01 · 未纳入本次隐藏/);
+  assert.match(summary(live),/未选择的 XUSB/);
+  assert.doesNotMatch(summary(live),/private|VID_/);
+  assert.doesNotMatch(summary({...live,device:{path:'other'}}),/本次已核验/);
+  assert.doesNotMatch(summary({...live,state:'waiting'}),/本次已核验/);
+  assert.match(summary({...live,visibility:{...live.visibility,error:'failed'}}),/尚未核验/);
+});
+
+test('per-device preferences preserve manual targets, old opt-outs and the system default',()=>{
+  const settings={auto_hide:true,hide_targets:{old:'off',pad:'receiver'}};
+  assert.equal(controllerHiding(settings,'OLD').enabled,false);
+  const off={...settings,...changeHiding(settings,'PAD',false)};
+  assert.equal(controllerHiding(off,'pad').enabled,false);
+  assert.equal(controllerHiding(off,'other').enabled,true);
+  const on={auto_hide:false,...changeHiding(off,'pad',true)};
+  assert.equal(controllerHiding(on,'PAD').target,'receiver');
+  assert.equal(controllerHiding(on,'PAD').enabled,true);
+  const reset={...on,...changeHiding(on,'pad',undefined)};
+  assert.equal(controllerHiding(reset,'pad').enabled,false);
+  assert.equal(controllerHiding(reset,'pad').target,'receiver');
+});
+
+test('HidHide advanced rules lock during a session and XInput companions require opt-in',()=>{
+  const idle=renderVisibility(false);
+  assert.match(idle,/HidHide 高级设置/);
+  assert.match(idle,/同时隐藏关联的 XInput 接口/);
+  assert.doesNotMatch(idle,/checked=""/);
+  assert.doesNotMatch(idle,/<button[^>]*disabled[^>]*>隐藏游戏接口/);
+  const mapping=renderVisibility(true);
+  assert.match(mapping,/<button[^>]*disabled[^>]*>隐藏游戏接口/);
+  assert.match(mapping,/停止映射并恢复可见/);
+  assert.match(renderVisibility(false,true),/安装隐藏驱动/);
+});
 
 for(const mode of ['simple','pro']){
   test(mode+' mode has one settings entry for three sections and all registered plugins',()=>{

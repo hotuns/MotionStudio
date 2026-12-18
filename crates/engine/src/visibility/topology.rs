@@ -150,42 +150,139 @@ const GAMEINPUT_UNRESOLVED: &str =
 const GAMEINPUT_AMBIGUOUS: &str =
     "此 GameInput 接口无法唯一定位到一个实体手柄或 USB 接收器。请改选 HID/接管接口，或手动管理隐藏";
 
-pub(super) fn selected(path: &str, gameinput_container: Option<&str>) -> Result<Option<Vec<String>>> {
-    if let Some(id) = path.strip_prefix("pad-group:") {
-        let all = inventory();
-        let node = all.iter().find(|n| n.id.eq_ignore_ascii_case(id) && n.gaming && !n.other_input && !n.is_virtual())
-            .context("隐藏目标已断开或发生变化，请重新选择实体手柄。")?;
-        return plan(&node.id, &all);
-    }
-    if is_gameinput_path(path) {
-        // Skip the nil GUID and Windows' system/no-container sentinel.
-        let container = gameinput_container
-            .and_then(|id| Uuid::parse_str(id).ok())
-            .filter(|id| !id.is_nil() && id.as_u128() != 0x00000000_0000_0000_ffff_ffffffffffff)
-            .context(GAMEINPUT_UNRESOLVED)?
-            .to_bytes_le();
-        return plan_gameinput(&inventory(), |id| {
-            devnode::container_of_instance(id) == Some(container)
-        });
-    }
-    ensure!(
-        path.len() <= 2048 && !path.contains('\0') && path.starts_with(r"\\?\"),
-        "所选接口没有可定位的 Windows 设备路径；请选择 HID/接管接口，或停止后关闭自动隐藏"
-    );
-    let Some(id) = devnode::interface_instance_id(path) else {
-        return Ok(None);
-    };
-    plan(&id, &inventory())
+const STALE: &str = "隐藏目标已断开或发生变化，请重新选择实体手柄。";
+#[derive(Debug)]
+struct Disconnected;
+impl std::fmt::Display for Disconnected {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(STALE) }
+}
+impl std::error::Error for Disconnected {}
+
+fn container_guid(id: &str) -> Option<Uuid> {
+    Uuid::parse_str(id).ok().filter(|id| !id.is_nil() && id.as_u128() != 0x00000000_0000_0000_ffff_ffffffffffff)
 }
 
-fn plan_gameinput(all: &[Node], in_container: impl Fn(&str) -> bool) -> Result<Option<Vec<String>>> {
-    let candidates: Vec<_> = all
-        .iter()
-        .filter(|node| {
-            node.gaming
-                && (in_container(&node.id) || node.usb_family().is_some_and(&in_container))
+fn game_nodes<'a>(all: &'a [Node], in_container: impl Fn(&str) -> bool) -> Vec<&'a Node> {
+    all.iter().filter(|node| node.gaming && (in_container(&node.id)
+        || node.usb_family().is_some_and(&in_container))).collect()
+}
+
+// Resolve the input and the plan from the same inventory, even when the automatic
+// plan is ambiguous. The editor still needs the related interfaces in that case.
+fn resolve<'a>(path: &str, container: Option<&str>, all: &'a [Node]) -> Result<(&'a Node, Result<Vec<String>>)> {
+    if is_gameinput_path(path) {
+        let container = container.and_then(container_guid).context(GAMEINPUT_UNRESOLVED)?.to_bytes_le();
+        let matches = |id: &str| devnode::container_of_instance(id) == Some(container);
+        let candidates = game_nodes(all, matches);
+        let first = *candidates.first().context(GAMEINPUT_UNRESOLVED)?;
+        ensure!(candidates.iter().all(|n| related(first, n) && !n.is_virtual()), GAMEINPUT_AMBIGUOUS);
+        return Ok((first, plan_candidates(all, &candidates, matches).and_then(|p| p.context(STALE))));
+    }
+    let manual = path.strip_prefix("pad-group:");
+    let id = match manual {
+        Some(id) => id.to_owned(),
+        None => {
+            ensure!(path.len() <= 2048 && !path.contains('\0') && path.starts_with(r"\\?\"),
+                "所选接口没有可定位的 Windows 设备路径；请选择 HID/接管接口，或停止后关闭自动隐藏");
+            devnode::interface_instance_id(path).context(Disconnected)?
+        }
+    };
+    let node = all.iter().find(|n| n.id.eq_ignore_ascii_case(&id)).context(Disconnected)?;
+    ensure!(!node.is_virtual() && !node.other_input && node.known && valid_physical_id(&node.id)
+        && (manual.is_none() || node.gaming), STALE);
+    Ok((node, plan(&id, all).and_then(|p| p.context(STALE))))
+}
+
+fn related(anchor: &Node, node: &Node) -> bool {
+    anchor.id.eq_ignore_ascii_case(&node.id) || anchor.family().zip(node.family())
+        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+}
+
+fn selectable(anchor: &Node, node: &Node, all: &[Node]) -> bool {
+    related(anchor, node) && node.gaming && !node.is_virtual() && !node.other_input
+        && node.known && valid_physical_id(&node.id)
+        && all.iter().filter(|n| n.is_below(&node.id)).all(|n| {
+            !n.other_input && n.known && !n.is_virtual()
+                && (n.id.eq_ignore_ascii_case(&node.id) || n.gaming)
         })
-        .collect();
+        && all.iter().filter(|n| n.is_below(&node.id) && n.gaming && !n.xinput).count() <= 1
+        && all.iter().filter(|n| n.is_below(&node.id) && n.xinput).count() <= 1
+}
+
+fn explicit(anchor: &Node, all: &[Node], ids: &[String]) -> Result<Vec<String>> {
+    ensure!(!ids.is_empty() && ids.len() <= 8, STALE);
+    let mut targets = Vec::new();
+    for id in ids {
+        let node = all.iter().find(|n| n.id.eq_ignore_ascii_case(id)).context(STALE)?;
+        ensure!(selectable(anchor, node, all), STALE);
+        push_unique(&mut targets, node.id.clone());
+    }
+    Ok(targets)
+}
+
+pub(super) fn selected(path: &str, container: Option<&str>, ids: &[String]) -> Result<Option<Vec<String>>> {
+    if !is_gameinput_path(path) && !path.starts_with("pad-group:") && !path.starts_with(r"\\?\") {
+        bail!("所选接口没有可定位的 Windows 设备路径；请选择 HID/接管接口，或停止后关闭自动隐藏");
+    }
+    if is_gameinput_path(path) && container.and_then(container_guid).is_none() { bail!(GAMEINPUT_UNRESOLVED); }
+    let all = inventory();
+    let (anchor, auto) = match resolve(path, container, &all) {
+        Ok(resolved) => resolved,
+        Err(e) if e.is::<Disconnected>() && ids.is_empty() && !path.starts_with("pad-group:") => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if ids.is_empty() { auto.map(Some) } else { explicit(anchor, &all, ids).map(Some) }
+}
+
+#[derive(serde::Serialize)]
+pub struct InterfacePreview {
+    pub interfaces: Vec<InterfaceInfo>,
+    pub ambiguous: bool,
+    pub stale: bool,
+}
+#[derive(serde::Serialize)]
+pub struct InterfaceInfo {
+    id: String,
+    kind: &'static str,
+    source: bool,
+    selectable: bool,
+    planned: bool,
+    parent: Option<String>,
+}
+
+fn preview_for(anchor: &Node, all: &[Node], auto: Result<Vec<String>>, ids: &[String]) -> InterfacePreview {
+    let ambiguous = auto.is_err();
+    let chosen = if ids.is_empty() { auto } else { explicit(anchor, all, ids) };
+    let stale = !ids.is_empty() && chosen.is_err();
+    let targets = chosen.unwrap_or_default();
+    let mut interfaces = all.iter().filter(|n| related(anchor,n) && !n.is_virtual()).map(|n| {
+        InterfaceInfo {
+            id: n.id.clone(),
+            kind: if n.other_input { "peripheral" } else if n.xinput { "xusb" }
+                else if n.gaming { "game" } else if n.known { "hid" } else { "unknown" },
+            source: n.id == anchor.id,
+            selectable: selectable(anchor, n, all),
+            planned: contains(&targets, &n.id),
+            parent: n.parents.iter().find(|id| all.iter().any(|other| other.xinput && other.id.eq_ignore_ascii_case(id) && other.id!=n.id)).cloned(),
+        }
+    }).collect::<Vec<_>>();
+    interfaces.sort_by_key(|n| (!n.source, n.id.clone()));
+    InterfacePreview { interfaces, ambiguous, stale }
+}
+
+pub fn preview(path: &str, container: Option<&str>, ids: &[String]) -> Result<InterfacePreview> {
+    let all = inventory();
+    let (anchor, auto) = resolve(path, container, &all)?;
+    Ok(preview_for(anchor, &all, auto, ids))
+}
+
+#[cfg(test)]
+fn plan_gameinput(all: &[Node], in_container: impl Fn(&str) -> bool) -> Result<Option<Vec<String>>> {
+    let candidates = game_nodes(all, &in_container);
+    plan_candidates(all, &candidates, in_container)
+}
+
+fn plan_candidates(all: &[Node], candidates: &[&Node], in_container: impl Fn(&str) -> bool) -> Result<Option<Vec<String>>> {
     let first = candidates.first().context(GAMEINPUT_UNRESOLVED)?;
     ensure!(
         candidates.iter().all(|node| !node.is_virtual()),
@@ -203,7 +300,7 @@ fn plan_gameinput(all: &[Node], in_container: impl Fn(&str) -> bool) -> Result<O
             return Ok(Some(plan_usb_receiver(receiver, all)?));
         }
     }
-    let [target] = candidates.as_slice() else {
+    let [target] = candidates else {
         bail!(GAMEINPUT_AMBIGUOUS);
     };
     let targets = plan(&target.id, all)?;
@@ -234,8 +331,8 @@ fn plan_usb_receiver(receiver: &str, all: &[Node]) -> Result<Vec<String>> {
     Ok(targets)
 }
 
-// A representative gaming node identifies the group. Never accept a list of
-// paths from the UI: both processes resolve the current topology independently.
+// A representative gaming node identifies the group. Both processes resolve
+// the current topology independently, even with explicit interface choices.
 pub fn controller_groups() -> Vec<(String, String)> {
     use windows_sys::Win32::Devices::Properties::{DEVPKEY_Device_BusReportedDeviceDesc, DEVPKEY_Device_FriendlyName, DEVPKEY_Device_DeviceDesc};
     let mut all = inventory();
@@ -294,7 +391,7 @@ fn plan(id: &str, all: &[Node]) -> Result<Option<Vec<String>>> {
         selected.gaming || !gamepads.is_empty() || !xinput.is_empty(),
         "该接口没有可确认的实体游戏手柄关联"
     );
-    if xinput.is_empty() && gamepads.len() > 1 {
+    if gamepads.len() > 1 {
         bail!("同一接收器存在多个游戏接口，无法安全地自动隐藏整个设备");
     }
     let mut paths = vec![selected.id.clone()];
@@ -429,6 +526,42 @@ mod tests {
         assert_eq!(plan(xusb, &all[..5]).unwrap().unwrap(), [hid, xusb]);
     }
     #[test]
+    fn shared_receiver_needs_an_explicit_selection_even_from_a_sensor_path() {
+        let base = r"USB\VID_4131&PID_3519\RX";
+        let xusb = r"USB\VID_4131&PID_3519&MI_00\XUSB";
+        let pad = r"HID\VID_4131&PID_3519&MI_01\ONE";
+        let gyro = r"HID\VID_4131&PID_3519&MI_02\GYRO";
+        let other = r"HID\VID_4131&PID_3519&MI_03\TWO";
+        let mut all = vec![
+            node(xusb, &[base], true, true, false),
+            node(pad, &[base], true, false, false),
+            node(gyro, &[base], false, false, false),
+            node(other, &[base], true, false, false),
+            node(r"HID\KEY\A", &[base], false, false, true),
+            node(r"HID\UNKNOWN\B", &[base], false, false, false),
+            node(r"HID\PAD\C", &[r"USB\VID_4131&PID_3519\OTHER"], true, false, false),
+            node(r"HID\PAD\D", &[base, r"ROOT\VIGEMBUS\0"], true, false, false),
+        ];
+        all[5].known = false;
+        assert!(plan_gameinput(&all, |id| id == base).is_err());
+        for anchor in &all[..4] {
+            let auto = plan(&anchor.id, &all).map(Option::unwrap);
+            assert!(auto.is_err());
+            let ids = [pad.to_owned(), xusb.to_owned()];
+            assert_eq!(explicit(anchor, &all, &ids).unwrap(), ids);
+            let preview = preview_for(anchor, &all, auto, &ids);
+            assert!(preview.ambiguous && !preview.stale);
+            assert_eq!(preview.interfaces.iter().filter(|i| i.planned).count(), 2);
+            for invalid in &all[4..] {
+                assert!(explicit(anchor, &all, std::slice::from_ref(&invalid.id)).is_err());
+            }
+        }
+        let stale = preview_for(&all[0], &all[..3], Ok(vec![pad.into()]), &[other.into()]);
+        assert!(stale.stale && stale.interfaces.iter().all(|i| !i.planned));
+        all[4].parents.insert(0, xusb.into());
+        assert!(explicit(&all[1], &all, &[xusb.into()]).is_err());
+    }
+    #[test]
     fn gameinput_refuses_virtual_devices_and_multiple_physical_receivers() {
         let xusb = r"USB\VID_4131&PID_3519\ONE";
         let hid = r"HID\VID_4131&PID_3519&IG_00\GAME";
@@ -476,11 +609,11 @@ mod tests {
             Some("{00000000-0000-0000-FFFF-FFFFFFFFFFFF}"),
         ] {
             assert_eq!(
-                selected(&path, container).unwrap_err().to_string(),
+                selected(&path, container, &[]).unwrap_err().to_string(),
                 GAMEINPUT_UNRESOLVED
             );
         }
-        assert!(selected("XInput#0", None).is_err());
+        assert!(selected("XInput#0", None, &[]).is_err());
     }
     #[test]
     fn hid_roles_are_read_from_hardware_ids_even_when_compatible_ids_are_empty() {
@@ -558,6 +691,12 @@ mod tests {
             [all[0].id.clone(), all[1].id.clone(), all[2].id.clone()]
         );
         assert!(!contains(&targets, base));
+        let preview = preview_for(&all[0], &all, Ok(targets.clone()), &[]);
+        for port in &preview.interfaces {
+            assert_eq!(port.planned, contains(&targets, &port.id));
+            assert_eq!(port.selectable, port.id == xusb || port.id == all[1].id);
+            if port.id == all[1].id { assert_eq!(port.parent.as_deref(), Some(xusb)); }
+        }
         for sibling in &all[3..] {
             assert!(!contains(&targets, &sibling.id));
         }

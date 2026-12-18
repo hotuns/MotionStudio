@@ -23,7 +23,7 @@ export function ControllerCheck({device,status,onGuide,onObserve,onFeedback,busy
       {onFeedback&&<button type="button" className="secondary-btn" disabled={busy} onClick={onFeedback}>震动与灯光<StudioIcon name="arrow" size={14}/></button>}
     </div>
     <div className={styles.actions}>
-      {live&&<span>按需测试，可直接继续。</span>}
+      {live&&onObserve&&<span>按需测试，可直接继续。</span>}
       <button type="button" className="ghost-btn" onClick={onGuide}>查看连接方法<StudioIcon name="arrow" size={14}/></button>
     </div>
   </div>;

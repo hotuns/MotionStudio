@@ -87,11 +87,11 @@ impl Lease {
         self.releasing = false;
         Ok(())
     }
-    fn acquire(&mut self, path: &str, gameinput_container: Option<&str>) -> Result<()> {
+    fn acquire(&mut self, path: &str, gameinput_container: Option<&str>, ids: &[String]) -> Result<()> {
         if self.record.is_some() || self.journal.load()?.is_some() {
             self.restore()?;
         }
-        let targets = topology::selected(path, gameinput_container)?
+        let targets = topology::selected(path, gameinput_container, ids)?
             .context("所选实体手柄已断开，请重新开始映射")?;
         let status = VisibilityStatus {
             requested: true,
@@ -188,8 +188,8 @@ pub(super) fn run(parent_pid: u32, token: &str) -> Result<()> {
                     match control {
                         Control::Acquire {
                             device_path,
-                            gameinput_container,
-                        } => lease.acquire(&device_path, gameinput_container.as_deref()),
+                            gameinput_container, ids,
+                        } => lease.acquire(&device_path, gameinput_container.as_deref(), &ids),
                         Control::Preparing {} => {
                             ensure!(
                                 lease.record.is_some() && !lease.releasing,

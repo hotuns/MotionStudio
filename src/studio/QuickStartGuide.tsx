@@ -24,7 +24,7 @@ type Props = {
 };
 
 const steps: ReadonlyArray<{ id: GuideStep; title: string; icon: StudioIconName }> = [
-  { id: 'components', title: '准备组件', icon: 'settings' },
+  { id: 'components', title: '准备映射', icon: 'settings' },
   { id: 'input', title: '检查手柄输入', icon: 'controllerStatus' },
   { id: 'profile', title: '选择游戏配置', icon: 'profiles' },
   { id: 'mapping', title: '启动映射', icon: 'play' },
@@ -63,13 +63,13 @@ export function QuickStartGuide({
       </li>)}
     </ol>
 
-    {step === 'components' && <section className={styles.content} aria-label="准备组件">
+    {step === 'components' && <section className={styles.content} aria-label="准备映射">
       <div className={styles.readiness} role="status"><StudioIcon name="settings" size={21}/><div>
-        <strong>{componentPlan.ready?'所需组件已就绪':'还差必要组件，装好就能开始映射'}</strong>
+        <strong>{componentPlan.ready?'映射已就绪':'安装所需驱动后即可开始映射'}</strong>
         <span>{componentPlan.groups.map(group=>t(driverTitles[group.kind])).join(' · ')}</span>
       </div></div>
-      <p>虚拟输出驱动一次安装所有输出方式，切换配置时即可直接使用。</p>
-      <button type="button" className="primary-btn" onClick={onOpenComponents}>组件安装指引<StudioIcon name="arrow" size={14}/></button>
+      <p>一次安装即可支持键鼠和虚拟手柄，切换配置时无需重复安装。</p>
+      <button type="button" className="primary-btn" onClick={onOpenComponents}>映射准备<StudioIcon name="arrow" size={14}/></button>
     </section>}
 
     {step === 'input' && <section className={styles.content} aria-label="检查手柄输入">
@@ -108,7 +108,7 @@ export function QuickStartGuide({
     </section>}
 
     {step === 'mapping' && <section className={styles.content} aria-label="启动映射">
-      <p>组件、手柄和配置都备齐后，点右上角「启动映射」就能进游戏玩了。</p>
+      <p>准备好手柄和配置后，点右上角「启动映射」就能进游戏玩了。</p>
       <p>想改按键、摇杆或体感手感，随时进「配置编辑」调整。</p>
       <button type="button" className="secondary-btn" onClick={onOpenActions}>
         配置编辑<StudioIcon name="arrow" size={14} />

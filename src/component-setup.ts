@@ -7,7 +7,7 @@ export function driverGroup(kind:InstallableComponent):InstallGroup {
   return kind==='hidhide'?'hidhide':'output';
 }
 export type ComponentProgress = {kind:InstallableComponent;index:number;total:number;exitCode:number|null};
-export const driverTitles = {output:'虚拟输出驱动', hidhide:'手柄隐藏驱动', vigem:'旧版兼容组件'};
+export const driverTitles = {output:'键鼠与虚拟手柄输出', hidhide:'实体手柄隐藏', vigem:'旧版驱动'};
 export const outputDrivers = ['hidmaestro','usbip'] as const;
 const outputPurpose = '支持键盘、鼠标、Xbox 360、DualShock 4 和 DualSense 输出。';
 export const hidePurpose = '映射时隐藏实体手柄，避免游戏识别到两个手柄。停止映射后自动恢复。';

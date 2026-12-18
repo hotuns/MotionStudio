@@ -11,21 +11,30 @@
 .toolbar,.connectionActions,.labLink {
   display:flex; align-items:center; flex-wrap:wrap; gap:8px;
 }
-.deviceList { display:grid; gap:6px; }
+.deviceList { display:grid; gap:9px; min-width:0; }
+.deviceList h3 { margin:0; padding:0 4px; flex-basis:100%; font-size:14px; font-weight:600; }
 .deviceList button[aria-pressed=false]:disabled { opacity:.65; }
 .deviceList button {
-  display:grid; grid-template-columns:20px minmax(0,1fr) 16px; align-items:start;
-  gap:10px; padding:14px 10px; text-align:start; background:transparent; font:inherit;
-  color:var(--text-strong); border:1px solid transparent; border-radius:10px; cursor:pointer;
+  display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:7px;
+  padding:12px; text-align:start; font:inherit; color:var(--text-strong);
+  background:color-mix(in srgb,var(--accent) 4%,var(--bg-2));
+  border:1px solid color-mix(in srgb,var(--accent) 28%,var(--panel-border)); border-radius:10px; cursor:pointer;
+  transition:background-color .15s,border-color .15s;
 }
-.deviceList button:enabled:hover,.labLink:hover { background:var(--bg-btn-hover); }
+.deviceList button:enabled:hover { background:color-mix(in srgb,var(--accent) 9%,var(--bg-2)); border-color:var(--accent); }
+.deviceList button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.deviceName { display:grid; grid-template-columns:20px minmax(0,1fr); gap:8px; text-wrap:pretty; }
+.deviceMetaLine,.deviceAction { display:flex; flex-wrap:wrap; align-items:center; gap:3px 10px; }
+.deviceAction { justify-self:end; margin-top:auto; gap:5px; color:var(--accent); font-size:12px; font-weight:600; }
+.deviceList button:disabled[aria-pressed=false] .deviceAction { color:var(--text-mid); }
+.labLink:hover { background:var(--bg-btn-hover); }
 .deviceList button[aria-pressed=true] {
   color:var(--accent); background:color-mix(in srgb,var(--accent) 9%,var(--bg-2));
   border-color:color-mix(in srgb,var(--accent) 30%,transparent); opacity:1;
 }
 .deviceList button:disabled { cursor:default; }
 .deviceList strong,.deviceList small { display:block; overflow-wrap:anywhere; line-height:1.5; }
-.deviceList small { color:var(--text-mid); margin-top:5px; font-size:12px; }
+.deviceList small { color:var(--text-mid); font-size:12px; }
 .connectionActions { padding-inline:6px; }
 .labLink {
   margin-top:auto; background:none; border:0; padding:14px 10px; font:inherit;
@@ -143,3 +152,10 @@
 .advanced > summary { cursor:pointer; font-weight:600; padding-block:10px; }
 .advanced { min-width:0; border-top:1px solid var(--panel-border); }
 .actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+
+.hiding { border-top:1px solid var(--panel-border); padding:10px 4px 0; display:grid; gap:5px; }
+.hiding > label { min-height:32px; font-weight:500; }
+.hiding > div { display:flex; gap:4px 10px; flex-wrap:wrap; justify-content:space-between; align-items:center; }
+.hiding > div button, .hiding small { padding:3px 0; font-size:12px; color:var(--text-muted); line-height:1.5; }
+.hiding > div button:enabled { color:var(--accent); }
+.hiding > div button:enabled:hover { text-decoration:underline; }

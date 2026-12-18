@@ -84,7 +84,7 @@ pub struct Device {
     pub vendor: u16,
     pub product: u16,
     pub path: String,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gameinput_container: Option<String>,
     #[serde(default)]
     pub origin: InputOrigin,

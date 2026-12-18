@@ -6,7 +6,7 @@ import s from './SystemTabs.module.css';
 
 export const systemSections = {
   settings: {label:'系统设置',description:'软件更新、诊断日志与恢复',icon:'settings'},
-  components: {label:'组件管理',description:'驱动安装、卸载与手柄隐藏',icon:'settings'},
+  components: {label:'输出与隐藏',description:'虚拟输出、手柄隐藏与驱动维护',icon:'settings'},
   plugins: {label:'插件',description:'安装、打开或卸载可选插件',icon:'overview'},
 } as const;
 export type SystemTab = keyof typeof systemSections;

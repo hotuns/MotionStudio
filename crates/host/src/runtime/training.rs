@@ -329,6 +329,7 @@ mod tests {
             emit: false,
             auto_hide: false,
             hide_target: None,
+            hide_interfaces: vec![],
             mouse_display_sync: false,
             io_rates: Default::default(),
             bias: [0.; 3],

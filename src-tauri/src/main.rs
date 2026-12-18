@@ -540,8 +540,30 @@ async fn save_settings(
     .await
 }
 #[tauri::command]
-async fn hide_target_ready(path: String, target: Option<String>) -> Result<bool, String> {
-    background(move || Ok(motion_core::visibility::hide_target_ready(&path, target.as_deref()))).await
+async fn hide_target_ready(state: State<'_, AppState>, path: String) -> Result<bool, String> {
+    let settings = state.settings.lock().map_err(text)?.clone();
+    background(move || Ok(motion_core::visibility::hide_target_ready(
+        &path, settings.hiding_for(&path).1, settings.hiding_interfaces(&path),
+    ))).await
+}
+
+#[tauri::command]
+async fn preview_hide_interfaces(state: State<'_, AppState>, path: String) -> Result<motion_core::visibility::InterfacePreview, String> {
+    let settings = state.settings.lock().map_err(text)?.clone();
+    let container = {
+        let snapshot = state.client.snapshot.lock().map_err(text)?;
+        // SDL GameInput uses an opaque path and therefore has Unknown origin.
+        // The container and physical ancestry are validated by topology::resolve.
+        snapshot.status.device.iter().chain(snapshot.devices.iter())
+            .filter(|pad| pad.path == path && pad.origin != motion_core::sdl::InputOrigin::Virtual)
+            .find_map(|pad| pad.gameinput_container.clone())
+    };
+    background(move || {
+        let target = settings.hide_targets.get(&path.to_lowercase())
+            .filter(|id| id.as_str() != "off").map(|id| format!("pad-group:{id}"));
+        motion_core::visibility::preview(target.as_deref().unwrap_or(&path), container.as_deref(),
+            settings.hiding_interfaces(&path)).map_err(text)
+    }).await
 }
 #[tauri::command]
 async fn hide_controller_groups() -> Result<Vec<(String, String)>, String> {
@@ -593,7 +615,7 @@ async fn start_mapping(
 
 // Callers hold operations and have already checked the input selection.
 fn start_entry(state: &AppState, entry: ProfileEntry, settings: &Settings, path: &str, emit: bool) -> Result<(), String> {
-    let hide_target = settings.hide_targets.get(&path.to_lowercase()).cloned();
+    let (auto_hide, hide_target) = settings.hiding_for(path);
     state.client.request(Command::Start {
         config: Box::new(RunConfig {
             profile_file: state.store.profile_path(&entry.id).map_err(text)?,
@@ -601,8 +623,9 @@ fn start_entry(state: &AppState, entry: ProfileEntry, settings: &Settings, path:
             profile: entry.profile,
             device_path: path.into(),
             emit,
-            auto_hide: settings.auto_hide && hide_target.as_deref() != Some("off"),
-            hide_target: hide_target.filter(|id| id != "off"),
+            auto_hide,
+            hide_target: hide_target.map(str::to_owned),
+            hide_interfaces: settings.hiding_interfaces(path).to_vec(),
             mouse_display_sync: settings.mouse_display_sync,
             io_rates: settings.io_rates,
             bias: settings.calibrations.get(path).copied().unwrap_or_default(),
@@ -1002,9 +1025,10 @@ async fn component_status(
 async fn repair_hidhide(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
+    authorize_only: Option<bool>,
 ) -> Result<components::HidHideRepairResult, String> {
     if window.label() != "main" {
-        return Err("请在主窗口的组件管理中修复 HidHide。".into());
+        return Err("请在主窗口的「输出与隐藏」中修复 HidHide。".into());
     }
     let app = window.app_handle().clone();
     let state = state.inner().clone();
@@ -1016,7 +1040,7 @@ async fn repair_hidhide(
             return Err("请先停止映射或观察，再修复 HidHide。".into());
         }
         prepare_maintenance(&state)?;
-        components::repair_hidhide(&app, &state)
+        components::repair_hidhide(&app, &state, authorize_only.unwrap_or(false))
     })
     .await
 }
@@ -1061,7 +1085,7 @@ async fn install_components(
     progress: tauri::ipc::Channel<motion_core::hidmaestro::maintenance::Progress>,
 ) -> Result<installers::InstallResult, String> {
     if window.label() != "main" {
-        return Err("请在主窗口的组件管理中操作。".into());
+        return Err("请在主窗口的「输出与隐藏」中操作。".into());
     }
     let app = window.app_handle().clone();
     let state = state.inner().clone();
@@ -1083,7 +1107,7 @@ async fn uninstall_component(
     method: component_removal::RemovalMethod,
 ) -> Result<installers::InstallResult, String> {
     if window.label() != "main" {
-        return Err("请在主窗口的组件管理中卸载驱动。".into());
+        return Err("请在主窗口的「输出与隐藏」中卸载驱动。".into());
     }
     let app = window.app_handle().clone();
     let state = state.inner().clone();
@@ -1357,6 +1381,7 @@ fn main() {
             delete_profile,
             save_settings,
             hide_target_ready,
+            preview_hide_interfaces,
             hide_controller_groups,
             start_mapping,
             activate_profile,

@@ -32,14 +32,14 @@ export function StudioAlert({title, message, onNavigate, onDismiss}: Props) {
     <div className={styles.body} role="alert" aria-atomic="true">
       <strong>{title}</strong>
       {!collapsed && <div className={styles.message}>{detail < 0 ? text : text.slice(0, detail).trimEnd()}</div>}
-      {!collapsed && handshake && <div className={styles.hint}>请先重试映射。若仍失败，请到「组件管理 → 虚拟输出驱动」查看驱动详情。</div>}
+      {!collapsed && handshake && <div className={styles.hint}>请先重试映射。若仍失败，请到「输出与隐藏 → 键鼠与虚拟手柄输出」查看驱动详情。</div>}
       {!collapsed && detail >= 0 && <details className={styles.details}>
         <summary>技术详情</summary><code>{text.slice(detail)}</code>
       </details>}
     </div>
     <div className={styles.actions}>
       {!collapsed && <>
-        {driver ? <button type="button" onClick={()=>onNavigate('components')}>组件管理</button>
+        {driver ? <button type="button" onClick={()=>onNavigate('components')}>输出与隐藏</button>
           : input ? <button type="button" onClick={()=>onNavigate('controllerStatus')}>设备输入</button>
           : !onDismiss && <button type="button" onClick={()=>onNavigate('settings')}>系统设置</button>}
         <button type="button" onClick={copy} aria-live="polite">

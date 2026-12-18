@@ -1,5 +1,6 @@
 import {CopyAI,diagnosis} from './AIHelp';
-import {useId, useState, type ReactNode} from 'react';
+import type {controllerHiding} from '../controller-visibility';
+import {useId, useState, useRef, useEffect, type ReactNode} from 'react';
 import type { ComponentKind, ComponentRemoval, ComponentStatus, IoRates, Snapshot } from '../types';
 import {t} from '../i18n';
 import { Dialog, gamepadNames } from './Controls';
@@ -42,14 +43,17 @@ type Props = {
   ioRates: IoRates;
   onIoRates: (rates: IoRates) => void;
   autoHide: boolean;
-  hideInput?:string;manualHide?:string;onHideTarget:()=>void;
+  hideInput?:string;
+  hiding?:ReturnType<typeof controllerHiding>;
+  hideRequest:number;
+  onDeviceHiding:(enabled?:boolean)=>void;
+  onHideTarget:()=>void;
   onAutoHide: (enabled: boolean) => void;
   onOpen: (location: string) => void;
   onComponent: (action: ComponentAction, id?: string, xinput?: boolean) => void;
   onRecover: () => void;
   onRestore: () => void;
   onDiagnostics: () => void;
-  onDevices: () => void;
 };
 
 function FrequencyField({label, value, disabled, onChange, min=60, max=4000}: {
@@ -87,6 +91,15 @@ function FrequencyField({label, value, disabled, onChange, min=60, max=4000}: {
 export function SystemPage(props: Props) {
   const { components, snapshot, busy } = props;
   const visibility = snapshot?.status.visibility;
+  const advanced=useRef<HTMLDetailsElement>(null);
+  const [restore,setRestore]=useState(false);
+  const [includeXInput,setIncludeXInput]=useState<Record<string,boolean>>({});
+  useEffect(()=>{
+    if(!props.hideRequest||!advanced.current)return;
+    advanced.current.open=true;
+    advanced.current.querySelector('summary')?.focus();
+    advanced.current.scrollIntoView({block:'start'});
+  },[props.hideRequest]);
   const displaySync = snapshot?.status.mouse_display_sync;
   const [showOutput,setShowOutput]=useState(false);
   const [removal,setRemoval]=useState<ComponentRemoval|null>(null);
@@ -99,6 +112,7 @@ export function SystemPage(props: Props) {
   const driverPackages=components?.vigemPackages?.join('、');
   const maintenanceBlocked=busy || (props.outputActive&&!props.canPauseObservation) || props.installationBlocked;
   const automaticBusy = !!visibility?.requested || !!visibility?.active;
+  const manualLocked=busy||automaticBusy||props.outputActive||props.installationBlocked;
   const {ioRates, onIoRates} = props;
   const sampleMode = ioRates.sample_rate_mode ?? 'Manual';
   const sampleModeId = useId();
@@ -115,7 +129,7 @@ export function SystemPage(props: Props) {
       :kind==='hidhide'?hidePurpose
       :kind==='usbip'?'支持虚拟 DualSense 的体感、触摸板、自适应扳机、触觉反馈和扬声器。'
       :'Motion Studio 已不再使用 ViGEmBus。其他软件可能仍在使用，可以保留。';
-    const standalone=kind==='hidhide'||kind==='vigem';
+    const standalone=kind==='vigem';
     const driver=<article className={styles.driver} data-component={kind}>
       <div className={styles.driverInfo}>
         <div className={styles.driverTitle}>
@@ -125,7 +139,7 @@ export function SystemPage(props: Props) {
           {required&&<span className={styles.required}>当前配置需要</span>}
         </div>
         <p>{description}</p>
-        {kind==='usbip'&&!pendingRestart&&<small>{usbManaged?'由 Motion Studio 管理 · 仅虚拟主控制器和音频驱动':installed?'复用系统已有的 USB/IP 组件，由原安装程序管理。':'仅安装虚拟主控制器和音频驱动，无需完整的 USB/IP 客户端。'}</small>}
+        {kind==='usbip'&&!pendingRestart&&<small>{usbManaged?'由 Motion Studio 管理 · 仅虚拟主控制器和音频驱动':installed?'复用系统已有的 USB/IP 驱动，由原安装程序管理。':'仅安装虚拟主控制器和音频驱动，无需完整的 USB/IP 客户端。'}</small>}
         {kind==='vigem'&&method==='driver'&&driverPackages&&
           <small>{t('独立驱动包 · {0}').replace('{0}',driverPackages)}</small>}
         {state?.error&&<p className={styles.error} role="alert">{state.error}</p>}
@@ -151,7 +165,7 @@ export function SystemPage(props: Props) {
       </div>
     </article>;
     return standalone
-      ? <PreferenceGroup key={kind} title={driverTitles[kind]} icon={kind==='hidhide'?'controllerStatus':'folder'}>{driver}</PreferenceGroup>
+      ? <PreferenceGroup key={kind} title={driverTitles[kind]} icon="folder">{driver}</PreferenceGroup>
       : <div key={kind} className={styles.driverDetail}>{driver}</div>;
   }
   const outputFollowsPolling = ioRates.output_hz === 0;
@@ -163,18 +177,18 @@ export function SystemPage(props: Props) {
       <button type="button" className="secondary-btn" disabled={busy} onClick={props.onRecover}>重启引擎</button>
     </div>}
     {props.page==='components'&&<>
-      <PreferenceGroup title="组件管理" icon="settings">
+      <PreferenceGroup title="映射准备" icon="settings">
         <div className={prefs.row}>
           <p>升级后可沿用已就绪的驱动。安装时只会补齐缺少的驱动。</p>
         </div>
         <div className={prefs.actions}>
-          {needsInstall&&<button type="button" className="primary-btn" disabled={maintenanceBlocked} onClick={props.onInstallAll}>一键安装所需组件</button>}
-          <button type="button" className="secondary-btn" disabled={busy} onClick={props.onSetup}>组件安装指引</button>
+          {needsInstall&&<button type="button" className="primary-btn" disabled={maintenanceBlocked} onClick={props.onInstallAll}>安装所需驱动</button>}
+          <button type="button" className="secondary-btn" disabled={busy} onClick={props.onSetup}>映射准备</button>
           <button type="button" className="secondary-btn" disabled={busy||props.installationBlocked} onClick={props.onRefresh}>重新检测</button>
         </div>
         <DriverProgress progress={props.progress}/>
         {props.outputActive&&<div className={styles.notice}>
-          <span>{props.canPauseObservation?'维护组件时会暂停输入观察，结束后自动恢复。':'请先停止映射，再维护驱动。'}</span>
+          <span>{props.canPauseObservation?'维护驱动时会暂停输入观察，结束后自动恢复。':'请先停止映射，再维护驱动。'}</span>
           {!props.canPauseObservation&&<button type="button" className="secondary-btn" disabled={busy} onClick={props.onStop}>停止映射或观察</button>}
         </div>}
         {props.checkError&&<p className={prefs.error} role="alert">{props.checkError}</p>}
@@ -204,58 +218,84 @@ export function SystemPage(props: Props) {
           </details>
         </article>
       </PreferenceGroup>
-      {driverRow('hidhide')}
-      {legacy&&driverRow('vigem')}
-      <PreferenceGroup title="手柄隐藏" icon="hidden">
+
+      <PreferenceGroup title="实体手柄隐藏" icon="hidden">
         <label className={prefs.toggle}>
-          <input type="checkbox" aria-label="映射时自动隐藏实体手柄" checked={props.autoHide}
-            disabled={busy || props.outputActive} onChange={event => props.onAutoHide(event.target.checked)}/>
-          映射时自动隐藏实体手柄
+          <input type="checkbox" checked={props.autoHide} disabled={busy||props.outputActive}
+            onChange={event=>props.onAutoHide(event.target.checked)}/>
+          默认在映射时隐藏实体手柄
         </label>
-        <div className={prefs.row}>
-          <p>停止映射后撤销本次新增的隐藏规则。</p>
-          <button type="button" className="secondary-btn" onClick={props.onDevices}>查看设备输入</button>
-        </div>
-        {props.autoHide&&<div className={prefs.row}>
-          <div><strong>隐藏目标</strong><p><span translate="no">{props.hideInput}</span> · {props.manualHide==='off'?'此输入不隐藏':props.manualHide?'已手动关联':'自动匹配当前手柄'}</p></div>
-          <button type="button" className="secondary-btn" disabled={busy||!props.hideInput||!!visibility?.requested} onClick={props.onHideTarget}>选择实体手柄</button>
+        <p>避免游戏收到重复输入。停止映射时自动撤销本次新增的规则。单独设置过的手柄不受默认值影响。</p>
+        {props.hideInput&&props.hiding&&<>
+          <label className={prefs.toggle}>
+            <input type="checkbox" disabled={busy||props.outputActive} checked={props.hiding.enabled}
+              onChange={event=>props.onDeviceHiding(event.target.checked)}/>
+            <span translate="no">{props.hideInput}</span>
+          </label>
+          <div className={prefs.row}>
+            <p>{props.hiding.override===undefined?'跟随系统设置':'已单独设置'} · {props.hiding.target?'已手动关联':'自动匹配当前手柄'}</p>
+            <div className={prefs.actions}>
+              {props.hiding.override!==undefined&&<button type="button" className="ghost-btn" disabled={busy||props.outputActive} onClick={()=>props.onDeviceHiding()}>恢复跟随系统</button>}
+              <button type="button" className="secondary-btn" disabled={busy||props.outputActive||automaticBusy} onClick={props.onHideTarget}>选择实体手柄</button>
+            </div>
+          </div>
+        </>}
+        {components?.hidhide.status==='missing'&&<div className={prefs.row}>
+          <p>首次使用需要安装 HidHide 驱动。也可以关闭自动隐藏，继续使用映射。</p>
+          <button type="button" className="secondary-btn" disabled={maintenanceBlocked||props.pendingRestart.includes('hidhide')} onClick={()=>props.onInstall('hidhide')}>安装隐藏驱动</button>
         </div>}
-        {props.autoHide && components?.hidhide.status === 'missing' && <p className={styles.notice}>自动隐藏需要先装 HidHide 驱动；未装好前无法启动映射。如果不想用自动隐藏，可先取消勾选。</p>}
         {visibility?.active && <p role="status">实体手柄已隐藏 · 映射会话管理中</p>}
         {visibility?.error && <p className={styles.error} role="alert">{visibility.error}</p>}
         {components?.error && <p className={styles.error} role="alert">{components.error}</p>}
         {components?.inverse && <p className={styles.notice}>HidHide 正在使用反向应用列表，可在官方工具中调整。</p>}
-        <details className={styles.manual}>
-          <summary><strong>手动管理隐藏规则</strong><span>HidHide 权限与设备接口</span></summary>
+        {visibility?.active&&props.outputActive&&<button type="button" className="secondary-btn" disabled={busy} onClick={props.onStop}>停止映射并恢复可见</button>}
+        <details ref={advanced} className={styles.manual}>
+          <summary><strong>HidHide 高级设置</strong><span>驱动、引擎权限与手动规则</span></summary>
+          {driverRow('hidhide')}
+          {components?.controlAvailable&&!automaticBusy&&<div className={styles.statusLine}>
+            <span className={prefs.status} data-ready={components.cloakEnabled}>{components.cloakEnabled?'驱动隐藏已开启':'驱动隐藏已关闭'}</span>
+            <span>{components.inverse?'反向应用列表':components.engineAllowed==null?'状态未知':components.engineAllowed?'引擎已获授权':'引擎未获授权'}</span>
+            <span>{t('隐藏列表 {0} 项').replace('{0}',String(components.hiddenCount))}</span>
+          </div>}
+          {components?.enginePath&&<p translate="no">{components.enginePath}</p>}
           <div>
             <div className={prefs.row}>
               <p>管理由 Motion Studio 添加的 HidHide 规则。</p>
-              <button type="button" className="secondary-btn" disabled={busy || automaticBusy || !components?.controlAvailable || !components?.cliAvailable} onClick={() => props.onComponent('allow')}>
+              <button type="button" className="secondary-btn" disabled={manualLocked || !components?.controlAvailable || components.inverse || !components.cliAvailable} onClick={() => props.onComponent('allow')}>
                 {components?.engineAllowed ? '重新确认引擎权限' : '允许引擎读取手柄'}
               </button>
             </div>
             <p>自动隐藏不依赖官方管理工具。此处仅供手动维护已有规则。</p>
-            <button type="button" className="secondary-btn" disabled={busy||automaticBusy} onClick={()=>props.onOpen('hidhide')}>官方管理工具</button>
+            <button type="button" className="secondary-btn" disabled={manualLocked} onClick={()=>props.onOpen('hidhide')}>官方管理工具</button>
             {components?.hidhide.status==='running'&&!components.cliAvailable&&<p>未检测到手动管理工具，自动隐藏仍可正常使用。</p>}
-            <p>启动映射时自动藏起实体手柄，只让游戏看到虚拟手柄；停止映射或退出软件后自动恢复。</p>
-            {automaticBusy && <p className={styles.notice}>自动隐藏会话运行期间，请先停止映射，再手动修改隐藏规则。</p>}
+            <p>手动规则在停止映射后仍然生效。其他软件添加的规则需要在官方管理工具中修改。</p>
+            {(automaticBusy||props.outputActive)&&<p className={styles.notice}>请先停止映射或观察，再手动修改隐藏规则。</p>}
             {components?.devices.map(device => <div className="studio-device-rule" key={device.id}>
-              <div><strong>{device.name || device.description}</strong>
-                <span className="studio-muted">{device.listed ? '已在隐藏列表' : '当前可见'}{visibility?.hidden_paths.some(path=>path.toUpperCase()===device.id.toUpperCase()) ? ' · 自动会话管理' : device.managed ? ' · 本应用管理' : ''}</span></div>
+              <div><strong translate="no">{device.name || device.description}</strong><p translate="no">{device.id}</p>
+                {device.xinputAvailable&&!device.listed&&!device.managed&&<>
+                  <label className={styles.check}>
+                    <input type="checkbox" checked={!!includeXInput[device.id]} disabled={manualLocked||components.inverse||!components.cliAvailable}
+                      onChange={event=>setIncludeXInput({...includeXInput,[device.id]:event.currentTarget.checked})}/>
+                    同时隐藏关联的 XInput 接口
+                  </label>
+                  {includeXInput[device.id]&&<p className={prefs.notice}>可能同时隐藏接收器的其他接口。使用共享接收器时请谨慎选择。</p>}
+                </>}
+                <span className="studio-muted">{device.listed ? '已在隐藏列表' : '未列入隐藏列表'}{visibility?.hidden_paths.some(path=>path.toUpperCase()===device.id.toUpperCase()) ? ' · 自动会话管理' : device.managed ? ' · 本应用管理' : ''}</span></div>
               {device.managed
-                ? <button type="button" className="secondary-btn" disabled={busy || automaticBusy || !components?.cliAvailable} onClick={() => props.onComponent('show', device.id)}>恢复可见</button>
-                : <button type="button" className="secondary-btn" disabled={busy || automaticBusy || !components?.cliAvailable || device.listed || components.inverse}
-                    onClick={() => props.onComponent('hide', device.id, device.xinputAvailable)}>
+                ? <button type="button" className="secondary-btn" disabled={manualLocked || !components?.cliAvailable} onClick={() => props.onComponent('show', device.id)}>恢复可见</button>
+                : <button type="button" className="secondary-btn" disabled={manualLocked || !components?.cliAvailable || device.listed || components.inverse}
+                    onClick={() => props.onComponent('hide', device.id, device.xinputAvailable && !!includeXInput[device.id])}>
                     {device.listed ? '其他规则管理' : '隐藏游戏接口'}
                   </button>}
             </div>)}
             {!components?.devices.length&&components?.cliAvailable&&!automaticBusy&&<p>连接手柄后可查看手动规则；日常使用无需在这里选择设备。</p>}
             <div className={prefs.actions}>
-              <button type="button" className="secondary-btn" disabled={busy || props.outputActive || !!visibility?.requested || (!components?.managedCount && !visibility?.error && !visibility?.active)} onClick={() => props.onComponent('restore')}>恢复本应用的隐藏规则</button>
+              <button type="button" className="secondary-btn" disabled={busy || props.outputActive || !!visibility?.requested || (!components?.managedCount && !visibility?.error && !visibility?.active)} onClick={()=>setRestore(true)}>恢复本应用的隐藏规则</button>
             </div>
           </div>
         </details>
       </PreferenceGroup>
+      {legacy&&driverRow('vigem')}
       <PreferenceGroup title="诊断工具" icon="feedback">
         <div className={prefs.actions}>
           <CopyAI label="复制 AI 诊断提示词" prompt={diagnosis('Components',{components,progress:props.progress,visibility})} logs={snapshot?.logs.join('\n')}/>
@@ -339,6 +379,13 @@ export function SystemPage(props: Props) {
       </details>
       <details><summary>最近诊断记录</summary><pre>{snapshot?.logs.join('\n') || '暂无错误记录。'}</pre></details>
     </PreferenceGroup>}
+    {restore&&<Dialog title="恢复本应用的隐藏规则" onClose={()=>setRestore(false)} actions={<>
+      <button type="button" className="secondary-btn" autoFocus onClick={()=>setRestore(false)}>取消</button>
+      <button type="button" className="primary-btn" disabled={busy||props.outputActive||visibility?.requested}
+        onClick={()=>{setRestore(false);props.onComponent('restore');}}>确认恢复</button>
+    </>}>
+      <p>将撤销 Motion Studio 添加的所有手动隐藏规则，并尝试恢复异常中断的会话。其他软件的规则会保留。</p>
+    </Dialog>}
     {showOutput&&<VirtualOutputStatus status={snapshot?.status} onClose={()=>setShowOutput(false)} onOpenLegacy={()=>props.onOpen('gamepads')}/>}
     {repair&&<Dialog title={t('修复 {0}').replace('{0}',componentNames[repair])} onClose={()=>setRepair(null)} actions={<>
       <button type="button" className="secondary-btn" autoFocus onClick={()=>setRepair(null)}>取消</button>
@@ -357,7 +404,7 @@ export function SystemPage(props: Props) {
       </button>
     </>}>
       <p>{removalImpact[removal.kind]}</p>
-      {requiredComponents.some(item=>item.kind===removal.kind)&&<p><strong>当前配置需要此组件。</strong> 卸载后，请调整对应设置或重新安装，再启动映射。</p>}
+      {requiredComponents.some(item=>item.kind===removal.kind)&&<p><strong>当前配置需要此驱动。</strong> 卸载后，请调整对应设置或重新安装，再启动映射。</p>}
       {removal.method==='driver'&&driverPackages&&
         <p>{t('将移除 ViGEmBus 虚拟总线及驱动包 {0}。请先关闭使用该驱动的其他软件。').replace('{0}',driverPackages)}</p>}
       {removal.kind!=='vigem'&&<p>这是系统共享驱动，其他使用它的软件也会受到影响。</p>}

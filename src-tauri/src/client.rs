@@ -580,7 +580,7 @@ impl Client {
                         this.kill();
                         let mut snapshot = this.snapshot.lock().unwrap();
                         snapshot.status.state = "faulted".into();
-                        snapshot.status.message = "首次手柄检测超时。请在组件管理中检查驱动状态，再到系统设置重启引擎。".into();
+                        snapshot.status.message = "首次手柄检测超时。请在「输出与隐藏」中检查驱动状态，再到系统设置重启引擎。".into();
                         continue;
                     }
                     this.log("引擎意外退出或无响应；清理输出后恢复待机，不自动恢复映射。".into());

@@ -21,6 +21,7 @@ enum Control {
     Acquire {
         device_path: String,
         gameinput_container: Option<String>,
+        ids: Vec<String>,
     },
     Preparing {},
     Verify {
@@ -156,9 +157,9 @@ fn connected(slot: &mut Option<Session>) -> Result<&mut Session> {
     Ok(slot.as_mut().unwrap())
 }
 
-pub fn acquire(device_path: &str, gameinput_container: Option<&str>) -> Result<Option<VisibilityStatus>> {
+pub fn acquire(device_path: &str, gameinput_container: Option<&str>, ids: &[String]) -> Result<Option<VisibilityStatus>> {
     // Do not spawn a helper or change driver state while the chosen pad is absent.
-    let Some(targets) = topology::selected(device_path, gameinput_container)? else {
+    let Some(targets) = topology::selected(device_path, gameinput_container, ids)? else {
         return Ok(None);
     };
     let mut slot = manager()
@@ -170,6 +171,7 @@ pub fn acquire(device_path: &str, gameinput_container: Option<&str>) -> Result<O
             &Control::Acquire {
                 device_path: device_path.into(),
                 gameinput_container: gameinput_container.map(str::to_owned),
+                ids: ids.to_vec(),
             },
             false,
         )?;

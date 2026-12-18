@@ -87,7 +87,7 @@ pub struct ComponentsStatus {
     pub hidhide_session: bool,
     pub cloak_enabled: bool,
     pub inverse: bool,
-    pub engine_allowed: bool,
+    pub engine_allowed: Option<bool>,
     pub engine_path: String,
     pub hidden_count: usize,
     pub managed_count: usize,
@@ -655,7 +655,7 @@ fn status_inner(
         hidhide_session: health.session,
         cloak_enabled: false,
         inverse: false,
-        engine_allowed: false,
+        engine_allowed: None,
         engine_path: engine.clone(),
         hidden_count: 0,
         managed_count: owned.added_devices.len(),
@@ -667,9 +667,10 @@ fn status_inner(
         result.inverse = s.inverse;
         #[cfg(windows)]
         {
-            result.engine_allowed = !s.inverse
-                && motion_core::visibility::native_image_path(Path::new(&engine))
-                    .is_ok_and(|path| has(&s.apps, &path));
+            if !s.inverse {
+                result.engine_allowed = motion_core::visibility::native_image_path(Path::new(&engine))
+                    .ok().map(|path| has(&s.apps, &path));
+            }
         }
         result.hidden_count = s.hidden.len();
         // Manual inventory is independent of driver access. The native
@@ -743,7 +744,7 @@ fn repair_hide_policy(
         && !(needs_recovery && (health.policy.is_some() || health.session))
     {
         return Err(health.driver.error.unwrap_or_else(|| {
-            "HidHide 尚未就绪，请查看组件管理中的检测结果。".into()
+            "HidHide 尚未就绪，请查看「输出与隐藏」中的检测结果。".into()
         }));
     }
     if needs_recovery {
@@ -753,8 +754,12 @@ fn repair_hide_policy(
 }
 
 #[cfg(windows)]
-pub fn repair_hidhide(app: &AppHandle, state: &crate::AppState) -> Result<HidHideRepairResult, String> {
+pub fn repair_hidhide(app: &AppHandle, state: &crate::AppState, authorize_only: bool) -> Result<HidHideRepairResult, String> {
     let (current, _) = Component::HidHide.inspect();
+    // The connection assistant may only authorize the verified engine, never install a driver.
+    if authorize_only && current.status != "running" {
+        return Err("请先检查 HidHide 驱动状态。".into());
+    }
     if current.status == "missing" {
         let install = super::installers::install(app, &[Component::HidHide], false, |_| {})?;
         if install.cancelled || install.reboot_required {
@@ -770,7 +775,7 @@ pub fn repair_hidhide(app: &AppHandle, state: &crate::AppState) -> Result<HidHid
     }
     let _gate = GATE.lock().map_err(|_| "Component control lock failed")?;
     let (driver, method) = Component::HidHide.inspect();
-    if driver.status == "partial" {
+    if !authorize_only && driver.status == "partial" {
         let Some(super::component_removal::Removal::Msi(id)) = method else {
             return Err("无法唯一确认 HidHide 安装包，请在 Windows 中修复或卸载旧版本。".into());
         };
@@ -790,6 +795,9 @@ pub fn repair_hidhide(app: &AppHandle, state: &crate::AppState) -> Result<HidHid
         let snapshot = state.client.snapshot.lock().map_err(crate::text)?;
         (snapshot.engine_ready, snapshot.status.ui_navigation, snapshot.status.visibility.clone())
     };
+    if authorize_only && (journal_pending || visibility.active || visibility.error.is_some()) {
+        return Err("请在「HidHide 高级设置」中恢复隐藏规则后重试。".into());
+    }
     repair_hide_policy(
         health,
         journal_pending || visibility.active || visibility.error.is_some(),
@@ -825,7 +833,7 @@ pub fn repair_hidhide(app: &AppHandle, state: &crate::AppState) -> Result<HidHid
 }
 
 #[cfg(not(windows))]
-pub fn repair_hidhide(_: &AppHandle, _: &crate::AppState) -> Result<HidHideRepairResult, String> {
+pub fn repair_hidhide(_: &AppHandle, _: &crate::AppState, _: bool) -> Result<HidHideRepairResult, String> {
     Err("HidHide requires Windows".into())
 }
 

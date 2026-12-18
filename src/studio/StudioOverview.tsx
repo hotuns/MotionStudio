@@ -29,7 +29,7 @@ const tools: {page: StudioPage; tab?: GameTab; icon: StudioIconName; title: stri
   {page:'controllerStatus', icon:'controllerStatus', title:'设备输入', description:'测按键、看陀螺仪和校准'},
   {page:'profiles', icon:'profiles', title:'游戏与配置', description:'切换、导入或分享配置'},
   {page:'switching', icon:'refresh', title:'自动切换', description:'按游戏窗口自动切配置'},
-  {page:'components', icon:'settings', title:'组件管理', description:'驱动安装、卸载与手柄隐藏'},
+  {page:'components', icon:'settings', title:'输出与隐藏', description:'虚拟输出、手柄隐藏与驱动维护'},
 ];
 
 export function StudioOverview({ profile, device, status, deviceCount, guideStep, onGuideStepChange, onNavigate, componentPlan, onOpenComponents }: Props) {

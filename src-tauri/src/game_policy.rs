@@ -568,18 +568,14 @@ impl Monitor {
             let pad = physical_pad(snapshot, selected);
             let pad = pad.filter(|d| !matches!(&plan.output,Output::Resume(path) if path!=&d.path));
             if let Some(pad) = pad {
-                let hide_target = settings
-                    .hide_targets
-                    .get(&pad.path.to_lowercase())
-                    .map(String::as_str);
+                let (auto_hide, hide_target) = settings.hiding_for(&pad.path);
                 if entry.profile.layer_gyro_enabled() && !pad.gyro {
                     error = Some(
                         "当前接口没有体感，请在「设备输入」选择支持体感的接口，或关闭配置的体感。"
                             .to_string(),
                     );
-                } else if settings.auto_hide
-                    && hide_target != Some("off")
-                    && !motion_core::visibility::hide_target_ready(&pad.path, hide_target)
+                } else if auto_hide
+                    && !motion_core::visibility::hide_target_ready(&pad.path, hide_target, settings.hiding_interfaces(&pad.path))
                 {
                     error = Some("隐藏目标已断开或发生变化，请重新选择实体手柄。".to_string());
                 } else {

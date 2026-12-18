@@ -1,6 +1,6 @@
 # 输出路径与游戏兼容性
 
-键鼠、Xbox 360 和 DualShock 4 使用 HIDMaestro，虚拟 DualSense 使用 USB/IP。可以在「组件管理」检查各驱动和虚拟设备状态。具体游戏是否接收输入，需要实际验证。
+键鼠、Xbox 360 和 DualShock 4 使用 HIDMaestro，虚拟 DualSense 使用 USB/IP。可以在「输出与隐藏」检查各驱动和虚拟设备状态。具体游戏是否接收输入，需要实际验证。
 
 升级后会保留映射并自动迁移旧的后端选择。仅在系统仍检测到 ViGEmBus 时提供卸载入口。其他应用仍依赖它时可以保留。
 

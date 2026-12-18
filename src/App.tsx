@@ -1,3 +1,4 @@
+import {changeHiding,controllerHiding} from './controller-visibility';
 import {MappingArrivals} from './automatic-mapping';
 import {batchKey,progressKey,readBatchProgress,readBindingDraft,saveBatchProgress,storeProgress,type BindingDraft} from './binding-progress';
 import type {CenterPanel} from './studio/DualSenseCenter';
@@ -99,7 +100,7 @@ type CaptureRequest = Capture
   | Pick<GamepadCapture,'kind'|'index'|'wholeStick'|'outerRing'|'onGamepadInput'|'controlId'|'allowedInputs'>;
 
 function componentSettings(settings:Settings,path:string) {
-  return settings.hide_targets?.[path.toLowerCase()]==='off'?{...settings,auto_hide:false}:settings;
+  return {auto_hide:controllerHiding(settings,path).enabled};
 }
 
 function batchScope(entry: Entry, layerId: string, directory:string): BatchScope {
@@ -141,6 +142,7 @@ export default function App() {
   const [page, setPage] = useState<StudioPage>('games');
   const [uiMode, setUiModeState] = useState<UiMode>(readUiMode);
   const [hidePicker,setHidePicker]=useState<{path:string;groups:[string,string][];required:boolean}|null>(null);
+  const [hideRequest,setHideRequest]=useState(0);
   const [hideChoice,setHideChoice]=useState('');
   const [guideOpen,setGuideOpen] = useState(false);
   const [guidePath,setGuidePath]=useState('');
@@ -237,7 +239,7 @@ export default function App() {
       void invoke('set_shortcut_capture',{active:false}).catch(()=>{});
     };
   },[native,page,recordingKey]);
-  const {components,checking:checkingComponents,error:componentError,refresh:refreshComponents}=useComponentStatus(native,page==='components'||wizardOpen||componentSetupOpen);
+  const {components,checking:checkingComponents,error:componentError,refresh:refreshComponents}=useComponentStatus(native,page==='components'||devicesOpen||wizardOpen||componentSetupOpen);
   const setupPlan=useMemo(()=>componentPlan(workspace?componentSettings(workspace.settings,devicePath):{auto_hide:true},draft?.profile.virtual_gamepad,components,componentRestarts),
     [workspace?.settings,devicePath,draft?.profile.virtual_gamepad,components,componentRestarts]);
   const componentRebootRequired=setupPlan.items.some(item=>item.status==='restart_required');
@@ -298,6 +300,15 @@ export default function App() {
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const status = snapshot?.status;
+  // During an automatic session the driver probe intentionally skips the manual inventory.
+  const hidingSession=!!(status?.visibility?.requested||status?.visibility?.active);
+  const hadHidingSession=useRef(false);
+  useEffect(()=>{
+    if(hidingSession){hadHidingSession.current=true;return;}
+    if(!hadHidingSession.current||checkingComponents||!snapshot?.engine_ready)return;
+    hadHidingSession.current=false;
+    if(native&&(page==='components'||devicesOpen))void refreshComponents().catch(()=>{});
+  },[hidingSession,checkingComponents,snapshot?.engine_ready,native,page,devicesOpen,refreshComponents]);
   const support = useDevelopmentSupport(status?.state === 'running' && status.emitting);
   const controlRecording = capture && 'onGamepadInput' in capture && capture.controlId ? capture : undefined;
   const gamepadRecording = capture && 'onGamepadInput' in capture && !capture.controlId ? capture : undefined;
@@ -316,6 +327,7 @@ export default function App() {
   const profile = useMemo(() => baseProfile && editingProfile(baseProfile, editingLayer), [baseProfile, editingLayer]);
   const device = snapshot?.devices.find(entry => entry.path === devicePath) ??
     (status?.device?.path === devicePath ? status.device : null);
+  const hiding=workspace&&controllerHiding(workspace.settings,devicePath);
   const setupDevices=setupControllers(snapshot?.devices);
   const setupPath=guideOpen ? guidePath||devicePath : devicePath;
   const setupDevice=setupDevices.find(item=>item.path===setupPath)??
@@ -806,6 +818,7 @@ export default function App() {
     if(target==='controllerStatus') return;
     selectUser('');
     setSettingRequest(undefined);
+    setHideRequest(0);
     setCenterTarget(undefined);
     if (!isSimpleStudioPage(target) || (target === 'games' && !measuringRef.current && !isSimpleGameTab(tab))) {
       setUiModeState('pro');
@@ -937,20 +950,46 @@ export default function App() {
     void run(()=>pickHideTarget(devicePath,true));
   },[native,busy,hidePicker,devicePath,status?.state,status?.message,run]);
 
+  function openHideSettings() {
+    navigate('components');
+    setHideRequest(value=>value+1);
+  }
+
+  function setDeviceHiding(enabled:boolean|undefined) {
+    if(!workspace||!devicePath)return;
+    const patch=changeHiding(workspace.settings,devicePath,enabled);
+    void run(()=>changeSettings(patch),'自动隐藏设置已保存，下次开始映射时生效');
+  }
+
+  function saveHideInterfaces(ids:string[]) {
+    if(!workspace||!devicePath)return;
+    const hide_interfaces={...workspace.settings.hide_interfaces};
+    if(ids.length)hide_interfaces[devicePath.toLowerCase()]=ids;
+    else delete hide_interfaces[devicePath.toLowerCase()];
+    void run(()=>changeSettings({hide_interfaces}),'自动隐藏设置已保存，下次开始映射时生效');
+  }
+
   async function pickHideTarget(path:string,required=false) {
     const groups=await invoke<[string,string][]>('hide_controller_groups');
-    const stored=workspace?.settings.hide_targets?.[path.toLowerCase()];
+    const current=workspace&&controllerHiding(workspace.settings,path);
+    const stored=current?.enabled?current.target:'off';
     setHideChoice(stored==='off'||groups.some(([id])=>id===stored)?stored!:'');
     setHidePicker({path,groups,required});
   }
 
   async function saveHideTarget() {
-    if(!hidePicker)return;
-    const targets={...workspace?.settings.hide_targets};
-    const key=hidePicker.path.toLowerCase();
-    if(hideChoice)targets[key]=hideChoice;
-    else delete targets[key];
-    await changeSettings({hide_targets:targets});
+    if(!hidePicker||!workspace)return;
+    const {path}=hidePicker;
+    const current=controllerHiding(workspace.settings,path);
+    const enabled=hideChoice==='off'?false:current.enabled?current.override:true;
+    const patch=changeHiding(workspace.settings,path,enabled);
+    if(hideChoice!=='off'){
+      if(hideChoice)patch.hide_targets[path.toLowerCase()]=hideChoice;
+      else delete patch.hide_targets[path.toLowerCase()];
+    }
+    const hide_interfaces={...workspace.settings.hide_interfaces};
+    if(hideChoice!=='off'&&hideChoice!==(current.target??''))delete hide_interfaces[path.toLowerCase()];
+    await changeSettings({...patch,hide_interfaces});
     setHidePicker(null);
     notify('隐藏目标已保存，下次启动映射时生效。');
   }
@@ -999,9 +1038,8 @@ export default function App() {
     if (emit && configured.gyro.enabled && !input.gyro) {
       throw new Error('当前接口没有体感，请在「设备输入」选择支持体感的接口，或关闭配置的体感。');
     }
-    if(emit&&native&&settingsBefore?.auto_hide){
-      const target=settingsBefore.hide_targets?.[path.toLowerCase()];
-      if(target!=='off'&&!await invoke<boolean>('hide_target_ready',{path,target:target??null})){
+    if(emit&&native&&settingsBefore&&controllerHiding(settingsBefore,path).enabled){
+      if(!await invoke<boolean>('hide_target_ready',{path})){
         await pickHideTarget(path,true);
         return false;
       }
@@ -1608,7 +1646,7 @@ export default function App() {
         if(result.cancelled){setComponentResult({message:'已取消安装',error:false});notify('已取消安装');return;}
         const failed=requested.find(kind=>!['running','restart_required'].includes(after[kind]?.status??''));
         if(failed)throw new Error(after[failed]?.error||t('操作已结束，但 {0} 尚未就绪。请重新检测或重启 Windows。').replace('{0}',componentNames[failed]));
-        const message=result.rebootRequired?'安装完成，请重启 Windows 后使用':'组件已就绪，检测结果已更新。';
+        const message=result.rebootRequired?'安装完成，请重启 Windows 后使用':'驱动已就绪，检测结果已更新。';
         setComponentResult({message,error:false});notify(message);
       } catch(error) {
         await refreshComponents().catch(()=>{});
@@ -1621,7 +1659,7 @@ export default function App() {
     });
   }
 
-  function repairHidHide() {
+  function repairHidHide(authorizeOnly=false) {
     if ((active&&!canPauseObservation) || status?.visibility?.requested || checkingComponents || componentRestarts.includes('hidhide')) return;
     void run(async () => {
       setRepairingHidHide(true);
@@ -1629,10 +1667,12 @@ export default function App() {
       let resume:Awaited<ReturnType<typeof pauseObservation>>;
       try {
         resume=await pauseObservation();
-        const result = await invoke<{message: string; rebootRequired: boolean}>('repair_hidhide');
+        const result = await invoke<{message: string; rebootRequired: boolean}>('repair_hidhide',{authorizeOnly});
         if (result.rebootRequired) requireComponentRestart('hidhide');
         setComponentResult({message: result.message, error: false});
+        if(authorizeOnly)notify(result.message);
       } catch (error) {
+        if(authorizeOnly)notify(String(error),true);
         setComponentResult({message: String(error), error: true});
       } finally {
         await Promise.allSettled([refreshComponents(), syncEngineSnapshot()]);
@@ -1667,7 +1707,7 @@ export default function App() {
               requireComponentRestart(kind);
               message=`请重启 Windows 以完成 ${componentNames[kind]} 的卸载。`;
             } else if(!status||status==='unknown') {
-              throw new Error('卸载程序已结束，但未能确认组件状态。请重新检测。');
+              throw new Error('卸载程序已结束，但未能确认驱动状态。请重新检测。');
             } else if(status!=='missing'||current?.uninstallMethods?.[kind]) {
               throw new Error(`卸载程序已结束，但仍检测到 ${componentNames[kind]}。请重启 Windows 后重新检测。`);
             } else {
@@ -1703,6 +1743,7 @@ export default function App() {
     void run(async () => {
       await invoke('component_action', { action, deviceId, xinput });
       await refreshComponents();
+      if(action==='restore')notify('已恢复 Motion Studio 管理的隐藏规则。');
     });
   }
 
@@ -2030,7 +2071,11 @@ export default function App() {
       {devicesOpen && <DeviceOverlay card={controllerCard} onClose={()=>setDevicesOpen(false)}>{close=><>
         {notice&&<div key={notice.id} className={notice.error?'studio-note studio-error':'studio-toast'} role={notice.error?'alert':'status'}>{notice.text}</div>}
         <Suspense fallback={<p className="studio-muted">正在载入设备状态…</p>}>
-        <DevicePage close={close} onExport={()=>void run(exportDiagnostics)} center={sonyDevice?()=>openCenter('lights'):undefined} snapshot={snapshot} devicePath={devicePath} device={device} active={active} revealCalibration={revealDeviceCalibration}
+        <DevicePage components={components} checking={checkingComponents} onAuthorize={()=>repairHidHide(true)}
+          onRefresh={()=>{void refreshComponents().catch(()=>{});if(canScanDevices)void scanDevices().catch(error=>notify(String(error),true));}}
+          hiding={hiding??undefined} onInterfaces={saveHideInterfaces} onHiding={setDeviceHiding} onAdvanced={openHideSettings}
+          hideDriver={componentRestarts.includes('hidhide')?'restart_required':components?.hidhide.status}
+          hideBlocked={calibrationBlocked||(active&&!canPauseObservation)} close={close} onExport={()=>void run(exportDiagnostics)} center={sonyDevice?()=>openCenter('lights'):undefined} snapshot={snapshot} devicePath={devicePath} device={device} active={active} revealCalibration={revealDeviceCalibration}
         labEnabled={labEnabled} onLab={()=>navigate(labEnabled?'lab':'plugins')}
         busy={busy} canObserve={canObserve} canSelect={canSelectDevice} canScan={canScanDevices}
         onSelect={selectDevice} onObserve={() => void run(() => startMapping(false))} onOpen={openLocation}
@@ -2040,7 +2085,7 @@ export default function App() {
           calibrating={calibrating&&status?.device?.path===devicePath} blocked={calibrationBlocked}
           onCalibrate={calibrate} onMotionAction={motionAction}
           onSaveSensor={calibration=>void run(async()=>{await invoke('save_sensor_calibration',{devicePath,calibration});await refresh();},'设备校准已保存')}/>}
-        onStop={stop} onScan={() => void scanDevices().catch(error=>notify(String(error),true))} onSettings={() => navigate('components')} />
+        onStop={stop} onSettings={() => navigate('components')} />
         </Suspense>
       </>}</DeviceOverlay>}
       {page === 'profiles' && workspace && <ProfileLibrary onShares={()=>setOutgoing({kind:'history'})} entries={entries} selected={draft} activeId={active ? runningProfile : null}
@@ -2124,19 +2169,19 @@ export default function App() {
         onMouseDisplaySync={enabled => void run(() => changeSettings({mouse_display_sync: enabled}), '输出显示同步已保存，下次开始映射时生效')}
         ioRates={workspace.settings.io_rates ?? {polling_hz: 500, output_hz: 500}}
         onIoRates={io_rates => void run(() => changeSettings({io_rates}), '输入与输出频率已保存')}
-        hideInput={device?.name} manualHide={workspace.settings.hide_targets?.[devicePath.toLowerCase()]}
+        hideInput={device?.name} hiding={hiding??undefined} hideRequest={hideRequest} onDeviceHiding={setDeviceHiding}
         onHideTarget={()=>void run(()=>pickHideTarget(devicePath))}
         autoHide={workspace.settings.auto_hide !== false}
         onAutoHide={enabled => void run(() => changeSettings({auto_hide: enabled}), '自动隐藏设置已保存，下次开始映射时生效')}
         busy={busy} onRefresh={() => void run(refreshComponents)} onOpen={openLocation} onComponent={componentAction}
         onInstall={installComponent} onInstallAll={()=>installComponents(setupPlan.installable)}
         onRepair={kind=>installComponents([kind],true)} progress={componentProgress} onSetup={()=>setComponentSetupOpen(true)} installationBlocked={checkingComponents} canPauseObservation={canPauseObservation}
-        onRepairHidHide={repairHidHide} repairingHidHide={repairingHidHide}
+        onRepairHidHide={()=>repairHidHide()} repairingHidHide={repairingHidHide}
         onUninstall={uninstallComponent} uninstalling={uninstallingComponent} componentResult={componentResult}
         checkError={componentError} pendingRestart={componentRestarts} plan={setupPlan} onStop={stop}
         onRecover={() => void run(() => invoke('engine_action', { action: 'recover' }), '引擎已重启，请手动启用输出')}
         onRestore={() => void run(async () => { await invoke('restore_backup', { id: 'settings' }); await refresh(); }, '已恢复设置备份')}
-        onDiagnostics={() => void run(exportDiagnostics)} onDevices={() => navigate('controllerStatus')} />}
+        onDiagnostics={() => void run(exportDiagnostics)} />}
     </StudioShell>
 
     {wizardOpen&&setupStep!==2&&<FirstRun key={setupStep} step={setupStep} devices={setupDevices} device={setupDevice}
@@ -2158,7 +2203,7 @@ export default function App() {
       wizard={wizardOpen?{back:()=>{setSetupError('');setSetupStep(1);},next:advanceSetup}:undefined}
       rebootRequired={wizardReboot} profileName={setupEntry?.profile.name} busy={busy} outputActive={active&&!canPauseObservation}
       progress={componentProgress} result={componentResult} onInstall={installComponent} onRefresh={()=>void run(refreshComponents)}
-      onRepairHidHide={repairHidHide} repairingHidHide={repairingHidHide}
+      onRepairHidHide={()=>repairHidHide()} repairingHidHide={repairingHidHide}
       onInstallAll={()=>installComponents(wizardPlan.installable)}
       onClose={()=>wizardOpen?wizardAction(finishSetup):closeComponentSetup()} onStop={stop} onUsbip={()=>openLocation('usbip')}
       onSettings={()=>{if(wizardOpen)wizardAction(async()=>{await finishSetup();navigate('components');});else{closeComponentSetup();navigate('components');}}}/>}
@@ -2183,7 +2228,7 @@ export default function App() {
         <button type="button" className="secondary-btn" disabled={busy} onClick={()=>void run(()=>pickHideTarget(hidePicker.path,hidePicker.required))}>重新检测</button>
         <button type="button" className="primary-btn" disabled={busy||(!hideChoice&&hidePicker.required)} onClick={()=>void run(saveHideTarget)}>保存选择</button>
       </>}>
-      {hidePicker.required&&<p role="alert">无法确认当前输入对应的实体手柄。请选择后保存，再启动映射。</p>}
+      {hidePicker.required&&<p role="alert">无法确认隐藏目标。共享接收器或接口变更时，请先到「连接助手」核对隐藏接口。</p>}
       <p>只隐藏所选手柄的游戏接口。选择会按输入路径记住，换手柄或更换接收器后请核对。</p>
       <div style={{display:'grid',gap:10}}>
         {!hidePicker.required&&<label><input type="radio" name="hideTarget" checked={!hideChoice} onChange={()=>setHideChoice('')}/> 自动匹配当前手柄</label>}
@@ -2194,7 +2239,7 @@ export default function App() {
         </label>)}
         <label><input type="radio" name="hideTarget" checked={hideChoice==='off'} onChange={()=>setHideChoice('off')}/> 此输入不隐藏手柄（游戏可能收到重复输入）</label>
       </div>
-      {!hidePicker.groups.length&&<p>没有找到可安全隐藏的实体手柄。请检查连接，或在组件管理中关闭自动隐藏。</p>}
+      {!hidePicker.groups.length&&<p>没有找到可安全隐藏的实体手柄。请检查连接，或在输出与隐藏中关闭自动隐藏。</p>}
     </Dialog>}
     {creating && <Dialog title={targetGame === newGameValue ? '新建游戏配置' : '新建配置'} description="挑一个模板作为起点，配置名称留空会自动按模板命名。" onClose={() => {if(!busy)setCreating(false);}} error={dialogError}
       onSubmit={() => void run(async () => {

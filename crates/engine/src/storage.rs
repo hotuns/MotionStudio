@@ -62,6 +62,10 @@ pub struct Settings {
     pub auto_hide: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub hide_targets: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hide_interfaces: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hide_overrides: BTreeMap<String, bool>,
     #[serde(default,skip_serializing_if="std::ops::Not::not")]
     pub quick_panels: bool,
     pub dualsense_lights: crate::controller_lights::Lights,
@@ -108,6 +112,8 @@ impl Default for Settings {
             io_rates: Default::default(),
             auto_hide: true,
             hide_targets: BTreeMap::new(),
+            hide_interfaces: BTreeMap::new(),
+            hide_overrides: BTreeMap::new(),
             quick_panels: false,
             dualsense_lights: Default::default(),
             battery_threshold: 20,
@@ -234,6 +240,19 @@ pub enum UpdateSource {
 }
 
 impl Settings {
+    /// Legacy opt-outs live in hide_targets. New preferences keep the physical association.
+    pub fn hiding_for(&self, path: &str) -> (bool, Option<&str>) {
+        let key = path.to_lowercase();
+        let target = self.hide_targets.get(&key).map(String::as_str);
+        let enabled = self.hide_overrides.get(&key).copied()
+            .unwrap_or(self.auto_hide && target != Some("off"));
+        (enabled, target.filter(|id| enabled && *id != "off"))
+    }
+
+    pub fn hiding_interfaces(&self, path: &str) -> &[String] {
+        self.hide_interfaces.get(&path.to_lowercase()).map(Vec::as_slice).unwrap_or_default()
+    }
+
     pub fn effective_update_source(&self) -> UpdateSource {
         self.update_source.unwrap_or(match self.language {
             Language::ZhCn => UpdateSource::Sealos,
@@ -495,6 +514,15 @@ impl Settings {
     pub fn validate(&self) -> Result<()> {
         if self.version != 1 {
             bail!("Unsupported settings version");
+        }
+        if self.hide_overrides.keys().any(|path| path.is_empty() || path.len() > 2048) {
+            bail!("Invalid controller hiding preference");
+        }
+        if self.hide_interfaces.iter().any(|(path, ids)| {
+            path.is_empty() || path.len() > 2048 || !(1..=8).contains(&ids.len())
+                || ids.iter().any(|id| !crate::visibility::policy::valid_physical_id(id))
+        }) {
+            bail!("Invalid controller interface selection");
         }
         if self.hide_targets.iter().any(|(path,id)| path.is_empty() || path.len()>2048 || (id!="off" && !crate::visibility::policy::valid_physical_id(id))) {
             bail!("Invalid controller hiding association");

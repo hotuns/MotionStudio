@@ -1,3 +1,5 @@
+import {ControllerCheck} from './ControllerCheck';
+import {ConnectionReport} from './ConnectionReport';
 import {ControllerInfo} from './ControllerInfo';
 import {ConnectionAssistant,type OpenConnectionTool} from './ConnectionAssistant';
 import {SegmentedControl} from './SegmentedControl';
@@ -7,14 +9,22 @@ import {PerformancePanel,PerformanceSummary,usePerformance} from './PerformanceP
 import {CopyAI,diagnosis} from './AIHelp';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useDeviceStatus } from './use-device-status';
-import { controllerConnectionHint,isInputDevice } from '../controller-discovery';
-import { buttonNames, labels, type Device, type Snapshot, type Status } from '../types';
+import { isInputDevice } from '../controller-discovery';
+import { buttonNames, labels, type ComponentStatus, type Device, type Snapshot, type Status } from '../types';
 import { DeviceMonitor } from './DeviceMonitor';
 import { StudioIcon } from './StudioIcon';
+import prefs from './PreferenceGroup.module.css';
+import type {controllerHiding} from '../controller-visibility';
 import styles from './DevicePage.module.css';
 import motionStyles from './MotionControls.module.css';
 
-export default function DevicePage({ onExport, close, center, snapshot, devicePath, device, active, busy, canObserve, canSelect, canScan, calibration, revealCalibration, onSelect, onObserve, onStop, onScan, onSettings, onOpen, onFeedback, labEnabled, onLab }: {
+export default function DevicePage({ components, checking, onAuthorize, onInterfaces, hiding, hideBlocked, hideDriver, onHiding, onAdvanced, onExport, close, center, snapshot, devicePath, device, active, busy, canObserve, canSelect, canScan, calibration, revealCalibration, onSelect, onObserve, onStop, onRefresh, onSettings, onOpen, onFeedback, labEnabled, onLab }: {
+  hiding?:ReturnType<typeof controllerHiding>;
+  onInterfaces:(ids:string[])=>void;
+  hideBlocked:boolean;
+  hideDriver?:string;
+  onHiding:(enabled?:boolean)=>void;
+  onAdvanced:()=>void;
   onOpen:OpenConnectionTool;
   onFeedback?:()=>void;
   onExport: () => void;
@@ -33,12 +43,20 @@ export default function DevicePage({ onExport, close, center, snapshot, devicePa
   onSelect: (path: string) => void;
   onObserve: () => void;
   onStop: () => void;
-  onScan: () => void;
+  components:ComponentStatus|null;
+  checking:boolean;
+  onAuthorize:()=>void;
+  onRefresh:()=>void;
   onSettings: () => void;
   labEnabled: boolean;
   onLab: () => void;
 }) {
   const { latest, status, restartCount, mapping, stopLabel } = useDeviceStatus(snapshot, device);
+  const visibility=snapshot?.engine_ready&&latest?.device?.path===devicePath?latest.visibility:undefined;
+  const hideStatus=visibility?.error?'隐藏失败，请检查设置':visibility?.active?'本次映射已隐藏':
+    visibility?.requested?'正在隐藏实体手柄…':status?.emitting?'本次映射未自动隐藏':
+    !hiding?.enabled?'映射时不自动隐藏':hideDriver==='missing'?'需要安装隐藏驱动':
+    hideDriver==='restart_required'?'等待重启':hideDriver!=='running'?'请检查隐藏驱动':'将在映射时隐藏';
   const devices = snapshot?.devices ?? [];
   const pressed = buttonNames.filter((_, index) => status?.buttons[index]);
   const extended = buttonNames.slice(15).filter(button => device?.buttons.includes(button));
@@ -74,30 +92,49 @@ export default function DevicePage({ onExport, close, center, snapshot, devicePa
 
   return <div className={styles.page}>
     <aside className={styles.connection} aria-label="连接状态">
-      <div className={styles.deviceList} role="group" aria-label="映射使用的手柄">
+      <div className={styles.deviceList} role="group" aria-label="选择手柄">
+        <h3>选择手柄</h3>
         {choices.map(entry=>{
           const current=entry.path===devicePath;
           return <button key={entry.id} type="button" aria-pressed={current}
-            disabled={!canSelect || !!entry.open_error} onClick={()=>onSelect(entry.path)}>
-            <StudioIcon name="controllerStatus" size={20}/>
-            <span>
+            disabled={current || !canSelect || !!entry.open_error} onClick={()=>onSelect(entry.path)}>
+            <span className={styles.deviceName}>
+              <StudioIcon name="controllerStatus" size={20}/>
               <strong translate="no">{entry.name}</strong>
-              <small>{entry.gyro?'体感可用':'当前模式未检测到体感'} · {entry.buttons.length} 键 · 设备 #{entry.id}</small>
-              {current && status?.device && <ControllerInfo status={status}/>}
             </span>
-            {current && <StudioIcon name="check" size={16}/>}
+            <span className={styles.deviceMetaLine}>
+              <small>设备 #{entry.id}</small><small>{entry.buttons.length} 键</small>
+              <small>{entry.gyro?'体感可用':'当前模式未检测到体感'}</small>
+            </span>
+            {current && status?.device && <ControllerInfo status={status}/>}
+            <span className={styles.deviceAction}>
+              {entry.open_error?'读取失败':current?<><StudioIcon name="check" size={16}/>已选中</>:
+                canSelect?<>选择此手柄<StudioIcon name="arrow" size={16}/></>:'暂时无法切换'}
+            </span>
           </button>;
         })}
         {missing && <p className={styles.connectionHint}>{device?.name ?? '上次选择的接口 · 等待连接'}</p>}
         {!choices.length && <p className={styles.connectionHint}>等待设备连接。</p>}
       </div>
       <div className={styles.connectionActions}>
-          <button type="button" className="secondary-btn" disabled={!canScan} title={active && !canScan ? '停止后可重新检测' : undefined} onClick={onScan}>
+          <button type="button" className="secondary-btn" disabled={!canScan||checking} title={active && !canScan ? '停止后可重新检测' : undefined} onClick={onRefresh}>
             <StudioIcon name="refresh" size={16} />重新检测
           </button>
         {devicePath && !active && !latest?.ui_navigation && <button type="button" className="ghost-btn"
           disabled={!canSelect} onClick={()=>onSelect('')}>取消选择</button>}
       </div>
+      {devicePath&&device?.gamepad&&isInputDevice(device)&&hiding&&<section className={styles.hiding}>
+        <label className={prefs.toggle}>
+          <input type="checkbox" checked={hiding.enabled} disabled={hideBlocked} onChange={e=>onHiding(e.currentTarget.checked)}/>
+          映射时隐藏此手柄
+        </label>
+        <span role="status" className={prefs.status} data-ready={!!visibility?.active&&!visibility.error}>{hideStatus}</span>
+        <div>{hiding.override===undefined?<small>跟随系统设置</small>:
+          <button type="button" className="ghost-btn" disabled={hideBlocked} onClick={()=>onHiding()}>恢复跟随系统</button>}
+          <button type="button" className="ghost-btn" onClick={onAdvanced}>HidHide 高级设置</button>
+        </div>
+        {visibility?.active&&<button type="button" className="secondary-btn" disabled={busy} onClick={onStop}>停止映射并恢复可见</button>}
+      </section>}
       <button type="button" className={styles.labLink} onClick={onLab}>
         <StudioIcon name="gyro" size={18}/>{labEnabled?'进入实验室':'查看手柄实验室插件'}<StudioIcon name="arrow" size={15}/>
       </button>
@@ -120,25 +157,32 @@ export default function DevicePage({ onExport, close, center, snapshot, devicePa
           {close}
         </div>
       </div>
-      {inaccessible.map(entry => <p className={styles.connectionError} role="alert" key={entry.id}>
+      {view!=='assistant'&&inaccessible.map(entry => <p className={styles.connectionError} role="alert" key={entry.id}>
         <strong translate="no">{entry.name}</strong> · {entry.open_error}
       </p>)}
-      {!!inaccessible.length && <button type="button" className="secondary-btn" onClick={onSettings}>检查驱动与读取权限</button>}
-      {(latest?.state === 'faulted' || latest?.state === 'waiting') && latest.message &&
+      {view!=='assistant'&&!!inaccessible.length && <button type="button" className="secondary-btn" onClick={onSettings}>检查驱动与读取权限</button>}
+      {view!=='assistant'&&(latest?.state === 'faulted' || latest?.state === 'waiting') && latest.message &&
         <p className={latest.state === 'faulted' ? styles.connectionError : styles.connectionHint} role={latest.state === 'faulted' ? 'alert' : 'status'}>{latest.message}</p>}
-      {data.issues.length>0 && <div className={styles.alert} role="alert">
+      {view!=='assistant'&&data.issues.length>0 && <div className={styles.alert} role="alert">
         {data.issues.map(message=><p key={message}>{t(message)}</p>)}
         {view==='diagnostics'
-          ? <button type="button" className="secondary-btn" onClick={onSettings}>组件管理</button>
+          ? <button type="button" className="secondary-btn" onClick={onSettings}>输出与隐藏</button>
           : <button type="button" className="secondary-btn" onClick={()=>inspect()}>输入诊断</button>}
       </div>}
       {view==='live' && usable&&<DeviceMonitor key={usable.path + ':' + restartCount} device={usable} status={status}
-        summary={<PerformanceSummary data={data} inspect={inspect}/>}/>}
+        summary={<>
+          <PerformanceSummary data={data} inspect={inspect}/>
+          <details className={styles.advanced}>
+            <summary>测试手柄输入</summary>
+            <ControllerCheck device={usable} status={snapshot?.engine_ready?latest:null} busy={busy} onFeedback={onFeedback}
+              onGuide={()=>setView('assistant')}/>
+          </details>
+        </>}/>}
       {view==='assistant'&&<div className={styles.assistant}>
-        <ConnectionAssistant key={restartCount} device={usable} busy={busy} status={snapshot?.engine_ready?latest:null} onOpen={onOpen} onFeedback={onFeedback}
-          hint={usable?undefined:latest?.state==='waiting'?'正在等待原手柄重连。换了连接模式？请先取消等待，再选择新接口。':
-            choices.some(item=>!item.open_error)?'请选择要使用的手柄，或查看其他连接方式。':
-            inaccessible.length?'请检查上方的读取错误。':controllerConnectionHint(devices)}/>
+        <ConnectionReport hiding={hiding} onInterfaces={onInterfaces} snapshot={snapshot} device={device} status={latest} components={components} checking={checking}
+          hideDriver={hideDriver} busy={busy} blocked={hideBlocked} canScan={canScan} onAuthorize={onAuthorize}
+          onRefresh={onRefresh} onAdvanced={onAdvanced}/>
+        <ConnectionAssistant key={restartCount} busy={busy} onOpen={onOpen}/>
       </div>}
       {calibration && <div hidden={view!=='calibration'} className={styles.calibration}>{calibration}</div>}
       {view==='diagnostics' && <section className={styles.inspector}>
@@ -235,10 +279,6 @@ export default function DevicePage({ onExport, close, center, snapshot, devicePa
             <code>{entry.path}</code>
             {entry.open_error && <span className="studio-error">{entry.open_error}</span>}
           </div>)}
-          <div className={styles.deviceHeader}>
-            <div><h3>外部工具与 HidHide</h3><p className="studio-muted">在组件页检测驱动和管理实体手柄可见性。</p></div>
-            <button type="button" className="secondary-btn" onClick={onSettings}>组件管理</button>
-          </div>
         </details>
         <div className={styles.actions}>
           <CopyAI label="复制 AI 诊断提示词" prompt={()=>diagnosis('Devices',{devices,devicePath,stats,state:status?.state,

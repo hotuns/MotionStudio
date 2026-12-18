@@ -761,6 +761,8 @@ FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be, crates/hidmaestro/src/instal
 
 FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be, crates/devices/src/devnode.rs (interface_instance_id, ancestors, xinput_devnodes, strings_property and container_of_instance) and crates/hidmaestro/src/hidhide.rs. Studio groups physical gaming nodes by device ancestry, persists an optional representative per input path and resolves it again in the host and helper. A logical slot is not evidence of device identity. Recheck saved choices when slots are reassigned. Shared receiver roots with unrelated inputs and ambiguous multiple gamepads are excluded. The existing lease, virtual output verification and journal still own rule changes.
 
+The connection assistant uses the same FlexInput device queries at c69f53ad3bca4ed34ef5f2d63509addaa7c767be in crates/devices/src/devnode.rs and the GameInput container from crates/devices/src/sdl_raw.rs. Studio supplies the interface preview, rejects ambiguous automatic groups even on the sensor path and validates explicit selections against current ancestry in both processes. The existing HidHide lease supplies rule readback. Previewing does not open the driver. No upstream code changed for this feature.
+
 ## Screen-axis filtering
 
 FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be, crates/engine/src/eval/modules/jsm/{cc,aim}.rs. Upstream exposes only paired controls. Add default-both axis masks at existing smoothing, One Euro, cutoff, snap and brake stages. Studio selects screen-script channels after projection. Keep original timing, projection, gain, blocking, Flick and raw IMU processing.
@@ -778,6 +780,14 @@ Mouse and virtual stick aiming use the same native ClickGate at every nonzero st
 ## Physical stick response for virtual gamepads
 
 FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, `crates/engine/src/eval/compute.rs::eval_pure` (`module.vec_response_curve`) and `crates/engine/src/eval/curves.rs::apply_curve` handle radial travel and directional projection. Studio resolves each virtual destination to its bound physical thumb, supplies preset or custom knots, and uses the existing `bezier::table` adapter for cubic handles the native module does not accept. The adapter caches each unchanged axis pair to avoid evaluating the same vector on every IMU report. Linear mode bypasses processing to preserve the original signed axes. This runs after input calibration and stick rotation, before right-stick game compensation and motion mixing. Direction buttons, zones, stick mouse, and Flick keep their original inputs. No upstream source or hashes changed for this feature.
+
+## Per-controller hiding preferences
+
+FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, `crates/hidmaestro/src/hidhide.rs`
+provides the native control client. Studio resolves the per-input preference and
+legacy opt-outs in `Settings::hiding_for` before starting a manual or automatic
+mapping session. The existing session journal owns temporary rules. Explicit
+manual XInput selection uses the existing management API. No vendor changes.
 
 ## Independent Flick Stick output
 

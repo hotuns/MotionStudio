@@ -54,3 +54,8 @@
 }
 @media (max-width: 540px) {
 }
+
+.manual { scroll-margin-top:14px; }
+.manual :global(.studio-device-rule) > div { min-width:0; overflow-wrap:anywhere; }
+.manual :global(.studio-device-rule) > button { flex:none; }
+.manual .check { display:flex; gap:6px; align-items:center; margin:4px 0; }

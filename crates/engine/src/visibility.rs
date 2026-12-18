@@ -21,13 +21,13 @@ mod session;
 #[cfg(windows)]
 mod topology;
 #[cfg(windows)]
-pub use topology::controller_groups;
+pub use topology::{controller_groups, preview, InterfacePreview};
 #[cfg(windows)]
-pub fn hide_target_ready(path: &str, target: Option<&str>) -> bool {
+pub fn hide_target_ready(path: &str, target: Option<&str>, ids: &[String]) -> bool {
     if let Some(id) = target {
-        return matches!(topology::selected(&format!("pad-group:{id}"), None), Ok(Some(_)));
+        return matches!(topology::selected(&format!("pad-group:{id}"), None, ids), Ok(Some(_)));
     }
-    crate::sdl::is_gameinput_path(path) || matches!(topology::selected(path, None), Ok(Some(_)))
+    crate::sdl::is_gameinput_path(path) || matches!(topology::selected(path, None, ids), Ok(Some(_)))
 }
 #[cfg(windows)]
 pub use session::{acquire, heartbeat, preparing, recover, release, run_helper, verify_outputs};
@@ -62,7 +62,7 @@ pub fn recover() -> anyhow::Result<VisibilityStatus> {
     Ok(VisibilityStatus::default())
 }
 #[cfg(not(windows))]
-pub fn acquire(_: &str, _: Option<&str>) -> anyhow::Result<Option<VisibilityStatus>> {
+pub fn acquire(_: &str, _: Option<&str>, _: &[String]) -> anyhow::Result<Option<VisibilityStatus>> {
     anyhow::bail!("自动隐藏需要 Windows 和 HidHide")
 }
 #[cfg(not(windows))]

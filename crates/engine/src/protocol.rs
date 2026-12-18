@@ -6,8 +6,8 @@ use std::{
     path::PathBuf,
 };
 
-// v51 adds explicit DualSense speaker/headphone routing.
-pub const PROTOCOL_VERSION: u32 = 51;
+// v52 carries per-input HidHide interface selections.
+pub const PROTOCOL_VERSION: u32 = 52;
 pub const MAX_MESSAGE: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -22,6 +22,8 @@ pub struct RunConfig {
     pub auto_hide: bool,
     #[serde(default)]
     pub hide_target: Option<String>,
+    #[serde(default)]
+    pub hide_interfaces: Vec<String>,
     #[serde(default)]
     pub mouse_display_sync: bool,
     #[serde(default)]

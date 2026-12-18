@@ -24,7 +24,7 @@ export function concerns(s:Status) {
   const issues:string[]=[];
   const stats=s.stats;
   if(s.light_error)issues.push('手柄灯光写入失败，请检查连接或恢复默认灯光。');
-  if(s.visibility?.error)issues.push('实体手柄可见性设置异常，请在组件管理中检查 HidHide。');
+  if(s.visibility?.error)issues.push('实体手柄可见性设置异常，请在输出与隐藏中检查 HidHide。');
   if(s.emitting&&s.output_gamepad&&!s.output_gamepad.connected)issues.push('虚拟手柄未连接，请检查输出驱动。');
   if(s.reload_error)issues.push('配置重载失败，当前运行的设置可能未更新。');
   if(s.feedback?.haptics?.error)issues.push('触觉反馈异常，请检查反馈模式和手柄连接。');

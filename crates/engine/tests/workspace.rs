@@ -10,6 +10,31 @@ use std::{
 struct Sandbox(PathBuf);
 
 #[test]
+fn controller_hiding_follows_defaults_without_losing_manual_associations() {
+    use motion_core::storage::Settings;
+    let mut settings = Settings::default();
+    let id = r"HID\VID_1234&PID_0001\pad";
+    settings.hide_targets.insert("old".into(), "off".into());
+    settings.hide_targets.insert("pad".into(), id.into());
+    settings.hide_interfaces.insert("pad".into(), vec![id.into()]);
+    assert_eq!(settings.hiding_for("OLD"), (false, None));
+    assert_eq!(settings.hiding_for("PAD"), (true, Some(id)));
+    settings.hide_overrides.insert("pad".into(), false);
+    assert_eq!(settings.hiding_for("pad"), (false, None));
+    assert_eq!(settings.hiding_for("other"), (true, None));
+    settings.auto_hide = false;
+    settings.hide_overrides.insert("pad".into(), true);
+    settings.validate().unwrap();
+    let saved: Settings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+    assert_eq!(saved.hiding_for("PAD"), (true, Some(id)));
+    assert_eq!(saved.hiding_for("other"), (false, None));
+    assert_eq!(saved.hiding_interfaces("PAD"), [id]);
+    assert!(saved.hiding_interfaces("other").is_empty());
+    settings.hide_interfaces.insert("pad".into(), vec![]);
+    assert!(settings.validate().is_err());
+}
+
+#[test]
 fn first_language_choice_survives_restart_before_onboarding_finishes() {
     use motion_core::storage::Language;
     for language in [Language::ZhCn, Language::En] {

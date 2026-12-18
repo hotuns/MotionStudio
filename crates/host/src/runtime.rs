@@ -97,6 +97,7 @@ trait VisibilityLease {
         &mut self,
         path: &str,
         gameinput_container: Option<&str>,
+        ids: &[String],
     ) -> Result<Option<VisibilityStatus>>;
     fn preparing(&mut self) -> Result<()>;
     fn verify(&mut self, protected: Vec<String>, gamepad: bool) -> Result<()>;
@@ -110,8 +111,9 @@ impl VisibilityLease for DriverVisibility {
         &mut self,
         path: &str,
         gameinput_container: Option<&str>,
+        ids: &[String],
     ) -> Result<Option<VisibilityStatus>> {
-        visibility::acquire(path, gameinput_container)
+        visibility::acquire(path, gameinput_container, ids)
     }
     fn preparing(&mut self) -> Result<()> {
         visibility::preparing()
@@ -1346,11 +1348,11 @@ impl Runtime {
             .set_enabled(config.emit && config.mouse_display_sync);
         Ok(())
     }
-    fn acquire_visibility(&mut self, path: &str, gameinput_container: Option<&str>) -> bool {
+    fn acquire_visibility(&mut self, path: &str, gameinput_container: Option<&str>, ids: &[String]) -> bool {
         self.status.state = "preparing_output".into();
         self.status.message = "正在隐藏所选实体手柄并登记引擎读取权限".into();
         self.publish_status();
-        match self.visibility.acquire(path, gameinput_container) {
+        match self.visibility.acquire(path, gameinput_container, ids) {
             Ok(Some(status)) => {
                 self.status.visibility = status;
                 true
@@ -1372,6 +1374,7 @@ impl Runtime {
         let config = self.config.as_ref().context("Missing configuration")?;
         let path = config.device_path.clone();
         let auto_hide = config.emit && config.auto_hide;
+        let ids = config.hide_interfaces.clone();
         let manual = config.hide_target.as_ref().map(|id| format!("pad-group:{id}"));
         let gameinput_hide = auto_hide && manual.is_none() && is_gameinput_path(&path);
         let passthrough = config.emit && config.profile.has_sensor_passthrough();
@@ -1380,7 +1383,7 @@ impl Runtime {
             config.emit && (passthrough || config.profile.layer_needs_accel());
         // A PnP path can be authorized before SDL opens the pad. GameInput
         // exposes its Windows container only through the live SDL handle.
-        if auto_hide && manual.is_none() && !gameinput_hide && !self.acquire_visibility(&path, None) {
+        if auto_hide && manual.is_none() && !gameinput_hide && !self.acquire_visibility(&path, None, &ids) {
             return Ok(());
         }
         let selected = self
@@ -1441,9 +1444,9 @@ impl Runtime {
             return Ok(());
         }
         if let Some(target) = manual.filter(|_| auto_hide) {
-            if !self.acquire_visibility(&target, None) { return Ok(()); }
+            if !self.acquire_visibility(&target, None, &ids) { return Ok(()); }
         }
-        if gameinput_hide && !self.acquire_visibility(&path, device.gameinput_container.as_deref()) {
+        if gameinput_hide && !self.acquire_visibility(&path, device.gameinput_container.as_deref(), &ids) {
             return Ok(());
         }
         if !reuse {
@@ -1774,6 +1777,7 @@ impl Runtime {
                                 emit: false,
                                 auto_hide: false,
                                 hide_target: None,
+                                hide_interfaces: vec![],
                                 mouse_display_sync: false,
                                 io_rates: Default::default(),
                                 bias: [0.; 3],
@@ -4396,7 +4400,7 @@ mod tests {
         fail_release: bool,
     }
     impl VisibilityLease for FakeVisibility {
-        fn acquire(&mut self, _: &str, _: Option<&str>) -> Result<Option<VisibilityStatus>> {
+        fn acquire(&mut self, _: &str, _: Option<&str>, _: &[String]) -> Result<Option<VisibilityStatus>> {
             self.events.borrow_mut().push("hide");
             Ok((!self.absent).then(|| VisibilityStatus {
                 requested: true,
@@ -4908,6 +4912,7 @@ mod tests {
             emit: false,
             auto_hide: false,
             hide_target: None,
+            hide_interfaces: vec![],
             mouse_display_sync: false,
             io_rates: Default::default(),
             bias: [0.0; 3],

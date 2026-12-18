@@ -1,8 +1,6 @@
-import {useEffect,useId,useMemo,useRef,useState} from 'react';
-import type {Device,Status} from '../types';
+import {useId,useMemo,useRef,useState} from 'react';
 import {searchControllers,type ConnectionMethod,type ControllerGuide} from '../controller-catalog';
 import {t,useLanguage} from '../i18n';
-import {ControllerCheck} from './ControllerCheck';
 import {SegmentedControl} from './SegmentedControl';
 import {StudioIcon} from './StudioIcon';
 import styles from './ConnectionAssistant.module.css';
@@ -19,13 +17,11 @@ const confidence:Record<ControllerGuide['confidence'],string>={
 export type OpenConnectionTool=(kind:'bluetooth'|'gamepads')=>void;
 
 type Props={
-  device?:Device|null;status?:Status|null;busy:boolean;hint?:string;
-  onOpen:OpenConnectionTool;onObserve?:()=>void;onFeedback?:()=>void;
+  busy:boolean;hint?:string;onOpen:OpenConnectionTool;onBack?:()=>void;
 };
 
-export function ConnectionAssistant({device,status,hint,busy,onOpen,onObserve,onFeedback}:Props){
+export function ConnectionAssistant({hint,busy,onOpen,onBack}:Props){
   const language=useLanguage();
-  const [guideFor,setGuideFor]=useState('');
   const [method,setMethod]=useState<ConnectionMethod>('usb');
   const [query,setQuery]=useState('');
   const [selected,setSelected]=useState('');
@@ -35,11 +31,6 @@ export function ConnectionAssistant({device,status,hint,busy,onOpen,onObserve,on
   const results=useMemo(()=>searchControllers(query,language),[query,language]);
   const model=results.find(item=>item.id===selected);
   const otherMode=model&&model.connections.length>0&&!model.connections.includes(method);
-  const checking=!!device&&guideFor!==device.path;
-  useEffect(()=>{
-    setGuideFor('');
-    expand(false);
-  },[device?.path,device?.id]);
   function choose(item:ControllerGuide){
     setSelected(item.id);
     setQuery('');
@@ -53,13 +44,10 @@ export function ConnectionAssistant({device,status,hint,busy,onOpen,onObserve,on
   }
   return <div className={styles.assistant}>
     <div className={styles.heading}>
-      <h3>{checking?'测试手柄输入':'连接手柄'}</h3>
-      {device&&!checking&&<button type="button" className="ghost-btn" onClick={()=>setGuideFor('')}>返回输入测试</button>}
+      <h3>连接手柄</h3>
+      {onBack&&<button type="button" className="ghost-btn" onClick={onBack}>返回输入测试</button>}
     </div>
-    {device&&<div hidden={!checking}>
-      <ControllerCheck device={device} status={status} busy={busy} onObserve={onObserve} onFeedback={onFeedback} onGuide={()=>setGuideFor(device.path)}/>
-    </div>}
-    <div className={styles.guide} hidden={checking}>
+    <div className={styles.guide}>
       {hint&&!model&&<p role="status">{hint}</p>}
       <SegmentedControl value={method} aria-label="连接方式">
         {(Object.keys(methods) as ConnectionMethod[]).map(key=><button type="button" key={key}
