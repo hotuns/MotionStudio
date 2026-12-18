@@ -9,6 +9,10 @@ pub struct FeedbackConfig {
     pub rumble_enabled: bool,
     pub rumble_gain: f32,
     pub lightbar_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flydigi_brightness: Option<u8>,
+    #[serde(skip_serializing_if = "crate::haptics::flydigi::Config::is_off")]
+    pub flydigi: crate::haptics::flydigi::Config,
     /// Opt-in, capability-checked APEX 6 Pro native grip waveform output.
     pub audio_haptics_enabled: bool,
     pub audio_haptics_gain: f32,
@@ -25,6 +29,8 @@ impl Default for FeedbackConfig {
             rumble_enabled: true,
             rumble_gain: 1.,
             lightbar_enabled: true,
+            flydigi_brightness: None,
+            flydigi: Default::default(),
             audio_haptics_enabled: false,
             audio_haptics_gain: 1.,
             haptic_tuning: Default::default(),
@@ -36,13 +42,44 @@ impl Default for FeedbackConfig {
         }
     }
 }
+/// Physical feedback writer. Trigger-only hardware can coexist with SDL rumble.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HardwareRoute {
+    #[default]
+    Sdl,
+    DualSense,
+    Flydigi { config: crate::haptics::flydigi::Config, grips: bool, pcm: bool },
+}
+impl HardwareRoute {
+    pub fn flydigi_grips(self) -> bool {
+        matches!(self, Self::Flydigi { grips: true, .. })
+    }
+}
 impl FeedbackConfig {
+    pub fn hardware_route(&self, target: crate::profile::GamepadTarget) -> HardwareRoute {
+        let native = target == crate::profile::GamepadTarget::DualSense;
+        // PCM is attached at sink creation. Its route must change even when the
+        // four-coil mixer already owns the grips.
+        let pcm = native && self.audio_haptics_enabled;
+        let grips = pcm || self.flydigi.mix().is_some();
+        if native && self.dualsense_native() {
+            HardwareRoute::DualSense
+        } else if grips || self.flydigi.enabled() {
+            HardwareRoute::Flydigi { config: self.flydigi, grips, pcm }
+        } else {
+            HardwareRoute::Sdl
+        }
+    }
+
     // Profiles shared by older Studio builds store individual native features separately.
     pub fn dualsense_native(&self) -> bool {
         self.dualsense_bt_haptics || self.dualsense_triggers || self.dualsense_speaker
     }
 
     pub fn validate(&self) -> Result<()> {
+        self.flydigi.validate()?;
+        ensure!(self.flydigi_brightness.is_none_or(|v|v<=100),"Invalid Flydigi light limit");
+        ensure!(!(self.flydigi.enabled() && self.dualsense_native()), "请选择与实体手柄型号匹配的反馈模式");
         self.left_trigger.validate()?;
         self.right_trigger.validate()?;
         ensure!(self.haptic_tuning.valid(), "Invalid haptic filter");

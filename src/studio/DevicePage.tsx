@@ -1,4 +1,5 @@
 import {ControllerCheck} from './ControllerCheck';
+import {controllerInputLabel, extensionInfo, isExtension} from './controller-layout';
 import {ConnectionReport} from './ConnectionReport';
 import {ControllerInfo} from './ControllerInfo';
 import {ConnectionAssistant,type OpenConnectionTool} from './ConnectionAssistant';
@@ -10,7 +11,7 @@ import {CopyAI,diagnosis} from './AIHelp';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useDeviceStatus } from './use-device-status';
 import { isInputDevice } from '../controller-discovery';
-import { buttonNames, labels, type ComponentStatus, type Device, type Snapshot, type Status } from '../types';
+import { buttonNames, type ComponentStatus, type Device, type FlydigiInput, type Snapshot, type Status } from '../types';
 import { DeviceMonitor } from './DeviceMonitor';
 import { StudioIcon } from './StudioIcon';
 import prefs from './PreferenceGroup.module.css';
@@ -18,7 +19,9 @@ import type {controllerHiding} from '../controller-visibility';
 import styles from './DevicePage.module.css';
 import motionStyles from './MotionControls.module.css';
 
-export default function DevicePage({ components, checking, onAuthorize, onInterfaces, hiding, hideBlocked, hideDriver, onHiding, onAdvanced, onExport, close, center, snapshot, devicePath, device, active, busy, canObserve, canSelect, canScan, calibration, revealCalibration, onSelect, onObserve, onStop, onRefresh, onSettings, onOpen, onFeedback, labEnabled, onLab }: {
+export default function DevicePage({ apexMode, onApexMode, components, checking, onAuthorize, onInterfaces, hiding, hideBlocked, hideDriver, onHiding, onAdvanced, onExport, close, center, flydigi, snapshot, devicePath, device, active, busy, canObserve, canSelect, canScan, calibration, revealCalibration, onSelect, onObserve, onStop, onRefresh, onSettings, onOpen, onFeedback, labEnabled, onLab }: {
+  apexMode?:FlydigiInput;
+  onApexMode?:(value:FlydigiInput)=>void;
   hiding?:ReturnType<typeof controllerHiding>;
   onInterfaces:(ids:string[])=>void;
   hideBlocked:boolean;
@@ -30,6 +33,7 @@ export default function DevicePage({ components, checking, onAuthorize, onInterf
   onExport: () => void;
   close: ReactNode;
   center?: () => void;
+  flydigi?: () => void;
   snapshot: Snapshot | null;
   devicePath: string;
   device?: Device | null;
@@ -94,7 +98,8 @@ export default function DevicePage({ components, checking, onAuthorize, onInterf
     <aside className={styles.connection} aria-label="连接状态">
       <div className={styles.deviceList} role="group" aria-label="选择手柄">
         <h3>选择手柄</h3>
-        {choices.map(entry=>{
+        {choices.map(scanned=>{
+          const entry=device?.apex_input?.native && device.path===scanned.path?device:scanned;
           const current=entry.path===devicePath;
           return <button key={entry.id} type="button" aria-pressed={current}
             disabled={current || !canSelect || !!entry.open_error} onClick={()=>onSelect(entry.path)}>
@@ -104,7 +109,7 @@ export default function DevicePage({ components, checking, onAuthorize, onInterf
             </span>
             <span className={styles.deviceMetaLine}>
               <small>设备 #{entry.id}</small><small>{entry.buttons.length} 键</small>
-              <small>{entry.gyro?'体感可用':'当前模式未检测到体感'}</small>
+              <small>{entry.gyro?'体感可用':entry.apex_input&&!entry.apex_input.sdl_motion?'等待输入验证':'当前模式未检测到体感'}</small>
             </span>
             {current && status?.device && <ControllerInfo status={status}/>}
             <span className={styles.deviceAction}>
@@ -148,6 +153,7 @@ export default function DevicePage({ components, checking, onAuthorize, onInterf
           <button type="button" aria-pressed={view==='diagnostics'} onClick={()=>setView('diagnostics')}>输入诊断</button>
         </SegmentedControl>
         <div className={styles.connectionActions}>
+          {flydigi&&<button type="button" className="secondary-btn" onClick={flydigi}>飞智控制中心</button>}
           {center && <button type="button" className="secondary-btn" onClick={center}>DualSense 控制中心</button>}
           {active
             ? <button type="button" className={mapping ? 'danger-btn' : 'secondary-btn'} disabled={busy} onClick={onStop}>
@@ -179,6 +185,21 @@ export default function DevicePage({ components, checking, onAuthorize, onInterf
           </details>
         </>}/>}
       {view==='assistant'&&<div className={styles.assistant}>
+        {device?.apex_input && onApexMode && <section className={styles.apexInput}>
+          <strong>八爪鱼 6 Pro 输入方式</strong>
+          <SegmentedControl value={apexMode??'auto'} aria-label="八爪鱼 6 Pro 输入方式">
+            {(['auto','native','sdl'] as const).map(mode=><button key={mode} type="button"
+              disabled={busy||!canSelect||latest?.ui_navigation||mode==='sdl'&&!device.apex_input?.sdl_available}
+              aria-pressed={mode===(apexMode??'auto')} onClick={()=>onApexMode(mode)}>
+              {t(mode==='auto'?'自动选择':mode==='native'?'原生 HID · 实验性':'SDL 兼容输入')}
+            </button>)}
+          </SegmentedControl>
+          <small>{t(!canSelect||latest?.ui_navigation?'请先停止映射或手柄导航再切换输入方式。':
+            !device.apex_input.sdl_available?'未检测到可用的 SDL 接口，请使用原生 HID。':
+            '自动模式优先使用支持体感的 SDL 接口。联名款缺少背键或体感时，可切换到原生 HID。')}</small>
+          {device.apex_input.native?.compatible&&<small>当前为兼容型号，仅验证了输入报文，暂不开放四音圈控制。</small>}
+          {latest?.state==='faulted'&&<p role="alert" className={styles.connectionError}>{latest.message}</p>}
+        </section>}
         <ConnectionReport hiding={hiding} onInterfaces={onInterfaces} snapshot={snapshot} device={device} status={latest} components={components} checking={checking}
           hideDriver={hideDriver} busy={busy} blocked={hideBlocked} canScan={canScan} onAuthorize={onAuthorize}
           onRefresh={onRefresh} onAdvanced={onAdvanced}/>
@@ -195,7 +216,8 @@ export default function DevicePage({ components, checking, onAuthorize, onInterf
           {extended.length > 0 && <div className={styles.buttonList}>
             <strong>扩展按键</strong>
             {extended.map(button => <span key={button} className={styles.buttonChip}
-              data-pressed={pressed.includes(button)}>{labels[button] || button}</span>)}
+              title={isExtension(button)?extensionInfo(button,device):undefined}
+              data-pressed={pressed.includes(button)}>{controllerInputLabel(button,'xbox',false,device)}</span>)}
           </div>}
           <details className={styles.advanced}>
             <summary>输入质量</summary>
@@ -205,7 +227,7 @@ export default function DevicePage({ components, checking, onAuthorize, onInterf
               {stats?.gyro_host_gap_max_us != null && <div><dt>陀螺仪到达间隔峰值</dt><dd>{stats.gyro_host_gap_max_us} μs</dd></div>}
               {stats?.sdl_poll_max_us != null && <div><dt>SDL 轮询耗时峰值</dt><dd>{stats.sdl_poll_max_us} μs</dd></div>}
               {stats?.capture && <>
-                <div><dt>摇杆输入后端</dt><dd>{stats.capture.xinput_slot == null ? 'SDL' : 'XInput #' + (stats.capture.xinput_slot + 1)}</dd></div>
+                <div><dt>摇杆输入后端</dt><dd>{status?.device?.apex_input?.native ? t('飞智原生输入') : stats.capture.xinput_slot == null ? 'SDL' : 'XInput #' + (stats.capture.xinput_slot + 1)}</dd></div>
                 {!!stats.capture.xinput_packets && <>
                   <div><dt>XInput 变化包数</dt><dd>{stats.capture.xinput_packets}</dd></div>
                   <div><dt>回退到 SDL 次数</dt><dd>{stats.capture.xinput_fallbacks ?? 0}</dd></div>

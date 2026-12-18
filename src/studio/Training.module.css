@@ -1,0 +1,254 @@
+.shell {
+  width: 100%;
+  max-width: min(1320px, 100%);
+  margin: 0 auto;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  color: var(--text-strong);
+  container-type: inline-size;
+}
+
+.topCard {
+  border: 1px solid var(--panel-border);
+  border-radius: var(--panel-radius);
+  background: var(--bg-2);
+  box-shadow: var(--panel-shadow);
+  overflow: hidden;
+}
+
+.hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  padding: 16px clamp(16px, 2vw, 24px) 14px;
+  background: color-mix(in srgb, var(--bg-1) 48%, var(--bg-2));
+  border-bottom: 1px solid var(--panel-border);
+}
+
+.heroTitle {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.heroTitle h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.heroTitle p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+.modeBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.modeBar button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-1));
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px clamp(16px, 2vw, 24px);
+}
+
+.toolbarGroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.layerChip {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--panel-border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-1));
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px clamp(16px, 2vw, 24px);
+  border-top: 1px solid var(--panel-border);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 12px;
+}
+
+.bannerError {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.bannerInfo {
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-1));
+  color: var(--text-strong);
+}
+
+.ruleStrip {
+  margin: 0;
+  padding: 8px clamp(16px, 2vw, 24px);
+  border-top: 1px solid var(--panel-border);
+  background: color-mix(in srgb, var(--bg-1) 55%, var(--bg-2));
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.arena {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 310px);
+  align-items: stretch;
+  min-width: 0;
+}
+
+.sidePanel {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  min-width: 0;
+  padding: 18px;
+  margin: 0;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--panel-radius);
+  background: var(--bg-2);
+  box-shadow: var(--panel-shadow);
+}
+
+.sidePanel h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-strong);
+}
+
+.sidePanel p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+.observeBox {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--section-radius);
+  background: var(--bg-1);
+}
+
+.abRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 3px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--section-radius);
+  background: var(--bg-1);
+}
+
+.abRow button {
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: var(--control-radius);
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-mid);
+  box-shadow: none;
+}
+
+.abRow button[aria-pressed='true'] {
+  background: var(--bg-2);
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--panel-border));
+  color: var(--accent);
+}
+
+.sliderField {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-mid);
+}
+
+.sliderHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sliderHead b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.sliderField input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.sliderField select {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  color: var(--text-strong);
+  border: 1px solid var(--border-1);
+  background: var(--bg-input);
+  border-radius: var(--control-radius);
+}
+
+.divider {
+  height: 1px;
+  background: var(--panel-border);
+}
+
+.notesCard {
+  display: grid;
+  gap: 4px;
+  padding: 12px 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--section-radius);
+  background: color-mix(in srgb, var(--bg-2) 65%, transparent);
+}
+
+.notesCard p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+@container (max-width: 900px) {
+  .arena {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

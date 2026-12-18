@@ -53,6 +53,12 @@ impl Transport for Hid {
     }
 }
 
+pub(crate) fn physical_enabled() -> bool {
+    !cfg!(test)
+        && std::env::var("SDL_JOYSTICK_HIDAPI").as_deref() != Ok("0")
+        && std::env::var_os("MOTION_STUDIO_DISABLE_PHYSICAL").is_none()
+}
+
 pub fn factory(
     library: &'static Library,
     path: &str,
@@ -60,14 +66,12 @@ pub fn factory(
     product: u16,
 ) -> Result<Factory> {
     ensure!(
-        !cfg!(test)
-            && std::env::var("SDL_JOYSTICK_HIDAPI").as_deref() != Ok("0")
-            && std::env::var_os("MOTION_STUDIO_DISABLE_PHYSICAL").is_none(),
+        physical_enabled(),
         "Physical haptic backend is disabled"
     );
     ensure!(
-        vendor == 0x37d7 && matches!(product, 0x2502 | 0x2401),
-        "APEX audio haptics requires a supported APEX 6 Pro USB/receiver interface"
+        (vendor == 0x37d7 && matches!(product, 0x2000..=0x2fff)) || (vendor,product)==(0x04b4,0x2412),
+        "Flydigi feedback requires a supported USB/receiver interface"
     );
     ensure!(
         path.starts_with(r"\\?\") && path.len() < 2048,
@@ -104,6 +108,12 @@ pub fn factory(
             "Cannot read APEX HID report descriptor"
         );
         hid.layout = Layout::parse(&bytes[..count as usize])?;
+        let supported = if vendor == 0x04b4 {
+            super::flydigi::is_v1(&hid)
+        } else {
+            super::flydigi::is_v2(&hid) || (!super::flydigi::is_v1(&hid) && matches!(product, 0x2502 | 0x2401) && hid.layout.output_size >= 32)
+        };
+        ensure!(supported, "Unsupported Flydigi HID layout");
         Ok(Box::new(hid))
     }))
 }

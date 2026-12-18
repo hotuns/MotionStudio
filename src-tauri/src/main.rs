@@ -360,7 +360,9 @@ async fn set_ui_navigation(
     background(move || {
         let _lock = state.operations.lock().map_err(text)?;
         if active {
+            let flydigi_input = state.settings.lock().map_err(text)?.flydigi_inputs.get(&device_path.to_ascii_lowercase()).copied().unwrap_or_default();
             state.client.request(Command::Navigate {
+                flydigi_input,
                 device_path: device_path.clone(),
             })?;
             let mut settings = state.settings.lock().map_err(text)?;
@@ -618,6 +620,7 @@ fn start_entry(state: &AppState, entry: ProfileEntry, settings: &Settings, path:
     let (auto_hide, hide_target) = settings.hiding_for(path);
     state.client.request(Command::Start {
         config: Box::new(RunConfig {
+            flydigi_input: settings.flydigi_inputs.get(&path.to_ascii_lowercase()).copied().unwrap_or_default(),
             profile_file: state.store.profile_path(&entry.id).map_err(text)?,
             profile_id: entry.id,
             profile: entry.profile,
@@ -668,6 +671,20 @@ async fn set_binding_capture(state: State<'_, AppState>, active: bool) -> Result
         state.client.request(Command::SetBindingCapture { active })
     })
     .await
+}
+#[tauri::command]
+async fn flydigi_preview(
+    window: tauri::WebviewWindow, state: State<'_, AppState>, device_id:u32, expected_revision:u64, session:u64, begin:bool,
+    preview: Option<motion_core::haptics::flydigi::Preview>,
+) -> Result<(), String> {
+    if window.label() != "main" { return Err("Main window required".into()); }
+    let state = state.inner().clone();
+    background(move || {
+        let _lock = state.operations.lock().map_err(text)?;
+        if preview.is_some() && (!window.is_visible().map_err(text)? || window.is_minimized().map_err(text)?
+            || !plugins::enabled(&state.store.root, "flydigi")) { return Err("Flydigi preview unavailable".into()); }
+        state.client.request(Command::FlydigiPreview {device_id,expected_revision,session,begin,preview})
+    }).await
 }
 #[tauri::command]
 async fn trigger_preview(
@@ -1386,6 +1403,7 @@ fn main() {
             start_mapping,
             activate_profile,
             trigger_preview,
+            flydigi_preview,
             haptic_probe,
             personal::personal_read,
             personal::personal_write,

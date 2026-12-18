@@ -84,7 +84,7 @@ export function ActionEditor({action,isNew,profile,baseActions,index,previousPad
       onChange({input});
     }
   }
-  const inputName=(value:string)=>chordParts(value).map(part=>controllerInputLabel(part,layout,split)).join(' + ');
+  const inputName=(value:string)=>chordParts(value).map(part=>controllerInputLabel(part,layout,split,device)).join(' + ');
   const inputPreview=capture?.kind==='pad'&&capture.preview?.length?capture.preview.join('+'):action.input;
   const outputPreview=capture?.kind==='key'&&capture.preview?.length?capture.preview.join('+'):action.output;
   const record=(kind:CaptureKind)=>capture?.kind===kind?onCancelCapture():onCapture(kind,false,!multi);

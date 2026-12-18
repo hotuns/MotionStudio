@@ -1,6 +1,6 @@
 import {GENERIC_PATHS,controllerShell} from './controller-artwork';
 import type {KeyboardEvent} from 'react';
-import {detectedLayout, extensionControls, extensionLegends, controllerInputLabel, type ControllerIdentity, type ControllerLayout} from './controller-layout';
+import {detectedLayout, visibleExtensions, extensionLegend, extensionInfo, controllerInputLabel, type ControllerIdentity, type ControllerLayout} from './controller-layout';
 import { buttonNames } from '../types';
 import type {OverlayDevice,OverlayStatus} from '../controller-overlay';
 import styles from './ControllerStatusSvg.module.css';
@@ -302,7 +302,7 @@ export default function Controller({
     onHover: onHoverControl ? hovered => onHoverControl(hovered ? control : null) : undefined,
     title: controlHints?.get(control) ?? fallbackTitle,
   })
-  const extensions = extensionControls.filter(control => device?.buttons.includes(control) || pressed.has(control) || bindingCounts?.has(control) || selectedControl === control);
+  const extensions = visibleExtensions(device, control=>!!bindingCounts?.has(control)||selectedControl===control).filter(control => device?.buttons.includes(control) || pressed.has(control) || bindingCounts?.has(control) || selectedControl === control);
   const dpadTransform = isPs ? 'translate(-132 -158)' : undefined;
   return (
     <div className={styles.visualizer}>
@@ -506,10 +506,10 @@ export default function Controller({
       {!showAllControls && extensions.length > 0 && <div className={styles.extensions}>
         {extensions.map(control => {
           const props = mapping(control);
-          const name = controllerInputLabel(control, isPs ? "ps" : "xbox");
-          const content = <>{extensionLegends[control]}{showBindingCounts && props.bound && <sup>{bindingCounts?.get(control)}</sup>}</>;
-          return props.onSelect ? <button key={control} type="button" title={name} aria-label={name} data-pressed={pressed.has(control)} onClick={props.onSelect}>{content}</button>
-            : <span key={control} title={name} data-pressed={pressed.has(control)}>{content}</span>;
+          const name = controllerInputLabel(control, isPs ? "ps" : "xbox", false, device);
+          const content = <>{extensionLegend(control,device)}{showBindingCounts && props.bound && <sup>{bindingCounts?.get(control)}</sup>}</>;
+          return props.onSelect ? <button key={control} type="button" title={extensionInfo(control,device)} aria-label={name} data-pressed={pressed.has(control)} onClick={props.onSelect}>{content}</button>
+            : <span key={control} title={extensionInfo(control,device)} data-pressed={pressed.has(control)}>{content}</span>;
         })}
       </div>}
     </div>

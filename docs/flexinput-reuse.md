@@ -1004,7 +1004,52 @@ provide the screen rates. `cc.rs` provides Decay, OneEuro and a speed-based
 Brake. These do not measure repeated changes of direction or limit rebound
 suppression by the angle travelled back along a recent sweep. The optional
 `examples/filters/stillwater.rhai` script adds those two gain controls at
-`before_builtin` using the existing per-sample interval. Its importable copy
-is `examples/filters/stillwater.msfilter`. The existing `aim.rs::gyro_sample`,
+`before_builtin` using the existing per-sample interval. The existing `aim.rs::gyro_sample`,
 mouse integration and `pad.rs::Pad::tick_with_response` retain sensitivity,
 calibration and output routing. No vendor or default profile changes.
+
+## Stillwater Super (喷喷手感 · 超级稳定) for the base layer
+
+FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be` supplies the projection and
+output paths in `crates/engine/src/eval/modules/jsm/aim.rs` and `pad.rs` described
+above. The smoothers and brake in `crates/engine/src/eval/modules/jsm/cc.rs`
+do not gate each axis by recent signed angular travel. The optional
+`examples/filters/stillwater-super.rhai` integrates a bounded, decaying angle
+per axis using each sample's `dt`. This lets vertical sway cancel while horizontal
+turning continues. A fast sweep leaves extra angle to absorb a short reversal.
+Combined speed gradually opens both axes for fast diagonal turns. Only the
+current rate contributes to output, so stopping produces no trailing motion.
+
+Import `examples/filters/stillwater-super.msfilter` in Filter Lab. Enable this
+one filter at `before_builtin` in the base layer and uncheck it in the aiming
+layer. Studio's existing layer overrides handle the switch. Small deliberate
+corrections can be lost while the filter is active. No changes to FlexInput,
+the sample clock, output routing or saved profiles.
+
+## Flydigi feedback and optional control center
+
+FlexInput remains pinned at `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`. Reviewed `vendor/flexinput/crates/devices/src/sdl_raw.rs` and `gyro.rs`. Input stays on the timestamped SDL event stream and FIFO, including gyro and button edges. The pinned provider lacks Flydigi force and voice coil control. No changes to vendor sources, hashes or licensing. Only the verified shared SDL HID API is used for the selected vendor interface.
+
+Studio's `feedback::HardwareRoute` selects the physical feedback writer. Local Flydigi triggers can coexist with SDL grip rumble. The existing `haptics::{apex,protocol,transport}` adapter and 1 kHz renderer retain the OpenFlydigi MIT attribution at `9ab15b4b8a75e1d43904909525da8729e9a9b53e`. Protocol reference for the new Rust adapter was ReynArts/ApexSenseBridge at `1080b5fb98aec0dd5b63d737b1a0cdf822fecb45` (GPL, including `src/flydigi/Apex5Protocol.cpp`). No code or binaries from that project are bundled.
+
+Studio owns V2 identification, volatile force settings, V3 trigger routing, previews, timeout handling and per-profile persistence. V2 verifies model and link type only and releases controlled sides to normal mode. V3 checks the UID and reads the current motor mapping for restoration. No onboard profile changes or button remapping are issued. Only one trigger signal can be routed to either or both sides per block. Bluetooth and 2 kHz streaming remain outside this adapter. USB and receiver hardware acceptance is pending.
+
+APEX 4 and action feedback use the same pins above. FlexInput devices/src/gamepad.rs and devices/src/gilrs_backend.rs expose strong/weak rumble, without per-coil destinations or trigger waveforms. The Studio adapter reuses FeedbackRouter, the existing action/analog/layer cue edges and the 1 kHz stream. It adds bounded preset envelopes, frequency and impact mapping for ordinary rumble, and an optional shared trigger send. Legacy V1 identity and FORCEADAPT report fields were checked against src/flydigi/Apex4Protocol.h, Apex4Protocol.cpp and Apex5Identity.cpp at the ApexSenseBridge revision above. DInput on 04b4:2412 requires the vendor collection and a recognized device type. V1 also lacks unique identity verification. Only simulated reports have been tested.
+
+### Flydigi game effects and travel controls (1.2.0)
+
+At FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be, crates/virtual/src/composite_device.rs supplies trigger edges in right/left order. crates/devices/src/gyro.rs defines the Sony zone masks and strength fields. crates/core/src/haptic_pcm.rs supplies HapticConverter through Studio’s existing GripRumble. crates/devices/src/sdl_raw.rs and sdl_backend.rs provide selected-device LED output. Input timing, vendor code and hashes are unchanged.
+
+The adapter in crates/engine/src/haptics/flydigi/effects.rs interprets game effects, preserves each side independently and synthesizes position-dependent break, bow, vibration and rhythm commands. V1/V2 use separate travel and force fields, with 64 as a conservative conversion ceiling for resistance, pending measurement. V3 maps these cues to its shared trigger sample. The reference for field semantics was ApexSenseBridge 1080b5fb98aec0dd5b63d737b1a0cdf822fecb45, src/dualsense/AdaptiveTriggerTranslation.cpp and src/flydigi/Apex4Protocol.cpp and Apex5Protocol.cpp. LED sync is limited to SDL-capable interfaces. No RGB configuration slot or persistent lighting RAM writes are issued. Device-specific timing, force scaling and LED availability still require hardware verification.
+
+### Experimental APEX 6 Pro input
+
+FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be, crates/devices/src/{sdl_raw.rs,raw.rs,sdl_backend.rs,gyro.rs}. The SDL provider only exposes mapped gamepads, so an unrecognized vendor collection cannot supply missing motion or shoulder buttons there. Studio's crates/engine/src/sdl/apex_input.rs uses the verified delayed shared SDL HID API for the selected physical 37d7:2502 / FFA0 collection. It reuses the existing transport and frame helpers. Only one event stream enters the FlexInput RawEvent conversion and the existing capture FIFO, baseline, calibration, graph and fault-release path. No vendor sources or hashes changed.
+
+Protocol references include SDL e21b424c76b3c27cf07b420cfd565292c876d554 src/joystick/hidapi/SDL_hidapi_flydigi.c (V2 state, status, lease and scale) and src/joystick/SDL_gamepad.c (paddle and misc indices), plus ApexSenseBridge 1080b5fb98aec0dd5b63d737b1a0cdf822fecb45 src/flydigi/{Apex6Protocol,Apex6Imu}.cpp (GPA6 frame and checksum). Each valid EF report gets a host clock reading and its own gyro and accelerometer sample. EF has no hardware timestamp. The nominal sensor step follows the pinned SDL implementation at 970 Hz wired and 295 Hz receiver. These are estimates, not measurements. USB and receiver timing, third-party takeover and special editions require real-device checks. Automatic selection keeps SDL when both sensors are advertised. An unknown SKU must pass capability, identity and EF validation and is not authorized for native motor writes.
+
+#### APEX bottom buttons
+
+The native adapter in crates/engine/src/sdl/apex_input.rs translates recognized bits from each validated EF frame into crates/devices/src/raw.rs::RawEvent::Button. Offsets are zero-based after removing the optional HID report ID. The temporary raw button probe and its per-bit counters have been removed.
+
+Model 150, FW 0x9086, 2.4 GHz: the user's separate bottom-button captures showed four transitions at EF byte 14 bit 1 (left) and twelve at bit 0 (right). The native decoder uses the existing FlexInput misc4 and misc5 slots (indices 23 and 24, crates/devices/src/sdl_backend.rs at c69f53ad3bca4ed34ef5f2d63509addaa7c767be). Held reports create no extra edges. The known model 152 shares this mapping pending verification. Unidentified editions ignore these bits. The SDL route and existing paddle, LM and RM indices are unchanged.

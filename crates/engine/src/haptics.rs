@@ -1,6 +1,7 @@
 //! Native haptic PCM transport and selected-device lifecycle. Physical I/O is
 //! isolated from SDL's timestamped event loop and the USB/IP pacing callback.
 mod apex;
+pub mod flydigi;
 mod dsp;
 mod minimum;
 pub mod probe;
@@ -10,7 +11,7 @@ use tuning::{Mixer, Tuning};
 pub(crate) mod dualsense_bt;
 #[cfg(windows)]
 pub mod bt_audio;
-mod protocol;
+pub(crate) mod protocol;
 pub mod transport;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -58,6 +59,10 @@ struct Chunk {
     pcm: Vec<u8>,
 }
 struct Inbox {
+    game: crate::adaptive::Updates,
+    cue: Option<(flydigi::Cue,f32,Instant)>,
+    flydigi: flydigi::Config,
+    axes: [f32;2],
     tuning: Tuning,
     chunks: VecDeque<Chunk>,
     bytes: usize,
@@ -78,6 +83,9 @@ impl Default for Bus {
     fn default() -> Self {
         Self {
             inbox: Arc::new(Mutex::new(Inbox {
+                game: Default::default(),
+                cue: None,
+                flydigi: Default::default(), axes: [0.;2],
                 tuning: Tuning::default(),
                 chunks: VecDeque::new(),
                 bytes: 0,
@@ -148,6 +156,8 @@ impl Bus {
             self.epoch.fetch_add(1, Ordering::AcqRel);
         }
         if !enabled {
+            i.game = Default::default();
+            i.cue = None;
             i.status.mode_flags = [0; 2];
         }
         i.enabled = enabled;
@@ -162,6 +172,20 @@ impl Bus {
             [0.; 2]
         };
         i.heartbeat = Instant::now();
+    }
+    pub fn play_cue(&self,cue:flydigi::Cue,gain:f32){
+        self.inbox.lock().unwrap().cue=Some((cue,gain,Instant::now()));
+    }
+    pub fn incoming(&self, updates: crate::adaptive::Updates) {
+        if updates == [None; 2] { return; }
+        let mut i = self.inbox.lock().unwrap();
+        for (target, raw) in i.game.iter_mut().zip(updates) {
+            if raw.is_some() { *target = raw; }
+        }
+    }
+    pub fn controls(&self, config:flydigi::Config, axes:[f32;2]) {
+        let mut i=self.inbox.lock().unwrap();
+        i.flydigi=config; i.axes=axes;
     }
     pub fn configure(&self, tuning: Tuning, flags: Option<[u8; 2]>) {
         let mut i = self.inbox.lock().unwrap();
@@ -335,7 +359,7 @@ fn stream_waveforms<const RATE: usize, const TAPS: usize, const BLOCK: usize>(
                 i.enabled
                     && now.saturating_duration_since(i.heartbeat) < Duration::from_millis(100),
                 i.gain,
-                i.rumble,
+                if i.flydigi.mix().is_some_and(|m|m.enhance) {[0.;2]}else{i.rumble},
                 bus.epoch.load(Ordering::Acquire),
                 i.tuning,
             )
@@ -539,7 +563,13 @@ pub struct Session {
 }
 impl Session {
     pub fn start(factory: transport::Factory, expected: Option<Vec<u8>>) -> Result<Self> {
+        Self::open(factory,expected,Default::default(),true,None)
+    }
+    pub fn open(factory:transport::Factory,expected:Option<Vec<u8>>,config:flydigi::Config,grips:bool,preview:Option<flydigi::Preview>)->Result<Self>{
+        use flydigi::{Config,Preview};
+        config.validate()?;
         let bus = Bus::default();
+        bus.controls(config,[0.;2]);
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_bus = bus.clone();
         let worker_cancel = cancel.clone();
@@ -547,7 +577,18 @@ impl Session {
             .name("apex-haptics".into())
             .spawn(move || {
                 let run = || -> Result<()> {
-                    let mut device = apex::Apex::new(factory()?, worker_cancel.clone(), expected)?;
+                    let io=factory()?;
+                    let detect=matches!(preview,Some(Preview::Detect));
+                    if config.force_pad() || (detect && (flydigi::is_v1(&*io)||flydigi::is_v2(&*io))) {
+                        anyhow::ensure!(detect || matches!(config,Config::Apex4{..})==flydigi::is_v1(&*io),"APEX model mismatch");
+                        return flydigi::run_force(io,&worker_bus,&worker_cancel,detect);
+                    }
+                    anyhow::ensure!(!flydigi::is_v1(&*io) && !flydigi::is_v2(&*io) && io.layout().output_size>=32,"APEX 6 Pro vendor interface required");
+                    let test=if let Some(Preview::Test{motor})=preview{Some(motor)}else{None};
+                    let triggers=config.enabled() || matches!(test,Some(flydigi::Motor::LeftTrigger|flydigi::Motor::RightTrigger));
+                    let mut device=apex::Apex::open(io,worker_cancel.clone(),expected,triggers,grips,detect)?;
+                    if detect {worker_bus.inbox.lock().unwrap().status.route="apex6".into();return Ok(());}
+                    let mut coils=flydigi::Coils::default();
                     {
                         let mut inbox = worker_bus.inbox.lock().unwrap();
                         inbox.uid = Some(device.uid.clone());
@@ -559,9 +600,27 @@ impl Session {
                         &worker_cancel,
                         PERIOD,
                         false,
-                        |packet, _, _, _| {
-                            device.write(packet)?;
-                            Ok(true)
+                        |packet, _, _, reset| {
+                            let (cfg,axes,levels,cue,game)={
+                                let mut i=worker_bus.inbox.lock().unwrap();
+                                (i.flydigi,i.axes,i.rumble,if reset {None}else{i.cue.take()},if reset{[None;2]}else{std::mem::take(&mut i.game)})
+                            };
+                            let mut data=if reset {
+                                coils.silence()
+                            } else {
+                                coils.incoming(game);
+                                coils.levels(levels);
+                                if let Some((cue,gain,_))=cue.filter(|(_,_,at)|at.elapsed()<Duration::from_millis(100)){
+                                    coils.play(cue,gain);
+                                }
+                                coils.render(packet,cfg,axes,test)
+                            };
+                            if !grips {
+                                data[4]&=!0x18;
+                                data[31]=data[2..31].iter().fold(0u8,|s,b|s.wrapping_add(*b));
+                            }
+                            device.send(&data)?;
+                            Ok(test.is_none() || !reset)
                         },
                     );
                     let stop = device.stop();

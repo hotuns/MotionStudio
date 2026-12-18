@@ -1,5 +1,7 @@
 //! Thin Studio DTO/lifecycle adapter over the pinned FlexInput SDL provider.
 //! The selected DLL is preloaded by absolute path before delayed Rust SDL calls.
+mod apex_input;
+pub use apex_input::{ApexInput, FlydigiInput};
 use crate::engine::InputEvent;
 use crate::profile::BUTTONS;
 use crate::timing::SampleTime;
@@ -79,6 +81,8 @@ pub enum InputOrigin {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Device {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apex_input: Option<ApexInput>,
     pub id: u32,
     pub name: String,
     pub vendor: u16,
@@ -111,6 +115,7 @@ pub struct PowerInfo {
 }
 
 pub struct Sdl {
+    native: Option<apex_input::Session>,
     // Drop SDL handles before releasing the wrapper's DLL reference.
     backend: SdlBackend,
     raw_batch: std::collections::VecDeque<RawEvent>,
@@ -271,6 +276,7 @@ impl Sdl {
             SDL_SetEventEnabled(SDL_EVENT_JOYSTICK_UPDATE_COMPLETE.0, false);
         }
         let mut this = Self {
+            native: None,
             backend,
             raw_batch: std::collections::VecDeque::with_capacity(32),
             _library: library,
@@ -288,6 +294,7 @@ impl Sdl {
     }
     fn device(raw: RawDevice) -> Device {
         Device {
+            apex_input: None,
             id: raw.id,
             name: raw.name,
             vendor: raw.vendor,
@@ -316,6 +323,9 @@ impl Sdl {
     pub fn has_selection(&self) -> bool {
         self.selected.is_some()
     }
+    pub fn native_uid(&self) -> Option<Vec<u8>> {
+        self.native.as_ref().map(|session| session.uid.clone())
+    }
     pub fn devices(&mut self) -> Result<Vec<Device>> {
         // SDL_GetJoysticks lists published devices. Process pending arrivals
         // before reading that list, even if a scan raced the idle timer.
@@ -323,21 +333,51 @@ impl Sdl {
         if !self.has_selection() {
             self.poll_events()?;
         }
-        Ok(self
+        let mut devices: Vec<_> = self
             .backend
             .event_devices()
             .map_err(anyhow::Error::msg)?
             .into_iter()
             .filter(|raw| !hidmaestro_output(&raw.name))
             .map(Self::device)
-            .collect())
+            .collect();
+        apex_input::discover(&mut devices);
+        Ok(devices)
     }
     pub fn select(&mut self, id: u32, require_gyro: bool, sensors: bool) -> Result<Device> {
-        let device = self
+        self.select_input(id, None, require_gyro, sensors, FlydigiInput::Sdl)
+    }
+    pub fn select_input(&mut self, id:u32, path:Option<&str>, require_gyro:bool, sensors:bool, mode:FlydigiInput) -> Result<Device> {
+        let mut device = self
             .devices()?
             .into_iter()
-            .find(|d| d.id == id)
+            .find(|d| d.id == id && path.is_none_or(|p| d.path.eq_ignore_ascii_case(p)))
             .context("Selected input is unavailable")?;
+        if let Some(candidate) = device.apex_input {
+            if candidate.use_native(mode) {
+                let result = self.haptic_factory(&device).and_then(|open| open())
+                    .and_then(|io| apex_input::Session::open(io, sensors));
+                match result {
+                    Ok(session) => {
+                        // Keep normal grip rumble on an available SDL pad. Never
+                        // forward its event FIFO to the mapper in this session.
+                        if !candidate.sdl_available || self.backend.select_events(id, false, false).is_err() {
+                            device.rumble = false;
+                            device.lightbar = false;
+                        }
+                        session.describe(&mut device);
+                        self.native = Some(session);
+                        self.selected = Some(id);
+                        return Ok(device);
+                    }
+                    Err(_) if mode == FlydigiInput::Auto && candidate.sdl_available && !require_gyro => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            anyhow::ensure!(candidate.sdl_available,"SDL 未识别此接口，请改用飞智原生输入");
+        } else if mode == FlydigiInput::Native {
+            bail!("未找到八爪鱼 6 Pro 原生 HID 接口");
+        }
         self.backend
             .select_events(id, sensors, require_gyro)
             .map_err(anyhow::Error::msg)?;
@@ -345,12 +385,14 @@ impl Sdl {
         Ok(device)
     }
     pub fn set_sensors(&mut self, enabled: bool, require_gyro: bool) -> Result<()> {
+        if let Some(native) = &mut self.native { native.sensors = enabled; return Ok(()); }
         self.backend
             .set_event_sensors(enabled, require_gyro)
             .map_err(anyhow::Error::msg)
     }
     // Called on the SDL owner only. Never probe another interface or open a second pad.
     pub fn power_info(&self, bluetooth: bool) -> Option<PowerInfo> {
+        if let Some(native) = &self.native { return Some(native.power()); }
         use flexinput_devices::sdl_sys::{gamepad, joystick, power};
         let id = self.selected?;
         let pad = unsafe { gamepad::SDL_GetGamepadFromID(joystick::SDL_JoystickID(id)) };
@@ -406,6 +448,7 @@ impl Sdl {
         Ok(())
     }
     pub fn snapshot(&self) -> Vec<InputEvent> {
+        if let Some(native) = &self.native { return native.snapshot().into_iter().map(input_event).collect(); }
         self.backend
             .event_snapshot()
             .into_iter()
@@ -413,6 +456,7 @@ impl Sdl {
             .collect()
     }
     pub fn is_connected(&self) -> bool {
+        if let Some(native) = &self.native { return native.connected; }
         self.backend.event_connected()
     }
     pub fn version(&self) -> i32 {
@@ -423,22 +467,36 @@ impl Sdl {
         SdlBackend::event_now_ns()
     }
     pub fn poll_events(&mut self) -> Result<()> {
-        self.backend.update_events().map_err(event_error)
+        self.poll_timed().map(|_| ())
     }
     pub fn poll_timed(&mut self) -> Result<[std::time::Duration; 3]> {
-        self.backend.update_events_timed().map_err(event_error)
+        let mut timing = self.backend.update_events_timed().map_err(event_error)?;
+        if let Some(native) = &mut self.native {
+            let start = std::time::Instant::now();
+            // Drain SDL's parallel copy so it cannot accumulate or replay.
+            if let Err(e) = self.backend.take_raw_batch(&mut self.raw_batch) {
+                self.selected.and_then(flexinput_devices::raw::acknowledge_overflow).ok_or_else(||event_error(e))?;
+            }
+            self.raw_batch.clear();
+            native.poll(&mut self.raw_batch)?;
+            timing[0] += start.elapsed();
+        }
+        Ok(timing)
     }
     /// The provider lock covers just the queue swap, including on bursty polls.
     /// A nonzero loss count requires a neutral barrier and a new snapshot.
     /// Only acknowledge the selected FIFO's sticky overflow. Propagate SDL
     /// errors and undrained batches unchanged.
     pub fn drain_capture_batch(&mut self) -> Result<(usize, impl Iterator<Item = InputEvent> + '_)> {
-        let lost = match self.backend.take_raw_batch(&mut self.raw_batch) {
+        let lost = match self.native.as_ref() {
+            Some(_) => 0,
+            None => match self.backend.take_raw_batch(&mut self.raw_batch) {
             Ok(()) => 0,
             Err(error) if self.raw_batch.is_empty() => self.selected
                 .and_then(flexinput_devices::raw::acknowledge_overflow)
                 .ok_or_else(|| event_error(error))?,
             Err(error) => return Err(event_error(error)),
+            },
         };
         Ok((lost, self.raw_batch.drain(..).map(input_event)))
     }

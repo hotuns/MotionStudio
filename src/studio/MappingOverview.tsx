@@ -5,7 +5,7 @@ import {t} from '../i18n';
 import {buttonNames,chordParts,gyroInputLabel,outputLabel,type Device,type Profile,type Status} from '../types';
 import {isAnalogGamepadBinding} from '../mapping-triggers';
 import {triggerNames} from './BindingFields';
-import {controllerInputLabel, extensionControls, extensionLegends, type ControllerLayout} from './controller-layout';
+import {controllerInputLabel, visibleExtensions, extensionLegend, extensionInfo, type ControllerLayout} from './controller-layout';
 import {ControllerLayoutPicker, useControllerLayout} from './ControllerLayoutPicker';
 import {actionOutputLabel,gamepadControlLabel} from './GamepadBindingEditor';
 import {motionActionLabels} from './MotionActionEditor';
@@ -13,8 +13,8 @@ import Controller, {pressedControllerButtons} from './Controller';
 import {entriesForGroup,overviewGroups,type OverviewEntry,type OverviewGroup} from './controller-mapping-overview';
 import styles from './MappingOverview.module.css';
 
-function labels(entry:OverviewEntry,profile:Profile,split:boolean,layout:ControllerLayout) {
-  const inputLabel=(input:string)=>chordParts(input).map(part=>controllerInputLabel(part,layout,split)).join(' + ');
+function labels(entry:OverviewEntry,profile:Profile,split:boolean,layout:ControllerLayout,device?:Device|null) {
+  const inputLabel=(input:string)=>chordParts(input).map(part=>controllerInputLabel(part,layout,split,device)).join(' + ');
   if(entry.kind==='setting') {
     const output=entry.setting==='flick'?flickOutput(profile.gyro):profile.gyro.output;
     const passthrough=isSensorOutput(output);
@@ -93,7 +93,7 @@ export function MappingOverview({profile,layerName,layerId,entries,device,status
     row?.focus({preventScroll:true});
   }
   function mappingRow(entry:OverviewEntry,control:string) {
-    const value=labels(entry,profile,split,layout), inherited=!!layerId&&!entry.layerId;
+    const value=labels(entry,profile,split,layout,device), inherited=!!layerId&&!entry.layerId;
     return <button type="button" key={entry.id} className={styles.mapping} data-entry={entry.id} data-overview-row data-controls={control}
       data-selected={!!selected&&entry.controls.includes(selected)} disabled={blocked}
       aria-label={t(inherited&&!profile.layers?.find(l=>l.id===layerId)?.patch&&entry.kind!=='setting'?'前往基础层编辑：{0}':'编辑映射：{0}').replace('{0}',value.name+' · '+value.input+' → '+value.output)}
@@ -105,7 +105,7 @@ export function MappingOverview({profile,layerName,layerId,entries,device,status
     </button>;
   }
   function emptyRow(control:string,input=control) {
-    const name=controllerInputLabel(input,layout,split);
+    const name=controllerInputLabel(input,layout,split,device);
     return <button type="button" key={input} className={styles.vacant} data-overview-row data-controls={control}
       disabled={blocked||!canAdd} data-selected={selected===control} aria-label={t('添加动作')+' · '+name}
       onFocus={()=>setSelected(control)} onClick={()=>onAdd(input)}>
@@ -131,13 +131,13 @@ export function MappingOverview({profile,layerName,layerId,entries,device,status
   function extensionStrip() {
     return <section className={styles.extensionSection} aria-label={t('背键与扩展键')}>
       <h3>背键与扩展键</h3><div className={styles.extensionStrip}>
-        {extensionControls.map(control=>{
+        {visibleExtensions(device, control=>entries.some(entry=>entry.controls.includes(control))).map(control=>{
           const items=entries.filter(entry=>entry.controls.includes(control));
-          const name=controllerInputLabel(control,layout,split);
+          const name=controllerInputLabel(control,layout,split,device);
           return <div key={control} className={styles.extensionKey} data-active={!!status?.buttons[buttonNames.indexOf(control)]}>
-            <button type="button" className={styles.extensionHead} aria-label={name} title={name} disabled={blocked||(!items.length&&!canAdd)}
+            <button type="button" className={styles.extensionHead} aria-label={name} title={extensionInfo(control,device)} disabled={blocked||(!items.length&&!canAdd)}
               onClick={()=>items.length?selectControl(control):onAdd(control)}>
-              {extensionLegends[control]}<span>{items.length||'+'}</span>
+              {extensionLegend(control,device)}<span>{items.length||'+'}</span>
             </button>
             {items.length ? items.map(entry=>mappingRow(entry,control)) : <span className={styles.extensionEmpty}>未设置映射</span>}
           </div>;
@@ -157,7 +157,7 @@ export function MappingOverview({profile,layerName,layerId,entries,device,status
       <div className={styles.left}>{overviewGroups.filter(g=>g.side==='left').map(groupCard)}</div>
       <div ref={figure} className={styles.figure}>
         <div className={styles.pressed}><strong>{t('当前按下')}</strong>
-          {pressed.length ? pressed.map(key=><kbd key={key}>{controllerInputLabel(key,layout,split)}</kbd>)
+          {pressed.length ? pressed.map(key=><kbd key={key}>{controllerInputLabel(key,layout,split,device)}</kbd>)
             : <span>{status?.device ? t('未按下按键') : t('等待手柄输入')}</span>}
         </div>
         <Controller device={device} status={status} layout={layout} bindingCounts={counts} showAllControls showBindingCounts={false} selectedControl={selected} onSelectControl={blocked ? undefined : selectControl}/>

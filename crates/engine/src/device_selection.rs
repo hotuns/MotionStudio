@@ -58,7 +58,7 @@ mod tests {
             vendor: 0x37d7,
             product: 0x2502,
             path: String::new(),
-            gameinput_container: None,
+            gameinput_container: None, apex_input: None,
             origin: InputOrigin::Physical,
             gyro,
             gamepad: true,

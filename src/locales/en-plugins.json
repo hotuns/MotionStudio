@@ -43,5 +43,8 @@
   "更新源已更改，请重新检查插件更新。": "Update source changed. Check for plugin updates again.",
   "未能获取已验证的插件列表，请检查更新源或从文件安装。": "No verified plugin list available. Check your update source or install from a file.",
   "当前更新源未提供此插件。": "The selected update source does not offer this plugin.",
-  "支持体感、右摇杆或混合输入，以及鼠标和右摇杆输出。": "Supports gyro, right stick or mixed input, with mouse or right stick output."
+  "支持体感、右摇杆或混合输入，以及鼠标和右摇杆输出。": "Supports gyro, right stick or mixed input, with mouse or right stick output.",
+  "编辑的是当前草稿，保存配置后生效。": "Edits apply to the current draft and take effect after saving.",
+  "尚未导入本机滤波器，点击右上角「导入 .msfilter」或在下方直接新建脚本。": "No local filters imported yet. Import a .msfilter file above or create a script below.",
+  "练习模式": "Practice mode"
 }

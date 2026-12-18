@@ -15,6 +15,21 @@ const {outputFiles}=await build({
     import {SystemPage} from './src/studio/SystemPage';
     import {ConnectionReport,connectionReport} from './src/studio/ConnectionReport';
     import {ConnectionAssistant} from './src/studio/ConnectionAssistant';
+    export {editorController} from './src/studio/controller-layout';
+    import {visibleExtensions,extensionLegend} from './src/studio/controller-layout';
+    export function extensionNames(device,used=[]){
+      setLanguage('zh-CN');
+      return visibleExtensions(device,key=>used.includes(key)).map(key=>extensionLegend(key,device)).join(',');
+    }
+    import {PadInputPicker,PadInputCaptureContext} from './src/studio/PadInputPicker';
+    import {padChoices} from './src/studio/binding-choices';
+    export function renderInput(device,value,language='zh-CN',split=false){
+      setLanguage(language);
+      const groups=padChoices([value],[],split,undefined,[{name:'左背键 1',input:value}]);
+      return renderToStaticMarkup(<PadInputCaptureContext.Provider value={{device,split}}>
+        <PadInputPicker label="Test" value={value} groups={groups}/>
+      </PadInputCaptureContext.Provider>);
+    }
     export function renderConnectionGuide(){
       setLanguage('zh-CN');
       return renderToStaticMarkup(<ConnectionAssistant busy={false}/>);
@@ -32,6 +47,24 @@ const {outputFiles}=await build({
       return renderToStaticMarkup(<SystemPage page="components" components={components} ioRates={{}}
         plan={componentPlan({auto_hide:true},'none',components)} pendingRestart={[]} outputActive={active}
         snapshot={{logs:[],status:{visibility:{active,requested:active,hidden_paths:[]}}}}/>);
+    }
+    import {CommandSettings} from './src/studio/CommandGearDrawer';
+    export function renderCue(feedback,haptic,output='pad:lt'){
+      setLanguage('zh-CN');
+      return renderToStaticMarkup(<CommandSettings value={{input:'left_trigger',haptic}} output={output}
+        analog profile={{feedback,virtual_gamepad:'none',layers:[]}} refTarget={{kind:'gamepad',index:0}}/>);
+    }
+    import {FlydigiCenter} from './src/studio/FlydigiCenter';
+    import {FeedbackSettings} from './src/studio/PeripheralSettings';
+    export function renderGeneralFeedback(){
+      setLanguage('zh-CN');
+      return renderToStaticMarkup(<FeedbackSettings profile={{virtual_gamepad:'dualsense',feedback:{audio_haptics_enabled:true}}}/>);
+    }
+    export function renderFlydigi(product,language='zh-CN',target='none',follow=false){
+      setLanguage(language);
+      const device={id:1,path:'mock',gamepad:true,vendor:product===0x2412?0x04b4:0x37d7,product,name:'Test Pad',origin:'physical'};
+      return renderToStaticMarkup(<FlydigiCenter device={device} status={{state:'observing',device,axes:[0,0,0,0,0.3,0.7]}}
+        profile={{name:'Mock Game',virtual_gamepad:target,feedback:{audio_haptics_enabled:follow}}}/>);
     }
     import {SystemIntegration} from './src/studio/SystemIntegration';
     import {NotificationSettings} from './src/studio/NotificationSettings';
@@ -60,6 +93,104 @@ const {outputFiles}=await build({
 const module={exports:{}};
 runInNewContext(outputFiles[0].text,{module,require:createRequire(import.meta.url),process,Buffer,TextEncoder,TextDecoder,
   setImmediate,clearImmediate,setTimeout,clearTimeout,window:{},document:{documentElement:{dataset:{}}}});
+test('APEX keeps the M4 paddle distinct from the two bottom buttons',()=>{
+  const pad={apex_input:{native:{model:150,compatible:false}}};
+  assert.equal(module.exports.extensionNames(pad),'M1,M2,M3,M4,LM,RM,底部左键,底部右键');
+  assert.match(module.exports.extensionNames(pad,['misc6']),/EXT6$/);
+  assert.equal(module.exports.extensionNames(null),'LP1,LP2,RP1,RP2,EXT1,EXT2,EXT3,EXT4,EXT5,EXT6');
+});
+
+test('APEX SDL and HID share labels, preserve action names and explain missing bindings',()=>{
+  const {extensionNames,renderInput}=module.exports;
+  const sdl={name:'Xbox',vendor:0x37d7,product:0x2502,apex_input:{sdl_available:true},
+    buttons:['right_paddle1','left_paddle1','right_paddle2','left_paddle2','misc2','misc3']};
+  const hid={...sdl,buttons:[...sdl.buttons,'misc4','misc5'],apex_input:{native:{compatible:false}}};
+  assert.equal(extensionNames(sdl),'M1,M2,M3,M4,LM,RM');
+  assert.equal(extensionNames(hid),extensionNames(sdl)+',底部左键,底部右键');
+  assert.equal(extensionNames(sdl,['misc4']),extensionNames(sdl)+',底部左键');
+  assert.equal(extensionNames({...sdl,vendor:0x045e}),extensionNames(null));
+  for(const pad of [sdl,hid]){
+    const picker=renderInput(pad,'left_paddle1');
+    assert.match(picker,/左背键 1 · M2/);
+    assert.match(picker,/内部键值 · left_paddle1/);
+    assert.match(picker,pad===sdl?/输入方式 · SDL/:/输入方式 · 飞智原生输入/);
+  }
+  const idle=module.exports.editorController(sdl,'native',hid);
+  assert.equal(extensionNames(idle),extensionNames(hid));
+  assert.equal(module.exports.editorController(sdl,'sdl',hid),sdl);
+  const reconnected=module.exports.editorController({...sdl,id:42},'native',hid);
+  assert.doesNotMatch(renderInput(reconnected,'misc4'),/未上报|输入方式 · SDL/);
+  assert.doesNotMatch(extensionNames(reconnected),/底部左键/);
+  assert.match(renderInput(sdl,'misc4'),/当前接口未上报 底部左键，已保留绑定。可在「连接助手」/);
+  assert.doesNotMatch(renderInput(hid,'misc4'),/未上报/);
+  assert.match(renderInput(hid,'left_paddle1','en'),/Left paddle 1/);
+  assert.match(renderInput(null,'misc2','zh-CN',true),/触摸板 2 按下/);
+});
+
+test('Flydigi controls follow the selected model without onboard profiles',()=>{
+  const four=module.exports.renderFlydigi(0x2412);
+  assert.match(four,/DInput/);
+  assert.match(four,/<select[^>]*><option value="apex4" selected=""/);
+  assert.doesNotMatch(four,/四音圈测试/);
+  const five=module.exports.renderFlydigi(0x2401);
+  assert.match(five,/识别型号/);
+  assert.match(five,/实时预览/);
+  assert.match(five,/突破/);
+  assert.doesNotMatch(five,/四音圈测试|配置槽/);
+  const six=module.exports.renderFlydigi(0x2502);
+  assert.match(six,/四音圈测试/);
+  assert.ok(six.indexOf('四音圈测试')<six.indexOf('游戏与动作反馈'));
+  assert.doesNotMatch(six,/aria-pressed="true">四音圈测试|游戏原生触觉|role="tab"/);
+  assert.match(six,/<h3>扳机音圈/);
+  assert.match(six,/启用四音圈/);
+  assert.match(six,/普通震动强度/);
+  assert.match(six,/左握把/);
+  assert.match(six,/右扳机/);
+  assert.doesNotMatch(six,/短行程|配置槽/);
+  assert.match(module.exports.renderFlydigi(0x2502,'en'),/Test all four voice coils/);
+});
+test('APEX 6 Pro follow control lives in Flydigi, with DS5 output gating independent of quick tests',()=>{
+  const {renderFlydigi,renderGeneralFeedback}=module.exports;
+  for(const target of ['none','xbox_360','dualshock_4']){
+    const html=renderFlydigi(0x2502,'zh-CN',target,true);
+    assert.match(html,/aria-label="跟随 DualSense 触觉反馈"[^>]*disabled/);
+    assert.match(html,/「输出方式」中选择「虚拟 DualSense（PS5）」/);
+    assert.doesNotMatch(html,/音圈触觉强度/);
+    assert.match(html,/<button(?![^>]*disabled)[^>]*>左扳机</);
+  }
+  const ds=renderFlydigi(0x2502,'zh-CN','dualsense',true);
+  assert.match(ds,/aria-checked="true" aria-label="跟随 DualSense 触觉反馈"/);
+  assert.match(ds,/音圈触觉强度/);
+  assert.doesNotMatch(ds,/「输出方式」中选择|aria-label="跟随 DualSense 触觉反馈"[^>]*disabled/);
+  const five=renderFlydigi(0x2401,'zh-CN','dualsense');
+  assert.match(five,/跟随 DualSense 触觉反馈/);
+  assert.match(five,/连续后坐力/);
+  assert.match(five,/渐进式刹车/);
+  assert.match(five,/30%/);
+  assert.match(five,/70%/);
+  assert.doesNotMatch(five,/四音圈测试/);
+  assert.doesNotMatch(renderGeneralFeedback(),/跟随 DualSense 触觉反馈|音圈触觉强度|APEX 6 Pro 音圈触觉/);
+});
+test('command haptics respect current feedback mode even with a saved coil preset',()=>{
+  const render=module.exports.renderCue;
+  const preset={coil:{pattern:'shot',motor:'right_trigger',strength:'medium'}};
+  const mix={flydigi:{model:'apex6',mix:{enhance:false}}};
+  for(const feedback of [{},{flydigi:{model:'apex5'}},{flydigi:{model:'apex6'}}]){
+    const html=render(feedback,preset);
+    assert.match(html,/触发触觉强度/);
+    assert.match(html,/value="medium" selected/);
+    assert.doesNotMatch(html,/四音圈|反馈位置|触觉预设/);
+  }
+  assert.doesNotMatch(render({...mix,rumble_enabled:false},preset),/触发触觉强度|触觉触发阈值|反馈位置|触觉预设/);
+  assert.doesNotMatch(render(mix,'off'),/触觉预设|反馈位置/);
+  assert.match(render(mix,'medium'),/触觉预设/);
+  assert.doesNotMatch(render(mix,'medium'),/反馈位置/);
+  const saved=render(mix,preset);
+  assert.match(saved,/value="shot" selected/);
+  assert.match(saved,/value="right_trigger" selected/);
+  assert.match(render(mix,preset,'layer:hold:ads'),/切层震动/);
+  assert.doesNotMatch(render({},preset,'layer:hold:ads'),/反馈位置|触觉预设/);
+});
 const {render,renderVisibility,controllerHiding,changeHiding}=module.exports;
 
 test('connection report checks engine permissions even without readable controllers',()=>{

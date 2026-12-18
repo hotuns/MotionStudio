@@ -185,7 +185,7 @@ export function GameActionsView({
   const canListenPadOutput = virtual && padButtonOutputs.length > 0 && !!padCapture?.available;
   const locked = blocked || (!!capture && !picker) || !!padCapture?.recording;
 
-  const inputLabel = (parts: string[]) => parts.map(part => controllerInputLabel(part, layout, split)).join(' + ');
+  const inputLabel = (parts: string[]) => parts.map(part => controllerInputLabel(part, layout, split, device)).join(' + ');
   const touches = (part: string) => physicalControl(part) === 'touchpad' || (split && part === 'misc2');
   const search = query.trim().toLowerCase();
   const matches = (...values: string[]) => !search || values.some(value => value.toLowerCase().includes(search));

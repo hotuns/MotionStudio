@@ -2,7 +2,7 @@ import {SegmentedControl} from './SegmentedControl';
 import { chordParts, targetFrom, targetValue, type Entry, type GameDetection, type GameEdit, type Settings, type Shortcut, type ShortcutRule, type Status, type Target } from '../types';
 import {gameOf} from '../game-library';
 import {StudioIcon} from './StudioIcon';
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {useContext,useCallback,useEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {t} from '../i18n';
 import {readStudioKeys, studioKeyId} from '../studio-keys';
@@ -10,7 +10,9 @@ import {shortcutFromEvent, shortcutKeys, shortcutLabel, shortcutModifier, shortc
 import styles from './CursorSwitchPanel.module.css';
 import {PadShortcutSettings, validatePadShortcut} from './PadShortcutSettings';
 import {OptionPicker, type PickerGroup} from './OptionPicker';
-import {keyboardChoices, padInputLabel} from './binding-choices';
+import {keyboardChoices} from './binding-choices';
+import {PadInputCaptureContext} from './PadInputPicker';
+import {controllerInputLabel} from './controller-layout';
 import {Dialog, Toggle} from './Controls';
 import {GameDetectionSettings} from './GameDetectionSettings';
 import {useNavigationMotion} from './useStudioMotion';
@@ -168,7 +170,9 @@ function SwitchSettings({ entries, settings, busy, onChange, onSaveRules, status
   };
   const rules = shortcutRules(settings);
   const locked = busy || removing;
-  const split = (status?.device?.touchpads ?? 0) >= 2;
+  const picker = useContext(PadInputCaptureContext);
+  const device = picker?.device ?? status?.device;
+  const split = picker?.split ?? ((status?.device?.touchpads ?? 0) >= 2);
   const editRule = (index:number|null) => { setRuleError(null);setEditing({index}); };
   const removeRule = async (index:number) => {
     setRemoving(true);
@@ -239,7 +243,7 @@ function SwitchSettings({ entries, settings, busy, onChange, onSaveRules, status
           <div className={styles.ruleTrigger}>
             <span>{rule.trigger.kind === 'keyboard' ? '键盘快捷键' : '手柄快捷键'}</span>
             <kbd translate="no">{rule.trigger.kind === 'keyboard' ? shortcutLabel(rule.trigger.key) :
-              chordParts(rule.trigger.input).map(input => t(padInputLabel(input,split))).join(' + ')}</kbd>
+              chordParts(rule.trigger.input).map(input => controllerInputLabel(input,'xbox',split,device)).join(' + ')}</kbd>
           </div>
           <div className={styles.ruleTarget}>
             <strong translate="no">{profiles.options.find(entry => entry.value === rule.target)?.label ?? rule.target}</strong>

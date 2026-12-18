@@ -63,8 +63,8 @@ export function DeviceCheck({status,device}:{status?:Status;device:Device}){
         <span>扳机最大行程　{result.triggers.map(percentage).join(' / ')}</span>
       </div>
       {device.gyro&&<p>静止窗口三轴合成噪声　{error||result.noise===undefined?'—':result.noise.toFixed(3)+' °/s'}　·　{result.hz.toFixed(0)} Hz</p>}
-      <p>已记录按键　{result.buttons.map(b=>controllerInputLabel(b,layout)).join(' · ')||'—'}</p>
-      {!!pending.length&&<p>尚未记录　{pending.map(b=>controllerInputLabel(b,layout)).join(' · ')}</p>}
+      <p>已记录按键　{result.buttons.map(b=>controllerInputLabel(b,layout,false,device)).join(' · ')||'—'}</p>
+      {!!pending.length&&<p>尚未记录　{pending.map(b=>controllerInputLabel(b,layout,false,device)).join(' · ')}</p>}
     </div>}
   </section>;
 }

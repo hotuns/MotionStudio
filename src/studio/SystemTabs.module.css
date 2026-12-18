@@ -47,4 +47,4 @@
   box-shadow:var(--panel-shadow);
 }
 
-:global(#system-panel):has([data-dualsense-center]) { max-width:var(--page-max-width); margin-inline:auto; }
+:global(#system-panel):has([data-dualsense-center],[data-flydigi-center]) { max-width:var(--page-max-width); margin-inline:auto; }

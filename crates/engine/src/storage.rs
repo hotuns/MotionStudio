@@ -59,6 +59,8 @@ pub struct Settings {
     pub obsolete_gamepad_backend: Option<RetiredGamepadBackend>,
     pub mouse_display_sync: bool,
     pub io_rates: crate::timing::IoRates,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub flydigi_inputs: BTreeMap<String, crate::sdl::FlydigiInput>,
     pub auto_hide: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub hide_targets: BTreeMap<String, String>,
@@ -110,6 +112,7 @@ impl Default for Settings {
             obsolete_gamepad_backend: None,
             mouse_display_sync: false,
             io_rates: Default::default(),
+            flydigi_inputs: Default::default(),
             auto_hide: true,
             hide_targets: BTreeMap::new(),
             hide_interfaces: BTreeMap::new(),
@@ -542,6 +545,7 @@ impl Settings {
             anyhow::ensure!(!conflict, "快捷键已被占用");
         }
         self.io_rates.validate()?;
+        anyhow::ensure!(self.flydigi_inputs.len()<=128 && self.flydigi_inputs.keys().all(|k| !k.is_empty() && k.len()<2048), "Invalid Flydigi input preferences");
         self.validate_games()?;
         self.game_detection.validate(&self.games)?;
         self.controller_overlay.validate()?;

@@ -577,9 +577,9 @@ impl Capture {
     pub fn power(&self) -> Option<motion_core::sdl::PowerInfo> {
         self.shared.power.lock().ok()?.clone()
     }
-    pub fn select(&self, id: u32, gyro: bool, sensors: bool) -> Result<Device> {
+    pub fn select(&self, id: u32, path:String, gyro: bool, sensors: bool, mode:motion_core::sdl::FlydigiInput) -> Result<(Device, Option<Vec<u8>>)> {
         self.call(move |worker| {
-            let device = worker.sdl.select(id, gyro, sensors)?;
+            let device = worker.sdl.select_input(id, Some(&path), gyro, sensors, mode)?;
             worker.indicators = Default::default();
             worker.shared.light_error.store(false, Ordering::Release);
             worker.shared.feedback.lock().unwrap().indicators = None;
@@ -590,7 +590,7 @@ impl Capture {
             *worker.shared.power.lock().unwrap() = None;
             worker.xinput = super::native_xinput::XInput::select(&device);
             worker.shared.connected.store(true, Ordering::Release);
-            Ok(device)
+            Ok((device, worker.sdl.native_uid()))
         })
     }
 

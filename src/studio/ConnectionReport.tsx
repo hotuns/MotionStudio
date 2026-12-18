@@ -38,6 +38,7 @@ export function connectionReport({snapshot,device,status,components,checking,hid
   const canAuthorize=!!(online&&driver==='running'&&policy&&!policy.inverse&&policy.engineAllowed===false&&!visibility?.error);
   const possibleBlock=canAuthorize&&policy?.cloakEnabled&&policy.hiddenCount>0;
   const failed=pads.filter(d=>d.open_error).length;
+  const native=live?.device?.apex_input?.native;
   const current=selected&&pads.find(p=>p.id===selected.id&&p.path===selected.path);
   const verdict=t(!online?'引擎离线':status?.state==='waiting'?'等待重连':snapshot?.devices_ready===false?'正在检测手柄…':
     current?.open_error?'读取失败':current?.path?'手柄已连接 · 接口可读取':
@@ -55,7 +56,7 @@ export function connectionReport({snapshot,device,status,components,checking,hid
     !readable.length&&inputs.length?'仅检测到原始接口，请检查手柄模式和 Windows 游戏控制器。':
     !readable.length?'未发现手柄，请检查数据线、接收器或蓝牙配对，然后重新检测。':
     !current?.path?'请选择要使用的手柄，或查看其他连接方式。':
-    !current.gyro?'已识别手柄。需要体感时，请核对该型号的连接模式。':'当前连接模式支持体感。';
+    !native&&!current.gyro?'已识别手柄。需要体感时，请核对该型号的连接模式。':'当前连接模式支持体感。';
   const rows=[
     [t('MS 引擎'),t(online?'引擎已连接':'引擎离线')],
     [t('手柄接口'),t('可用 {0} · 读取失败 {1}').replace('{0}',String(readable.length)).replace('{1}',String(failed))],
@@ -65,7 +66,9 @@ export function connectionReport({snapshot,device,status,components,checking,hid
     [t('MS 引擎白名单'),access],
     [t('隐藏列表'),policy?t('{0} 项').replace('{0}',String(policy.hiddenCount)):unavailable],
     ['VID / PID',selected?hex(selected.vendor)+' / '+hex(selected.product):'—'],
-    [t('体感'),selected?t(selected.gyro?'体感可用':'当前模式未检测到体感'):'—'],
+    ...(selected?.apex_input?[[t('输入方式'),native?t('飞智原生输入'):live?t('SDL 兼容输入'):t('等待输入验证')]]:[]),
+    ...(native?[[t('型号编号'),String(native.model)],[t('固件版本'),'0x'+hex(native.firmware)]]:[]),
+    [t('体感'),selected?t(native||selected.gyro?'体感可用':'当前模式未检测到体感'):'—'],
   ];
   const name=selected?.name||t('未选择手柄');
   const tip=t(checking?'正在检测…':advice);

@@ -10,6 +10,7 @@ import s from './SettingsPage.module.css';
 type Modules={
   training:typeof import('./Training').Training;
   filters:typeof import('./FilterLab').FilterLab;
+  flydigi:typeof import('./FlydigiCenter').FlydigiCenter;
   dualsense:typeof import('./DualSenseCenter').DualSenseCenter;
   overlay:typeof import('./OverlayPlugin').OverlayPlugin;
   lab:typeof import('./ControllerLab').ControllerLab;
@@ -67,6 +68,10 @@ export function PluginRuntime<T extends PluginId>({id,hash,surface,manage,childr
       if(import.meta.env.DEV && id==='dualsense'){
         void import('./DualSenseCenter').then(({DualSenseCenter})=>{
           if(!disposed)set({component:DualSenseCenter as Modules[T]});
+        },()=>{if(!disposed)set(null);});
+      }else if(import.meta.env.DEV && id==='flydigi'){
+        void import('./FlydigiCenter').then(({FlydigiCenter})=>{
+          if(!disposed)set({component:FlydigiCenter as Modules[T]});
         },()=>{if(!disposed)set(null);});
       }else set(verified);
     },()=>set(null));

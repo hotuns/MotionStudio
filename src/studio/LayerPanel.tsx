@@ -6,7 +6,7 @@ import {triggerNames} from './BindingFields';
 import {t, useLanguage} from '../i18n';
 import {PadInputCaptureContext, PadInputPicker} from './PadInputPicker';
 import {padChoices} from './binding-choices';
-import {controllerInputLabel, type ControllerLayout} from './controller-layout';
+import {controllerInputLabel, type ControllerLayout, type ControllerIdentity} from './controller-layout';
 import {useControllerLayout} from './ControllerLayoutPicker';
 import {changeRows, LayerChanges, type PatchLayer} from './LayerChanges';
 import styles from './LayerToolbar.module.css';
@@ -21,11 +21,11 @@ export function hasLegacyLayerConfig(layer: ProfileLayer): boolean {
   );
 }
 
-export function simpleTriggerLabel(layer: ProfileLayer, layout: ControllerLayout, split: boolean): string {
+export function simpleTriggerLabel(layer: ProfileLayer, layout: ControllerLayout, split: boolean, device?: ControllerIdentity|null): string {
   const raw = layer.input.trim();
   if (!raw) return '';
   if (hasLegacyLayerConfig(layer)) return t('旧版条件（需重设）');
-  return controllerInputLabel(raw, layout, split);
+  return controllerInputLabel(raw, layout, split, device);
 }
 
 type LayerMode = 'action' | 'hold' | 'toggle';
@@ -45,15 +45,16 @@ export function LayerPanel({profile, selected, onSelect, onBind, onUpdate, block
   const index = layers.findIndex(layer => layer.id === selected);
   const layer = layers[index];
   const [deleteId, setDeleteId] = useState<string | null>(null);
-  const split = (status?.device?.touchpads ?? 0) >= 2;
-  const layout = useControllerLayout(status?.device);
-  const language = useLanguage();
   const capture = useContext(PadInputCaptureContext);
+  const device = capture?.device ?? status?.device;
+  const split = capture?.split ?? ((status?.device?.touchpads ?? 0) >= 2);
+  const layout = useControllerLayout(device);
+  const language = useLanguage();
   const recording = !!capture?.recording;
 
   const inputLabel = useMemo(
-    () => (value: string) => chordParts(value).map(k => controllerInputLabel(k, layout, split)).join(' + '),
-    [layout, split, language],
+    () => (value: string) => chordParts(value).map(k => controllerInputLabel(k, layout, split, device)).join(' + '),
+    [layout, split, language, device],
   );
   const changes = useMemo(() => profile.layers?.map(item => changeRows(profile, item, inputLabel)) ?? [], [profile, inputLabel]);
 
@@ -145,7 +146,7 @@ export function LayerPanel({profile, selected, onSelect, onBind, onUpdate, block
               ) : item.input.trim() ? (
                 <small>
                   {item.activation_mode === 'toggle' ? '按一下切换' : '按住启用'} ·{' '}
-                  <span translate="no">{simpleTriggerLabel(item, layout, split)}</span>
+                  <span translate="no">{simpleTriggerLabel(item, layout, split, device)}</span>
                 </small>
               ) : itemSources.length ? (
                 <small>

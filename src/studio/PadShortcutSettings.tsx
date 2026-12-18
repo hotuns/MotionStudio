@@ -1,12 +1,12 @@
 import {SegmentedControl} from './SegmentedControl';
-import {useEffect, useRef, useState} from 'react';
+import {useContext, useEffect, useRef, useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {t} from '../i18n';
 import {outerRingNeutral, padInputNeutral, padBindingCandidates} from '../pad-capture';
 import {chordParts, inputs, type Status} from '../types';
 import {InputChordFields, inputConflict} from './BindingFields';
-import {padInputLabel} from './binding-choices';
-import {PadInputRow} from './PadInputPicker';
+import {controllerInputLabel} from './controller-layout';
+import {PadInputCaptureContext,PadInputRow} from './PadInputPicker';
 import styles from './CursorSwitchPanel.module.css';
 
 const modes = [['controls', '按键与方向'], ['regions', '摇杆内外圈'], ['inner', '四向内圈'], ['outer', '四向外圈']] as const;
@@ -51,8 +51,10 @@ export function PadShortcutSettings({input, status, busy, onChange, onPrepare, o
   const deviceId = useRef<number>();
   const latest = useRef({onCapture, onRecordingChange});
   latest.current = {onCapture, onRecordingChange};
-  const split = (status?.device?.touchpads ?? 0) >= 2;
-  const label = (parts: string[]) => parts.map(part => t(padInputLabel(part, split))).join(' + ');
+  const picker = useContext(PadInputCaptureContext);
+  const device = picker?.device ?? status?.device;
+  const split = picker?.split ?? ((status?.device?.touchpads ?? 0) >= 2);
+  const label = (parts: string[]) => parts.map(part => controllerInputLabel(part,'xbox',split,device)).join(' + ');
 
   const release = () => {
     if (!lease.current) return;

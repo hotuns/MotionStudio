@@ -1,5 +1,35 @@
-.panel { padding: 18px; background-color: #101922; color: #e4edf5; border-radius: 14px; }
-h2 { font-size: 19px; }
-canvas { width: 100%; max-width: 600px; }
-#value { color: #66e3bc; font-size: 16px; }
-button { padding: 8px 16px; color: #e4edf5; background-color: #234063; border-radius: 8px; }
+.panel {
+  padding: 20px;
+  background-color: #141920;
+  color: #eef3f8;
+  border: 1px solid #283342;
+  border-radius: 12px;
+}
+h2 {
+  margin: 0 0 12px;
+  font-size: 16px;
+  font-weight: 600;
+}
+canvas {
+  display: block;
+  width: 100%;
+  max-width: 600px;
+  background-color: #0d1218;
+  border: 1px solid #222d3a;
+  border-radius: 8px;
+}
+#value {
+  margin: 12px 0;
+  color: #5ee6be;
+  font-size: 14px;
+  font-weight: 600;
+}
+button {
+  padding: 7px 14px;
+  color: #eef3f8;
+  background-color: #1f2b38;
+  border: 1px solid #35475c;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+}

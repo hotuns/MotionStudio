@@ -5,8 +5,6 @@ import {StickPrecision} from './StickPrecision';
 import {SignalMonitor} from './SignalMonitor';
 import {useDeviceStatus} from './use-device-status';
 import {StudioIcon} from './StudioIcon';
-import s from './Lab.module.css';
-import panel from './DevicePage.module.css';
 import styles from './ControllerLab.module.css';
 
 type Props={
@@ -30,34 +28,41 @@ export function ControllerLab({snapshot,device,active,busy,canObserve,onObserve,
   const [tool,select]=useState<typeof tools[number]['id']>('check');
   const {latest,status,restartCount,mapping,stopLabel}=useDeviceStatus(snapshot,device);
   const observing=active&&status?.state==='observing';
+  const live=observing||!!status?.emitting;
   const state=latest?.state==='waiting'?'等待连接':status?.emitting?'映射中':observing?'观察中':'未开始观察';
-  return <div className={s.page}>
-    <section className={panel.connection}>
+  return <div className={styles.shell}>
+    <section className={styles.hero}>
       <header className={styles.header}>
-        <div>
+        <div className={styles.titleGroup}>
           <h2>手柄实验室</h2>
-          {device?<p><span translate="no">{device.name}</span> · {state}</p>:<p>请先在设备输入中选择手柄。</p>}
+          <p className={styles.subtitle}>
+            {device?<><span translate="no">{device.name}</span><span className={styles.statusBadge} data-live={live}>{state}</span></>:'请先在设备输入中选择手柄。'}
+          </p>
         </div>
-        <div className={s.row}>
+        <div className={styles.actions}>
           <button type="button" className="secondary-btn" onClick={onDevices}>设备输入</button>
           {active?<button type="button" className={mapping?'danger-btn':'secondary-btn'} disabled={busy} onClick={onStop}>{stopLabel}</button>
             :device&&<button type="button" className="primary-btn" disabled={busy||!canObserve} onClick={onObserve}>开始观察输入</button>}
         </div>
       </header>
-      {(latest?.state==='faulted'||latest?.state==='waiting')&&latest.message&&<p role="status">{latest.message}</p>}
+      {(latest?.state==='faulted'||latest?.state==='waiting')&&latest.message&&<p role="status" className={styles.alert}>{latest.message}</p>}
+      <div className={styles.tools} role="group" aria-label="诊断工具">
+        {tools.map(item=><button type="button" key={item.id} aria-pressed={tool===item.id} onClick={()=>select(item.id)}>
+          <StudioIcon name={item.icon} size={17}/>{item.label}
+        </button>)}
+      </div>
     </section>
-    <div className={styles.tools} role="group" aria-label="诊断工具">
-      {tools.map(item=><button type="button" key={item.id} aria-pressed={tool===item.id} onClick={()=>select(item.id)}>
-        <StudioIcon name={item.icon} size={18}/>{item.label}
-      </button>)}
-    </div>
-    {device&&<div key={device.path+':'+restartCount}>
+    {device?<div className={styles.workspace} key={device.path+':'+restartCount}>
       {tool==='check'&&<DeviceCheck device={device} status={status}/>}
       {tool==='stick'&&<StickPrecision status={status} busy={busy}/>}
-      {tool==='gyro'&&!device.gyro&&<p role="status" className={s.panel}>当前手柄接口没有陀螺仪，可在设备输入中切换接口。</p>}
-      {(tool==='feedback'||(tool==='gyro'&&device.gyro))&&<section key={tool} className={s.panel}>
+      {tool==='gyro'&&!device.gyro&&<p role="status" className={styles.card}>当前手柄接口没有陀螺仪，可在设备输入中切换接口。</p>}
+      {(tool==='feedback'||(tool==='gyro'&&device.gyro))&&<section key={tool} className={styles.card}>
         <SignalMonitor gyro={tool==='gyro'} status={status}/>
       </section>}
+    </div>:<div className={styles.empty}>
+      <StudioIcon name="controllerStatus" size={28}/>
+      <p>请先在设备输入中选择手柄。</p>
+      <button type="button" className="primary-btn" onClick={onDevices}>设备输入</button>
     </div>}
   </div>;
 }

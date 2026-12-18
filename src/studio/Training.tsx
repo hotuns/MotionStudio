@@ -4,13 +4,13 @@ import {t} from '../i18n';
 import {setSmoothingPreset,smoothingPreset,smoothingPresets} from '../motion-presets';
 import {readPersonal} from '../personal-store';
 import {ScoreHud,ScoreSummary,label} from './TrainingScore';
-import scoreStyles from './TrainingScore.module.css';
 import {PracticeReplay} from './PracticeReplay';
 import {PracticeReport,rankTrials,saveResult,type Result} from './PracticeReport';
 import {room} from './practice-room';
 import type {Entry,Gyro,Profile,Status} from '../types';
 import {createRange,modes,emptyScore,trackingMode,type Mode,type View} from './range';
 import s from './Lab.module.css';
+import tr from './Training.module.css';
 
 const sources={mouse:'鼠标',stick:'右摇杆',profile:'当前完整配置'} as const;
 const inputs={mixed:'右摇杆 + 体感',right:'仅右摇杆',gyro:'仅体感'} as const;
@@ -191,51 +191,66 @@ export function Training({status,ready,busy,draft,saved,change,observe,stop}:Pro
   const tracking=trackingMode(mode);
   const complete=score.finished&&!running&&recent[0];
   const canStart=!disabled&&mode!=='free'&&!error&&(!observing||live);
-  return <section className={s.page}>
-    <header><div><h2>体感训练场</h2>
-      <p>{output==='profile'?'按配置处理启停、动作、配置层和快速转向，输出仅用于预览。':'选择输入和输出方式。视角只在训练场内移动，不向桌面或游戏发送输入。'}</p></div>
-    </header>
-    {status?.emitting?<div className={s.row}><p>游戏映射仍在输出，请先停止再练习。</p>
-      <button className="primary-btn" onClick={stop}>停止映射</button></div>:<>
-      <div className={s.row}>
-        {Object.entries(modes).map(([key,name])=><button className="secondary-btn" disabled={locked} key={key} aria-pressed={key===mode}
-          onClick={()=>{setMode(key as Mode);scene.current?.reset(key as Mode)}}>{t(name)}</button>)}
-        {!running&&<button className="ghost-btn" onClick={()=>scene.current?.reset(mode)}>重新开始</button>}
+  return <section className={tr.shell}>
+    <div className={tr.topCard}>
+      <header className={tr.hero}>
+        <div className={tr.heroTitle}>
+          <h2>体感训练场</h2>
+          <p>{output==='profile'?'按配置处理启停、动作、配置层和快速转向，输出仅用于预览。':'选择输入和输出方式。视角只在训练场内移动，不向桌面或游戏发送输入。'}</p>
+        </div>
+        {!status?.emitting&&<div className={tr.modeBar} role="group" aria-label="练习模式">
+          {Object.entries(modes).map(([key,name])=><button className="secondary-btn" disabled={locked} key={key} aria-pressed={key===mode}
+            onClick={()=>{setMode(key as Mode);scene.current?.reset(key as Mode)}}>{t(name)}</button>)}
+          {!running&&<button className="ghost-btn" onClick={()=>scene.current?.reset(mode)}>重新开始</button>}
+        </div>}
+      </header>
+      {status?.emitting&&<div className={tr.banner}>
+        <span>游戏映射仍在输出，请先停止再练习。</span>
+        <button className="primary-btn" onClick={stop}>停止映射</button>
+      </div>}
+      {error&&<div role="alert" className={tr.banner+' '+tr.bannerError}>
+        <span>{error}</span>
+        <button className="secondary-btn" onClick={()=>setRetry(n=>n+1)}>重试</button>
+      </div>}
+      <div className={tr.toolbar}>
+        <div className={tr.toolbarGroup}>
+          <label className={s.routing}>输入
+            <select aria-label={t('输入方式')} value={full?'profile':input} disabled={locked||full||hasGyro===false}
+              onChange={e=>{chooseInput(e.target.value as PracticeInput);scene.current?.reset(mode)}}>
+              {full?<option value="profile">跟随配置</option>:Object.entries(inputs).map(([key,name])=>
+                <option key={key} value={key}>{t(name)}</option>)}
+            </select>
+          </label>
+          <label className={s.routing}>输出
+            <select aria-label={t('输出方式')} value={output} disabled={locked} onChange={e=>{setOutput(e.target.value as Source);scene.current?.reset(mode)}}>
+              {Object.entries(sources).map(([key,name])=><option key={key} value={key}>{t(name)}</option>)}
+            </select>
+          </label>
+          {layers&&<strong className={tr.layerChip} translate="no">{layers}</strong>}
+        </div>
+        <div className={tr.toolbarGroup}>
+          {running?<button className="secondary-btn" onClick={cancel}>结束本轮</button>:<>
+            {mode!=='free'&&<>
+              <select className={s.routing} aria-label={label('训练时长')} disabled={disabled} value={seconds}
+                onChange={event=>{setSeconds(Number(event.target.value));scene.current?.reset(mode)}}>
+                <option value={20}>20 s</option><option value={60}>60 s</option>
+              </select>
+              <button className="primary-btn" disabled={!canStart} onClick={timed}>{label('开始计分')}</button>
+            </>}
+            {hasGyro&&<button className="secondary-btn" disabled={disabled||!live} onClick={guide}>灵敏度盲测 · 3 × 15 s</button>}
+          </>}
+        </div>
       </div>
-      {error&&<div role="alert">{error} <button onClick={()=>setRetry(n=>n+1)}>重试</button></div>}
-    </>}
-    <div className={s.row}>
-      <label className={s.routing}>输入
-        <select aria-label={t('输入方式')} value={full?'profile':input} disabled={locked||full||hasGyro===false}
-          onChange={e=>{chooseInput(e.target.value as PracticeInput);scene.current?.reset(mode)}}>
-          {full?<option value="profile">跟随配置</option>:Object.entries(inputs).map(([key,name])=>
-            <option key={key} value={key}>{t(name)}</option>)}
-        </select>
-      </label>
-      <label className={s.routing}>输出
-        <select aria-label={t('输出方式')} value={output} disabled={locked} onChange={e=>{setOutput(e.target.value as Source);scene.current?.reset(mode)}}>
-          {Object.entries(sources).map(([key,name])=><option key={key} value={key}>{t(name)}</option>)}
-        </select>
-      </label>
-      {layers&&<strong translate="no">{layers}</strong>}
-      {running?<button className="secondary-btn" onClick={cancel}>结束本轮</button>:<>
-        {mode!=='free'&&<>
-          <select aria-label={label('训练时长')} disabled={disabled} value={seconds}
-            onChange={event=>{setSeconds(Number(event.target.value));scene.current?.reset(mode)}}>
-            <option value={20}>20 s</option><option value={60}>60 s</option>
-          </select>
-          <button className="primary-btn" disabled={!canStart} onClick={timed}>{label('开始计分')}</button>
-        </>}
-        {hasGyro&&<button className="secondary-btn" disabled={disabled||!live} onClick={guide}>灵敏度盲测 · 3 × 15 s</button>}
-      </>}
-      {message&&<span role="status">{message}</span>}
-      {best&&!trial&&<><span>推荐灵敏度　{best.sensitivity.toFixed(2)}×</span>
-        <button disabled={locked} className="secondary-btn" onClick={()=>{tweak(g=>g.sensitivity=best.sensitivity);setCompare(false);recommend(undefined)}}>复制到草稿</button></>}
+      {(message||(best&&!trial))&&<div className={tr.banner+' '+tr.bannerInfo}>
+        {message&&<span role="status">{message}</span>}
+        {best&&!trial&&<><span>推荐灵敏度　{best.sensitivity.toFixed(2)}×</span>
+          <button disabled={locked} className="secondary-btn" onClick={()=>{tweak(g=>g.sensitivity=best.sensitivity);setCompare(false);recommend(undefined)}}>复制到草稿</button></>}
+      </div>}
+      {mode!=='free'&&!running&&<p className={tr.ruleStrip}>{tracking
+        ?label('准星在目标内每秒得 500 至 1000 分，越靠近中心得分越高，无需按键。')
+        :label('命中得 100 分，连续命中每次多得 10 分，单次最高 200 分。失误扣 50 分并中断连击，总分最低为 0。')}</p>}
     </div>
-    {mode!=='free'&&!running&&<p className={scoreStyles.rule}>{tracking
-      ?label('准星在目标内每秒得 500 至 1000 分，越靠近中心得分越高，无需按键。')
-      :label('命中得 100 分，连续命中每次多得 10 分，单次最高 200 分。失误扣 50 分并中断连击，总分最低为 0。')}</p>}
-    <div className={s.arena}>
+    <div className={tr.arena}>
       <div className={s.stage}>
         <canvas key={restart} ref={backdrop} aria-hidden="true"/>
         <canvas ref={canvas} tabIndex={0} aria-label={t('体感训练场')}
@@ -270,32 +285,32 @@ export function Training({status,ready,busy,draft,saved,change,observe,stop}:Pro
           {tracking&&<span>{t('平均偏差')}　{score.error.toFixed(2)}°</span>}
         </div>}
       </div>
-      <fieldset className={s.panel} disabled={locked}>
-        {!observing&&<>
+      <fieldset className={tr.sidePanel} disabled={locked}>
+        {!observing&&<div className={tr.observeBox}>
           <p>{status?.state==='observing'?'请选择手柄接口，并关闭手柄界面操作。':'仅观察模式下可使用手柄练习。'}</p>
           <button className="primary-btn" disabled={status?.state!=='idle'} onClick={observe}>开始仅观察</button>
-        </>}
+        </div>}
         {trial?<><h3>灵敏度盲测</h3><p>三轮使用相同目标顺序。按 RT / R2 确认，尽快命中更多目标。</p></>:<>
         <h3>手感对比</h3>
-        <div className={s.row}>
+        <div className={tr.abRow}>
           <button className="secondary-btn" aria-pressed={compare} onClick={()=>setCompare(true)}>A 已保存</button>
           <button className="secondary-btn" aria-pressed={!compare} onClick={()=>setCompare(false)}>B 草稿</button>
         </div>
-        {useThumb&&output==='mouse'&&<label>摇杆指针速度　{profile.stick_mouse.speed} 点/秒
+        {useThumb&&output==='mouse'&&<label className={tr.sliderField}><span className={tr.sliderHead}><span>摇杆指针速度</span><b>{profile.stick_mouse.speed} 点/秒</b></span>
           <input type="range" min={1} max={Math.max(12000,profile.stick_mouse.speed)} step={1} disabled={compare} value={profile.stick_mouse.speed}
             onChange={e=>change({...draft.profile,stick_mouse:{...draft.profile.stick_mouse,speed:+e.target.value}})}/>
         </label>}
-        {output==='stick'&&<label>游戏满杆角速度　{preview.stick_full_scale_dps} °/s
+        {output==='stick'&&<label className={tr.sliderField}><span className={tr.sliderHead}><span>游戏满杆角速度</span><b>{preview.stick_full_scale_dps} °/s</b></span>
           <input type="range" min={30} max={1440} step={1} disabled={compare} value={preview.stick_full_scale_dps}
             onChange={e=>tweak(g=>g.stick_full_scale_dps=+e.target.value)}/>
         </label>}
-        {useGyro&&<><label>体感灵敏度　{preview.sensitivity.toFixed(2)}×
+        {useGyro&&<><label className={tr.sliderField}><span className={tr.sliderHead}><span>体感灵敏度</span><b>{preview.sensitivity.toFixed(2)}×</b></span>
           <input type="range" min=".05" max={Math.max(10,preview.sensitivity)} step=".05" disabled={compare} value={preview.sensitivity}
             onChange={e=>tweak(g=>g.sensitivity=+e.target.value)}/></label>
-        <label>纵向比例　{preview.vertical_ratio.toFixed(2)}×
+        <label className={tr.sliderField}><span className={tr.sliderHead}><span>纵向比例</span><b>{preview.vertical_ratio.toFixed(2)}×</b></span>
           <input type="range" min=".05" max={Math.max(2,preview.vertical_ratio)} step=".05" disabled={compare} value={preview.vertical_ratio}
             onChange={e=>tweak(g=>g.vertical_ratio=+e.target.value)}/></label>
-        <label>防抖预设
+        <label className={tr.sliderField}><span>防抖预设</span>
           <select disabled={compare} value={smoothingPreset(preview)??''} onChange={e=>tweak(g=>{
             const pointer=structuredClone(preview);
             setSmoothingPreset(pointer,+e.target.value);
@@ -306,17 +321,20 @@ export function Training({status,ready,busy,draft,saved,change,observe,stop}:Pro
           </select>
         </label></>}
         </>}
-        <label>水平视野　{fov}°
+        <div className={tr.divider}/>
+        <label className={tr.sliderField}><span className={tr.sliderHead}><span>水平视野</span><b>{fov}°</b></span>
           <input type="range" min="55" max="120" value={fov} onChange={e=>{setFov(+e.target.value);scene.current?.setFov(+e.target.value)}}/>
         </label>
-        <label>准星大小　{reticle.toFixed(1)}×
+        <label className={tr.sliderField}><span className={tr.sliderHead}><span>准星大小</span><b>{reticle.toFixed(1)}×</b></span>
           <input type="range" min=".5" max="2" step=".1" value={reticle} onChange={e=>{adjust(+e.target.value);scene.current?.setReticle(+e.target.value)}}/>
         </label>
       </fieldset>
     </div>
-    {!tracking&&mode!=='free'&&<p>用右摇杆或体感移动视角，按 RT / R2 确认。也可在场内拖动鼠标、按空格确认。</p>}
-    <p>调整写入基础层草稿。保存前可切换 A / B 对比手感。</p>
-    {hasGyro&&<p>盲测临时使用纯体感输入和鼠标输出，对比当前灵敏度的 75%、100%、125%。</p>}
+    <div className={tr.notesCard}>
+      {!tracking&&mode!=='free'&&<p>用右摇杆或体感移动视角，按 RT / R2 确认。也可在场内拖动鼠标、按空格确认。</p>}
+      <p>调整写入基础层草稿。保存前可切换 A / B 对比手感。</p>
+      {hasGyro&&<p>盲测临时使用纯体感输入和鼠标输出，对比当前灵敏度的 75%、100%、125%。</p>}
+    </div>
     {!running&&hasGyro&&<PracticeReplay token={input==='gyro'&&output==='mouse'&&!compare&&live?session:0} reference={saved.profile.gyro}
       active={recording} onActive={setRecording}/>}
     {!trial&&<PracticeReport recent={recent} history={history} profile={draft.id}/>}

@@ -6,13 +6,14 @@ import {modifierOutputs} from '../keyboard';
 import {listenForBindingInput} from '../output-capture';
 import {chordParts,outputLabel,type Action} from '../types';
 import {OutputChordFields,triggerNames} from './BindingFields';
-import {padInputLabel} from './binding-choices';
+import {controllerInputLabel,type ControllerIdentity} from './controller-layout';
 import {Dialog} from './Controls';
 import styles from './BatchBindings.module.css';
 
 export type BatchScope = {
   directory:string;
   stopFunction?:number;
+  controllerIds?:[number,number]|null;
   profileId: string;
   profileName: string;
   layerId: string;
@@ -122,8 +123,9 @@ function useCaptureLease(onError:(message:string)=>void) {
   return {phase,start,stop,isRecording:()=>!!lease.current && !lease.current.stopping};
 }
 
-export function BatchBindings({scope,progress,onProgress,busy=false,captureLease=false,split,floating=false,error,onOpenWindow,onClose,onKeep}: {
+export function BatchBindings({scope,device,progress,onProgress,busy=false,captureLease=false,split,floating=false,error,onOpenWindow,onClose,onKeep}: {
   scope: BatchScope;
+  device?: ControllerIdentity|null;
   progress: BatchProgress;
   onProgress: (progress:BatchProgress)=>void;
   busy?: boolean;
@@ -161,8 +163,10 @@ export function BatchBindings({scope,progress,onProgress,busy=false,captureLease
   const busyTransition = busy || phase==='starting' || phase==='stopping';
   const ready = !busyTransition && !waitingForRelease;
   const filled = values.slice(0,originalCount).filter(Boolean).length+progress.added.length;
+  const ids = scope.controllerIds;
+  const controller = device ?? (ids && {name:'',vendor:ids[0],product:ids[1]});
   const inputFor = (item:Action) => item.input
-    ? chordParts(item.input).map(part=>t(padInputLabel(part,split))).join(' + ')
+    ? chordParts(item.input).map(part=>controllerInputLabel(part,'xbox',split,controller)).join(' + ')
     : t('待绑定手柄');
   const triggerFor = (item:Action) => t(triggerNames[item.trigger??'down']);
   const callbacks = useRef({onProgress,isRecording});

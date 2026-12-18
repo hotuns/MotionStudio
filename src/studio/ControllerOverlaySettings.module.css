@@ -1,10 +1,182 @@
-.controls { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; margin: 16px 0; }
-.controls label { margin: 0; }
-.controls select { min-height: 34px; }
-@media (max-width: 1000px) { .controls { grid-template-columns: repeat(2,minmax(0,1fr)); } }
-.choiceRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 10px; }
-.choiceRow > span { color: var(--text-mid); font-size: 13px; }
-.recording { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 6px 10px; margin: 15px 0; }
-.recording label { margin: 0; }
-.recording input { width: 100%; min-width: 0; min-height: 34px; padding: 7px 10px; border: 1px solid var(--panel-border); border-radius: var(--control-radius); background: var(--bg-1); color: var(--text-strong); font: 13px ui-monospace,Consolas,monospace; }
-.recording p { grid-column: 1 / -1; margin: 0; }
+.shell {
+  width: 100%;
+  max-width: var(--page-max-width);
+  margin: 0 auto;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--panel-radius);
+  background: var(--bg-2);
+  box-shadow: var(--panel-shadow);
+  color: var(--text-strong);
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+.section {
+  display: grid;
+  gap: 14px;
+  padding: 20px clamp(18px, 2.2vw, 26px);
+  min-width: 0;
+}
+
+.section + .section {
+  border-top: 1px solid var(--panel-border);
+}
+
+.hero {
+  padding: 18px clamp(18px, 2.2vw, 26px) 14px;
+  background: color-mix(in srgb, var(--bg-1) 48%, var(--bg-2));
+  border-bottom: 1px solid var(--panel-border);
+}
+
+.hero h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.hero p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+.choiceRow {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.choiceRow > span {
+  color: var(--text-mid);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.recording {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--section-radius);
+  background: var(--bg-1);
+}
+
+.recording label {
+  margin: 0;
+}
+
+.recording input {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-1);
+  border-radius: var(--control-radius);
+  background: var(--bg-input);
+  color: var(--text-strong);
+  font: 12px ui-monospace, Consolas, monospace;
+}
+
+.recording p {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12px;
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--section-radius);
+  background: var(--bg-1);
+}
+
+.controls label {
+  margin: 0;
+}
+
+.controls select {
+  min-height: 34px;
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-strong);
+  cursor: pointer;
+}
+
+.switchRow input[type='checkbox'] {
+  flex: none;
+  appearance: none;
+  width: 34px;
+  height: 19px;
+  margin: 0;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--text-muted) 38%, transparent);
+  border: 1px solid transparent;
+  display: grid;
+  align-items: center;
+  padding: 0 2px;
+  cursor: pointer;
+  transition: background-color 150ms;
+}
+
+.switchRow input[type='checkbox']::after {
+  content: '';
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: translate 155ms ease-out;
+}
+
+.switchRow input[type='checkbox']:checked {
+  background: var(--accent);
+}
+
+.switchRow input[type='checkbox']:checked::after {
+  translate: 15px 0;
+}
+
+.switchRow input[type='checkbox']:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+.footerNote {
+  margin: 0;
+  padding: 12px clamp(18px, 2.2vw, 26px);
+  border-top: 1px solid var(--panel-border);
+  background: color-mix(in srgb, var(--bg-1) 50%, var(--bg-2));
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+@container (max-width: 720px) {
+  .controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .choiceRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

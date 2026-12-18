@@ -42,9 +42,19 @@ pub enum Action {
     Remove,
     RemoveData,
 }
+const FLYDIGI_CENTER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/flydigi.msplugin"));
 const DEFAULT_CENTER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dualsense.msplugin"));
 
 pub fn provision_center(root: &Path) -> Result<()> {
+    // Upgrade existing bundled copies only. Never provision an optional plugin on first run.
+    if !FLYDIGI_CENTER.is_empty() {
+        let flydigi = Plugin::new(root, "flydigi")?;
+        if let (Ok(current), Some(next)) = (flydigi.installed(), BUNDLED.get("flydigi")) {
+            if !current.signed && current.meta.version < next.version {
+                flydigi.install(FLYDIGI_CENTER, None)?;
+            }
+        }
+    }
     if DEFAULT_CENTER.is_empty() { return Ok(()); }
     let plugin = Plugin::new(root, "dualsense")?;
     if plugin.file().with_extension("removed").try_exists()? { return Ok(()); }
@@ -252,8 +262,13 @@ fn apply(
                 && (action != Action::Local || bytes.is_some());
             match action {
                 Action::Restore => {
-                    ensure!(id == "dualsense" && !DEFAULT_CENTER.is_empty(), INVALID);
-                    plugin.install(DEFAULT_CENTER, None)?;
+                    let bundled = match id {
+                        "dualsense" => DEFAULT_CENTER,
+                        "flydigi" => FLYDIGI_CENTER,
+                        _ => anyhow::bail!(INVALID),
+                    };
+                    ensure!(!bundled.is_empty(), INVALID);
+                    plugin.install(bundled, None)?;
                 }
                 Action::Local => {
                     if let Some(data) = bytes {

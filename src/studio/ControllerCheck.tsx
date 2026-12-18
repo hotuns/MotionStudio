@@ -33,7 +33,7 @@ function Verify({status}:{status:Status}) {
   const [check,update]=useState(()=>checkInput(startCheck(status),status));
   useEffect(()=>{update(prev=>checkInput(prev,status));},[status]);
   const {button,extra,gyro,leftStick,rightStick,leftTrigger,rightTrigger,back}=check;
-  const name=(key:string)=>controllerInputLabel(key,detectedLayout(status.device));
+  const name=(key:string)=>controllerInputLabel(key,detectedLayout(status.device),false,status.device);
   const result=(ok:boolean,text:string)=><span data-seen={ok}>{ok&&<StudioIcon name="check" size={14}/>}{text}</span>;
   const prompt=back?.step==='neutral'?t('请先松开所有按键。')
     :back?.step==='ready'?t('单独按一下背键，再松开。')

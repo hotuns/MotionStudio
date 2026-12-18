@@ -663,10 +663,10 @@ pub struct Action {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum CueStrength { #[default] Off, Low, Medium, High }
+pub enum CueStrength { #[default] Off, Low, Medium, High, Coil(crate::haptics::flydigi::Cue) }
 impl CueStrength {
     pub fn off(&self) -> bool { *self == Self::Off }
-    pub fn level(self) -> f32 { match self { Self::Off=>0., Self::Low=>0.18, Self::Medium=>0.4, Self::High=>0.7 } }
+    pub fn level(self) -> f32 { match self { Self::Off=>0., Self::Low=>0.18, Self::Medium=>0.4, Self::High=>0.7, Self::Coil(c)=>c.level() } }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]

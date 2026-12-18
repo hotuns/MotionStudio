@@ -11,12 +11,6 @@ export function FeedbackSettings({center,canProbe,profileId,profile,device,statu
  const config=feedbackConfig(profile),runtime=status?.feedback;
  const native=profile.virtual_gamepad==='dualsense'&&!!(config.dualsense_bt_haptics||config.dualsense_triggers||config.dualsense_speaker);
  const set=<K extends keyof FeedbackConfig>(key:K,value:FeedbackConfig[K])=>update(p=>{const next={...feedbackConfig(p),[key]:value};
-  if(key==='audio_haptics_enabled'&&value){
-   next.rumble_enabled=true;
-   next.dualsense_triggers=false;
-   next.dualsense_speaker=false;
-   next.dualsense_bt_haptics=false;
-  }
   p.feedback=next;});
  const setNative=(enabled:boolean)=>update(p=>{
   const next=feedbackConfig(p);
@@ -24,7 +18,7 @@ export function FeedbackSettings({center,canProbe,profileId,profile,device,statu
   next.dualsense_triggers=enabled;
   next.dualsense_bt_haptics=enabled;
   next.rumble_enabled=false;
-  if(enabled)next.audio_haptics_enabled=false;
+  if(enabled){next.audio_haptics_enabled=false;delete next.flydigi;}
   p.feedback=next;
   for(const layer of p.layers??[]){
    const overrides=layer.settings.feedback;
@@ -33,7 +27,7 @@ export function FeedbackSettings({center,canProbe,profileId,profile,device,statu
     delete feedback.dualsense_speaker;
     delete feedback.dualsense_triggers;
     delete feedback.dualsense_bt_haptics;
-    if(enabled){delete feedback.rumble_enabled;delete feedback.audio_haptics_enabled;}
+    if(enabled){delete feedback.flydigi;delete feedback.rumble_enabled;delete feedback.audio_haptics_enabled;}
    }
   }
  });
@@ -54,23 +48,9 @@ export function FeedbackSettings({center,canProbe,profileId,profile,device,statu
    <Toggle label="回传游戏灯光" settingPath="feedback.lightbar_enabled" value={config.lightbar_enabled} onChange={v=>set('lightbar_enabled',v)}/>
    {center&&<p className={styles.hint}>游戏灯光需要虚拟 DualShock 4 或 DualSense 输出，并由游戏提供。</p>}
   </div>
-  {(!center||config.audio_haptics_enabled)&&profile.virtual_gamepad==='dualsense'&&<>
-   <Toggle label="APEX 6 Pro 音圈触觉（实验性）" settingPath="feedback.audio_haptics_enabled" disabled={layerMode} value={config.audio_haptics_enabled} onChange={v=>set('audio_haptics_enabled',v)}/>
-   {layerMode&&<p className={styles.hint}>音圈输出开关在基础层设置，配置层可以调整触觉强度。</p>}
-   <p className={styles.hint}>把游戏原生 DualSense 触觉震动转给飞智八爪鱼 6 Pro 握把（支持有线和无线接收器）。</p>
-   {config.audio_haptics_enabled && /APEX command 0xa1 timed out/i.test(runtime?.haptics?.error || (status?.state==='faulted' && status.message) || '') &&
-    <p role="alert">读取八爪鱼配置槽超时。请关闭飞智空间站网页并退出 xHaptics Engine，再启动映射。若仍超时，请退出 Motion Studio，将手柄关机再开机，然后只打开 Motion Studio 重试。</p>}
-   <p className={styles.hint}>请先在「输出与隐藏」安装虚拟输出驱动。游戏音频仍可输出到耳机或音箱。</p>
-   {config.audio_haptics_enabled&&<Range label="音圈触觉强度" settingPath="feedback.audio_haptics_gain" value={config.audio_haptics_gain} min={0} max={2} step={0.05} unit="×" onChange={v=>set('audio_haptics_gain',v)}/>}
-   {runtime?.haptics&&<div role="status">
-    <p>{runtime.haptics.error?'音圈输出异常':runtime.haptics.state==='streaming'?'音圈输出已建立':runtime.haptics.state==='starting'?'正在检查音圈接口':runtime.haptics.state==='paused'?'音圈输出已暂停':'音圈输出已停止'}</p>
-    {runtime.haptics.error&&<p>{runtime.haptics.error}</p>}
-    <p>接收音频帧：<span translate="no">{runtime.haptics.received_frames}</span> · 发送波形包：<span translate="no">{runtime.haptics.sent_packets}</span> · 缓冲：<span translate="no">{runtime.haptics.queued_ms} ms</span></p>
-   </div>}
-  </>}
   {showPreview&&<HapticLab center={center} key={profile.virtual_gamepad+'/'+native+'/'+config.audio_haptics_enabled}
     canProbe={canProbe} profileId={profileId} status={status} device={device} native={native}
-    apex={profile.virtual_gamepad==='dualsense'&&config.audio_haptics_enabled} rumble={!native&&config.rumble_enabled}
+    apex={profile.virtual_gamepad==='dualsense'&&config.audio_haptics_enabled&&(!config.flydigi||config.flydigi.model==='apex6')} rumble={!native&&config.rumble_enabled}
     value={config.haptic_tuning} onChange={v=>set('haptic_tuning',v)}/>}
   <div className={center?styles.feedbackStatus:styles.feedbackNotes}>
   {device&&<p className={styles.hint}>所选接口：{device.rumble?'支持震动':'未报告震动支持'} · {device.lightbar?'支持灯光':'未报告灯光支持'}</p>}

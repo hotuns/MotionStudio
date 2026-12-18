@@ -1,5 +1,22 @@
 use super::*;
 #[test]
+#[ignore = "requires the built flydigi preview"]
+fn flydigi_is_optional_and_uses_the_verified_catalog() {
+    let root = tempfile::tempdir().unwrap();
+    provision_center(root.path()).unwrap();
+    assert!(!enabled(root.path(), "flydigi"));
+    let plugin = Plugin::new(root.path(), "flydigi").unwrap();
+    assert!(plugin.install(DEFAULT_CENTER, None).is_err());
+    plugin.install(FLYDIGI_CENTER, None).unwrap();
+    plugin.change(Action::Pin).unwrap();
+    assert!(enabled(root.path(), "flydigi") && plugin.prefs().unwrap().pinned);
+    plugin.change(Action::Disable).unwrap();
+    assert!(!enabled(root.path(), "flydigi"));
+    plugin.change(Action::Remove).unwrap();
+    assert!(!plugin.file().exists());
+}
+
+#[test]
 fn traversal_and_unregistered_plugins_are_rejected() {
     for id in [
         "..",

@@ -812,7 +812,7 @@ mod tests {
             id: 1,
             name: "Test".into(),
             path: "test://calibration".into(),
-            gameinput_container: None,
+            gameinput_container: None, apex_input: None,
             vendor: 0,
             product: 0,
             origin: InputOrigin::Physical,

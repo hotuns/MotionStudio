@@ -1,0 +1,153 @@
+.device {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.device p {
+  margin: 4px 0 0;
+}
+
+.modelRow {
+  flex-basis: 100%;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--panel-border);
+}
+
+.model {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-mid);
+}
+
+.model select {
+  width: auto;
+  min-width: 150px;
+  max-width: 100%;
+}
+
+.settings {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.side {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--section-radius);
+  background: var(--bg-1);
+}
+
+.body {
+  border-top: 0;
+}
+
+.body :global(.studio-range-limits) {
+  display: none;
+}
+
+.testRow,
+.motors {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.testRow {
+  gap: 10px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 12px 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--section-radius);
+  background: var(--bg-1);
+}
+
+.testRow p {
+  font-weight: 450;
+  margin-inline-start: auto;
+  color: var(--accent);
+}
+
+.testRow .motors button {
+  padding: 5px 12px;
+  min-height: 29px;
+  font-size: 12px;
+  white-space: normal;
+}
+
+.motors button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-2));
+}
+
+.alert {
+  padding: 10px 14px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--section-radius);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+p.alert[role='alert'] {
+  color: var(--danger-text);
+}
+
+.notice {
+  padding: 10px 14px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--section-radius);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.telemetry {
+  display: grid;
+  gap: 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--section-radius);
+  background: var(--bg-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.telemetry p:first-child {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.footer {
+  padding-top: 14px;
+  border-top: 1px solid var(--panel-border);
+}
+
+@container (max-width: 620px) {
+  .motors {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex: 1 1 200px;
+  }
+  .model {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}

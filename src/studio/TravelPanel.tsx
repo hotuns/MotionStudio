@@ -17,8 +17,8 @@ function Meter({label,value,marks=[]}:{label:string;value?:number;marks?:number[
   </div>;
 }
 
-export function TravelPanel({profile,preview,side,select,labels,dirty,sony,onSample}:{
-  profile:Profile;preview:PreviewProps;side:Side;select:(side:Side)=>void;labels:Record<Side,string>;dirty:boolean;sony:boolean;onSample?:(left?:number,right?:number)=>void;
+export function TravelPanel({profile,preview,side,select,labels,dirty,sony,onSample,feedbackMarks}:{
+  feedbackMarks?:Partial<Record<Side,number[]>>;profile:Profile;preview:PreviewProps;side:Side;select:(side:Side)=>void;labels:Record<Side,string>;dirty:boolean;sony:boolean;onSample?:(left?:number,right?:number)=>void;
 }){
   const sample=useLiveDeviceStatus(preview.device,preview.status);
   const live=preview.device?sample:undefined;
@@ -30,7 +30,7 @@ export function TravelPanel({profile,preview,side,select,labels,dirty,sony,onSam
       const v=readSide(profile,s),raw=live?.axes[s==='left'?4:5];
       const actual=pad?pct(pad[keys(s).effect]/255):undefined;
       const predicted=raw==null?undefined:pct(estimate(raw,v));
-      const marks=[pct(v.min),pct(v.max)];
+      const marks=[pct(v.min),pct(v.max),...feedbackMarks?.[s]??[]];
       if(v.digital)marks.push(pct(v.min+v.point*(v.max-v.min)));
       if(sony&&v.effect.mode!=='game'&&v.effect.mode!=='off'){
         const z=zones(v);

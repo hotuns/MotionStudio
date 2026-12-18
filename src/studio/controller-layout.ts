@@ -1,9 +1,26 @@
+import type { Device, FlydigiInput } from '../types';
 import type { OverlayDevice } from '../controller-overlay';
 import { t } from '../i18n';
 import { padInputLabel } from './controller-catalog';
 
 export type ControllerLayout = 'xbox' | 'ps';
-export type ControllerIdentity = Pick<OverlayDevice, 'name' | 'vendor' | 'product'>;
+export type ControllerIdentity = Pick<OverlayDevice, 'name' | 'vendor' | 'product'> & {
+  buttons?: readonly string[];
+  inputPending?: boolean;
+  apex_input?: {native?: {compatible:boolean}|null; sdl_available?:boolean};
+};
+
+// Discovery only knows SDL capabilities. Preserve verified native keys for the
+// editor when observation stops, without modifying the runtime device snapshot.
+export function editorController(device:Device|null, mode:FlydigiInput, previous?:Device|null): (Device & ControllerIdentity)|null {
+  const apex = device?.apex_input;
+  if (!device || !apex || apex.native || mode==='sdl' || (mode==='auto' && apex.sdl_motion)) return device;
+  if (previous?.apex_input?.native && previous.id===device.id && previous.path===device.path &&
+      previous.vendor===device.vendor && previous.product===device.product) {
+    return {...device, buttons:previous.buttons, apex_input:{...apex,native:previous.apex_input.native}};
+  }
+  return {...device, inputPending:true};
+}
 
 export function controllerModel(device: ControllerIdentity) {
   const { vendor, product, name } = device;
@@ -25,7 +42,30 @@ export const dualShockLabels: Record<string, string> = {
   right_trigger: 'R2', left_stick_click: 'L3', right_stick_click: 'R3',
 };
 
-export function controllerInputLabel(input: string, layout: ControllerLayout, split = false) {
+export function hasApexKeys(device?:ControllerIdentity|null) {
+  // SDL advertises the APEX 6 family by USB identity. A native session can
+  // additionally verify the model. Never infer the layout from an Xbox name.
+  return device?.apex_input?.native?.compatible === false ||
+    (device?.vendor===0x37d7 && device.product===0x2502);
+}
+
+export function apexKeyName(input:string) {
+  switch(input){
+    case 'right_paddle1': return 'M1';
+    case 'left_paddle1': return 'M2';
+    case 'right_paddle2': return 'M3';
+    case 'left_paddle2': return 'M4';
+    case 'misc2': return 'LM';
+    case 'misc3': return 'RM';
+    case 'misc4': return t('底部左键');
+    case 'misc5': return t('底部右键');
+    default: return undefined;
+  }
+}
+
+export function controllerInputLabel(input: string, layout: ControllerLayout, split = false, device?:ControllerIdentity|null) {
+  const physical = hasApexKeys(device) && apexKeyName(input);
+  if (physical) return physical;
   const label = t(padInputLabel(input, split));
   if (layout === 'xbox') return label;
   if (input === 'back') return 'Share / Create';
@@ -35,7 +75,53 @@ export function controllerInputLabel(input: string, layout: ControllerLayout, sp
 
 export const extensionControls = ['left_paddle1', 'left_paddle2', 'right_paddle1', 'right_paddle2',
   'misc1', 'misc2', 'misc3', 'misc4', 'misc5', 'misc6'] as const;
-export const extensionLegends: Record<typeof extensionControls[number], string> = {
-  left_paddle1: 'L P1', left_paddle2: 'L P2', right_paddle1: 'R P1', right_paddle2: 'R P2',
-  misc1: 'M1', misc2: 'M2', misc3: 'M3', misc4: 'M4', misc5: 'M5', misc6: 'M6',
+type Extension = typeof extensionControls[number];
+export const extensionLegends: Record<Extension, string> = {
+  left_paddle1: 'LP1', left_paddle2: 'LP2', right_paddle1: 'RP1', right_paddle2: 'RP2',
+  misc1: 'EXT1', misc2: 'EXT2', misc3: 'EXT3', misc4: 'EXT4', misc5: 'EXT5', misc6: 'EXT6',
 };
+
+export function isExtension(input:string): input is Extension {
+  return Object.hasOwn(extensionLegends,input);
+}
+
+export function extensionLegend(input:Extension, device?:ControllerIdentity|null) {
+  return (hasApexKeys(device) && apexKeyName(input)) || extensionLegends[input];
+}
+
+export function unavailableExtension(input:string,device?:ControllerIdentity|null) {
+  if(!hasApexKeys(device)||!isExtension(input)||!device?.buttons||device.inputPending)return false;
+  // Discovery may list a native-only collection before the first EF report.
+  if(!device.apex_input?.native && device.apex_input?.sdl_available===false)return false;
+  return !device.buttons.includes(input);
+}
+
+export function extensionWarning(inputs:readonly string[],device?:ControllerIdentity|null) {
+  const missing=extensionControls.filter(key=>inputs.includes(key)&&unavailableExtension(key,device));
+  if(!missing.length)return '';
+  const names=missing.map(key=>controllerInputLabel(key,'xbox',false,device)).join(' / ');
+  const hint=!device?.apex_input?.native && device?.apex_input && missing.some(k=>k==='misc4'||k==='misc5')
+    ? t('可在「连接助手」尝试飞智原生输入。') : '';
+  return t('当前接口未上报 {0}，已保留绑定。').replace('{0}',names)+hint;
+}
+
+export function extensionInfo(input:Extension,device?:ControllerIdentity|null) {
+  const common=t(padInputLabel(input));
+  const physical=controllerInputLabel(input,'xbox',false,device);
+  const mode=device?.apex_input?.native?t('飞智原生输入'):
+    !device||device.inputPending||device.apex_input?.sdl_available===false?'':'SDL';
+  return [physical,physical!==common&&t('通用名称')+' · '+common,t('内部键值')+' · '+input,
+    mode&&t('输入方式')+' · '+mode,extensionWarning([input],device)].filter(Boolean).join('\n');
+}
+
+export function visibleExtensions(device:ControllerIdentity|null|undefined, used:(key:string)=>boolean){
+  if(!hasApexKeys(device))return extensionControls;
+  // Keep bindings from other controllers editable, even when this pad lacks their buttons.
+  return (['right_paddle1','left_paddle1','right_paddle2','left_paddle2','misc2','misc3','misc4','misc5','misc1','misc6'] as const)
+    .filter(key=>{
+      if(used(key))return true;
+      if(!apexKeyName(key))return false;
+      if(device?.buttons&&!device.inputPending)return device.buttons.includes(key);
+      return (key!=='misc4'&&key!=='misc5')||device?.apex_input?.native?.compatible===false;
+    });
+}

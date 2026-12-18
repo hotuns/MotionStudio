@@ -46,7 +46,7 @@ import { Dialog,gamepadNames } from './studio/Controls';
 import {isSensorOutput,sensorOutputLabel} from './sensor-passthrough';
 import {gamepadControlLabel,maxGamepadBindings,virtualGamepadControls} from './studio/GamepadBindingEditor';
 import {controllerConnectionHint,isHidMaestro,isInputDevice,setupControllers,suggestedDevicePath} from './controller-discovery';
-import {controllerModel} from './studio/controller-layout';
+import {controllerInputLabel,controllerModel,editorController} from './studio/controller-layout';
 import {ActionEditor} from './studio/ActionEditor';
 import {modifierOutputs} from './keyboard';
 import {listenForBindingInput} from './output-capture';
@@ -56,7 +56,7 @@ import {PadInputCaptureContext, type PadPickerRequest} from './studio/PadInputPi
 import {actionUsers,editingProfile,updateLayer,restoreLayerSetting} from './layers';
 import type {SettingRequest} from './studio/settings-catalog';
 import {useLanguage,setLanguage,getLanguage,t,type Language} from './i18n';
-import { chordParts,inputLabel,outputLabel,replaceKeyMouseOutput, type Action, type Entry, type Profile, type Settings, type Snapshot, type Workspace } from './types';
+import { chordParts,outputLabel,replaceKeyMouseOutput, type Action, type Entry, type Profile, type Settings, type Snapshot, type Workspace } from './types';
 import { outerRingNeutral, padBindingCandidates, padInputNeutral, heldPadInputs, recordedSticks, type GamepadBindingRecording } from './pad-capture';
 import dialogStyles from './studio/CreateProfileDialog.module.css';
 
@@ -325,8 +325,19 @@ export default function App() {
   const calibrating = status?.state === 'calibrating';
   const baseProfile = draft?.profile;
   const profile = useMemo(() => baseProfile && editingProfile(baseProfile, editingLayer), [baseProfile, editingLayer]);
-  const device = snapshot?.devices.find(entry => entry.path === devicePath) ??
+  const liveApex = status?.device?.path===devicePath && status.device.apex_input?.native ? status.device : null;
+  const device = liveApex ?? snapshot?.devices.find(entry => entry.path === devicePath) ??
     (status?.device?.path === devicePath ? status.device : null);
+  const apexMode=workspace?.settings.flydigi_inputs?.[devicePath.toLowerCase()]??'auto';
+  const lastNative = useRef<{key:string;device:NonNullable<typeof device>}>();
+  const connectionKey = JSON.stringify([snapshot?.restart_count, device?.path, device?.id, apexMode]);
+  const liveInput = status?.device?.path===devicePath && (active || status.ui_navigation) ? status.device : null;
+  const editorDevice = liveInput ?? editorController(device,apexMode,
+    lastNative.current?.key===connectionKey ? lastNative.current.device : null);
+  useLayoutEffect(()=>{
+    if(liveInput?.apex_input?.native) lastNative.current={key:connectionKey,device:liveInput};
+    else if(liveInput || !device?.apex_input || lastNative.current?.key!==connectionKey) lastNative.current=undefined;
+  },[connectionKey,liveInput,device?.apex_input]);
   const hiding=workspace&&controllerHiding(workspace.settings,devicePath);
   const setupDevices=setupControllers(snapshot?.devices);
   const setupPath=guideOpen ? guidePath||devicePath : devicePath;
@@ -829,6 +840,8 @@ export default function App() {
     }
     setPage(target);
   }, [cancelCapture, notify]);
+  const flydigiDevice=!!device?.gamepad&&(device.vendor===0x37d7||device.vendor===0x04b4&&device.product===0x2412)&&isInputDevice(device);
+  const openFlydigi=()=>navigate(pluginManager.items.some(i=>i.id==='flydigi'&&i.enabled)?'flydigi':'plugins');
   const sonyDevice=!!device?.gamepad&&device.vendor===0x054c&&[0x0ce6,0x0df2].includes(device.product)&&isInputDevice(device);
   const openCenter=(panel:CenterPanel,side?:'left'|'right')=>{
     if(!pluginManager.items.some(item=>item.id==='dualsense'&&item.enabled)){navigate('plugins');return;}
@@ -849,6 +862,18 @@ export default function App() {
     startupHandled.current=true;setGamepadPreference(false);localStorage.setItem('motion-studio-gamepad-ui','off');
     if(!status?.ui_navigation)return;
     void run(async()=>{await invoke('set_ui_navigation',{active:false,devicePath});setSnapshot(await invoke<Snapshot>('snapshot'));});
+  }
+  function changeApexInput(mode:import('./types').FlydigiInput){
+    if(!device?.apex_input||!canSelectDevice||status?.ui_navigation||busy||mode===apexMode)return;
+    void run(async()=>{
+      const flydigi_inputs={...workspace?.settings.flydigi_inputs};
+      const key=devicePath.toLowerCase();
+      if(mode==='auto')delete flydigi_inputs[key];else flydigi_inputs[key]=mode;
+      await changeSettings({flydigi_inputs});
+      if(canPauseObservation||status?.state==='faulted'||status?.state==='idle'){
+        await startMapping(false,false,{path:devicePath});
+      }
+    });
   }
   function selectDevice(path:string) {
     if(!canSelectDevice || path===devicePath)return;
@@ -1035,7 +1060,8 @@ export default function App() {
     }
     if (emit && hasUnboundActions(entry.profile)) throw new Error('请先给待绑定的动作设置手柄输入。');
     const configured = emit || switching ? entry.profile : saved?.profile ?? entry.profile;
-    if (emit && configured.gyro.enabled && !input.gyro) {
+    const mayProbe=input.apex_input && settingsBefore?.flydigi_inputs?.[path.toLowerCase()]!=='sdl';
+    if (emit && configured.gyro.enabled && !input.gyro && !mayProbe) {
       throw new Error('当前接口没有体感，请在「设备输入」选择支持体感的接口，或关闭配置的体感。');
     }
     if(emit&&native&&settingsBefore&&controllerHiding(settingsBefore,path).enabled){
@@ -1168,7 +1194,7 @@ export default function App() {
   function openBatchWindow(scope: BatchScope, progress: BatchProgress) {
     void run(async()=>{
       const id = await invoke<string>('open_binding_window',{
-        scope,progress,split:(device?.touchpads ?? 0)>=2,
+        scope:{...scope,controllerIds:device?[device.vendor,device.product]:null},progress,split:(device?.touchpads ?? 0)>=2,
         theme:document.documentElement.dataset.theme==='light'?'light':'dark',
       });
       setBindingWindowId(id);
@@ -1807,15 +1833,25 @@ export default function App() {
     pending ? '点击应用修改可切换当前配置。' : status?.message || '插上手柄就可以开始测试了。';
 
   const splitTouchpad = (device?.touchpads ?? 0) >= 2;
+  // Keep picker context stable across telemetry snapshots with identical capabilities.
+  const {name, vendor, product, buttons, apex_input} = editorDevice ?? {};
+  const inputPending = editorDevice && 'inputPending' in editorDevice && editorDevice.inputPending===true;
+  const buttonList = buttons?.join(',');
+  const compatible = apex_input?.native?.compatible;
+  const sdlAvailable = apex_input?.sdl_available;
+  const pickerDevice = useMemo(() => name == null || vendor == null || product == null ? null : ({
+    name, vendor, product, inputPending:!!inputPending, buttons: buttonList === '' ? [] : buttonList?.split(','),
+    apex_input: sdlAvailable == null ? undefined : {sdl_available:sdlAvailable, native:compatible == null ? null : {compatible}},
+  }), [name, vendor, product, buttonList, compatible, sdlAvailable, inputPending]);
   const captureLocked = locked || captureActive || measuring || !!batch || !!bindingWindowId;
   // A capture needs the latest device and engine state only when the user starts it.
   const beginCaptureRef = useRef(beginCapture);
   useLayoutEffect(() => { beginCaptureRef.current = beginCapture; });
   const padCapture = useMemo(() => ({
-    available: canRecordPad, locked: captureLocked, split: splitTouchpad, recording: controlRecording,
+    available: canRecordPad, locked: captureLocked, split: splitTouchpad, device: pickerDevice, recording: controlRecording,
     start: (request: PadPickerRequest) => beginCaptureRef.current({kind:'pad', index:null, wholeStick:false, ...request}),
     cancel: cancelControlCapture,
-  }), [canRecordPad, captureLocked, splitTouchpad, controlRecording, cancelControlCapture]);
+  }), [canRecordPad, captureLocked, splitTouchpad, pickerDevice, controlRecording, cancelControlCapture]);
   const patchEditingLayer = useCallback<PatchLayer>(apply => {
     if (locked || captureActive || measuringRef.current) return;
     setDraft(current => {
@@ -1954,6 +1990,9 @@ export default function App() {
       onSetting={target=>{
         if(locked||captureActive||measuringRef.current||!draft)return;
         if(target.section==='adaptive-triggers'){openCenter('triggers',target.path.endsWith('right_trigger')?'right':'left');return;}
+        if(target.path==='feedback.audio_haptics_enabled'||(target.path==='feedback.audio_haptics_gain'&&
+          (draft.profile.feedback?.audio_haptics_enabled||draft.profile.feedback?.flydigi?.model==='apex6'||flydigiDevice))){openFlydigi();return;}
+        if(target.path==='feedback.audio_haptics_gain'){openCenter('feedback');return;}
         if(target.path==='feedback.dualsense_bt_haptics'){openCenter('feedback');return;}
         if(!isSimpleGameTab(target.tab) || !isSimpleSettingSection(target.section)) {
           setUiModeState('pro');
@@ -2015,6 +2054,12 @@ export default function App() {
           onReset={()=>motionAction('reset_filters')} layer={draft.profile.layers?.find(l=>l.id===editingLayer)?.name}
           back={()=>navigate('games','motion')}/>:<p>请先选择配置</p>}
       </PluginRuntime>}
+      {page==='flydigi'&&plugin&&<PluginRuntime key={plugin.sha256} id="flydigi" hash={plugin.sha256} manage={()=>navigate('plugins')}>
+        {Center=>draft?<Center key={[draft.id,device?.path,device?.id,snapshot?.restart_count].join(':')} profileId={draft.id} profile={draft.profile} device={device}
+          status={snapshot?.engine_ready?status:undefined} update={update} layer={!!editingLayer} dirty={dirty} busy={locked||measuring||devicesOpen}
+          devices={()=>navigate('controllerStatus')} canObserve={canObserve} observe={()=>void run(()=>startMapping(false,false))}
+          save={()=>void run(async()=>{await saveDraft();})}/>:<p>请先选择配置</p>}
+      </PluginRuntime>}
       {page==='dualsense'&&plugin&&workspace&&<PluginRuntime key={plugin.sha256} id="dualsense" hash={plugin.sha256} manage={()=>navigate('plugins')}>
         {Center=><Center initial={centerTarget?.panel} key={centerTarget?.panel+':'+centerTarget?.side}
           editor={profile&&draft?{profile,profileId:draft.id,device,status,dirty,update,layerMode:!!editingLayer,canObserve,
@@ -2037,7 +2082,7 @@ export default function App() {
         observe={()=>void run(()=>startMapping(false,false))} stop={stop}/>:<p>请先选择配置</p>}</PluginRuntime>}
       {page === 'games' && workspace && (profile && draft
         ? <GameProfilesPage onDualSense={sonyDevice||profile.virtual_gamepad==='dualsense'?openCenter:undefined}
-            dirty={dirty} profileId={draft.id} key={draft.id} editingLayerKey={editingLayer} layerMode={!!editingLayer} tab={gameTab} profile={profile} baseProfile={draft.profile} device={device} status={status}
+            dirty={dirty} profileId={draft.id} key={draft.id} editingLayerKey={editingLayer} layerMode={!!editingLayer} tab={gameTab} profile={profile} baseProfile={draft.profile} device={editorDevice} status={status}
             layerBlocked={locked||!!capture&&!controlRecording||!!editor||!!batch||measuring}
             onSelectLayer={setEditingLayer}
             onUpdateBase={change=>setDraft(current=>{if(!current)return current;const entry=structuredClone(current);change(entry.profile);return entry;})}
@@ -2071,11 +2116,11 @@ export default function App() {
       {devicesOpen && <DeviceOverlay card={controllerCard} onClose={()=>setDevicesOpen(false)}>{close=><>
         {notice&&<div key={notice.id} className={notice.error?'studio-note studio-error':'studio-toast'} role={notice.error?'alert':'status'}>{notice.text}</div>}
         <Suspense fallback={<p className="studio-muted">正在载入设备状态…</p>}>
-        <DevicePage components={components} checking={checkingComponents} onAuthorize={()=>repairHidHide(true)}
+        <DevicePage apexMode={apexMode} onApexMode={changeApexInput} components={components} checking={checkingComponents} onAuthorize={()=>repairHidHide(true)}
           onRefresh={()=>{void refreshComponents().catch(()=>{});if(canScanDevices)void scanDevices().catch(error=>notify(String(error),true));}}
           hiding={hiding??undefined} onInterfaces={saveHideInterfaces} onHiding={setDeviceHiding} onAdvanced={openHideSettings}
           hideDriver={componentRestarts.includes('hidhide')?'restart_required':components?.hidhide.status}
-          hideBlocked={calibrationBlocked||(active&&!canPauseObservation)} close={close} onExport={()=>void run(exportDiagnostics)} center={sonyDevice?()=>openCenter('lights'):undefined} snapshot={snapshot} devicePath={devicePath} device={device} active={active} revealCalibration={revealDeviceCalibration}
+          hideBlocked={calibrationBlocked||(active&&!canPauseObservation)} close={close} onExport={()=>void run(exportDiagnostics)} flydigi={flydigiDevice?openFlydigi:undefined} center={sonyDevice?()=>openCenter('lights'):undefined} snapshot={snapshot} devicePath={devicePath} device={device} active={active} revealCalibration={revealDeviceCalibration}
         labEnabled={labEnabled} onLab={()=>navigate(labEnabled?'lab':'plugins')}
         busy={busy} canObserve={canObserve} canSelect={canSelectDevice} canScan={canScanDevices}
         onSelect={selectDevice} onObserve={() => void run(() => startMapping(false))} onOpen={openLocation}
@@ -2289,7 +2334,7 @@ export default function App() {
           </>}>
           <strong translate="no">{batch.profileName}</strong>
         </Dialog>
-      : <BatchBindings scope={batch} progress={batchProgress} onProgress={setBatchProgress} busy={locked}
+      : <BatchBindings device={device} scope={batch} progress={batchProgress} onProgress={setBatchProgress} busy={locked}
           captureLease={!!status?.binding_capture} split={(device?.touchpads ?? 0)>=2}
           error={dialogError} onOpenWindow={progress=>openBatchWindow(batch,progress)}
           onClose={progress=>{
@@ -2298,12 +2343,12 @@ export default function App() {
             closeBatch();
             if(progress.added.length||progress.values.some(Boolean))notify('重新打开同一配置的悬浮窗即可继续录入。');
           }} onKeep={keepBatch}/>)}
-    {editor && <ActionEditor device={device} key={editingLayer+':'+String(editor.index)} action={editor.action} previousPad={editor.previousPad} isNew={editor.index===null&&editor.previousPad===undefined} profile={profile} baseActions={draft?.profile.actions} index={editor.index} split={(device?.touchpads ?? 0)>=2}
+    {editor && <ActionEditor device={editorDevice} key={editingLayer+':'+String(editor.index)} action={editor.action} previousPad={editor.previousPad} isNew={editor.index===null&&editor.previousPad===undefined} profile={profile} baseActions={draft?.profile.actions} index={editor.index} split={(device?.touchpads ?? 0)>=2}
       stickRecording={gamepadRecording} canRecordStick={!!devicePath && !!snapshot?.engine_ready && !waiting && !measuring && !status?.binding_capture}
       onRecordStick={onGamepadInput=>beginCapture({kind:'pad',index:null,wholeStick:true,onGamepadInput})}
       onChange={updateEditor} onClose={closeEditor} onSubmit={finishEditing} onDelete={deleteEditing} error={dialogError} busy={busy}
       capture={actionRecording} onCapture={(kind,outerRing,replaceOutput)=>startCapture(kind,null,outerRing,replaceOutput)} onCancelCapture={cancelCapture} onAssignEscape={assignEscapeCapture}
-      layerName={draft?.profile.layers?.find(layer=>layer.id===editingLayer)?.name} navigation={navigationOn} gestureLabel={uiBindings.gesture.map(i=>inputLabel(buttonNames[i])).join(' + ')}/>}
+      layerName={draft?.profile.layers?.find(layer=>layer.id===editingLayer)?.name} navigation={navigationOn} gestureLabel={uiBindings.gesture.map(i=>controllerInputLabel(buttonNames[i],'xbox',splitTouchpad,editorDevice)).join(' + ')}/>}
     {deleting && <Dialog title="删除这份配置？" onClose={() => setDeleting(null)} error={dialogError} actions={<>
       <button type="button" className="secondary-btn" onClick={() => setDeleting(null)}>取消</button>
       <button type="button" className="danger-btn" disabled={busy} onClick={() => void run(async () => {

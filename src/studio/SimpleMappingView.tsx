@@ -16,7 +16,7 @@ import {actionTemplates} from './action-templates';
 import {triggerNames} from './BindingFields';
 import Controller, {pressedControllerButtons} from './Controller';
 import {ControllerLayoutPicker, useControllerLayout} from './ControllerLayoutPicker';
-import {controllerInputLabel, extensionControls, extensionLegends} from './controller-layout';
+import {controllerInputLabel, extensionControls, extensionLegend, extensionInfo, visibleExtensions} from './controller-layout';
 import {physicalControl, type OverviewEntry} from './controller-mapping-overview';
 import padLayout from '../virtual-gamepad-layout.json';
 import {
@@ -157,9 +157,9 @@ export function SimpleMappingView({
 
   const pressed = [...pressedControllerButtons(status)];
   const controlName = (control: string) =>
-    control === 'touchpad' ? t('触摸板') : controllerInputLabel(control, layout, split);
+    control === 'touchpad' ? t('触摸板') : controllerInputLabel(control, layout, split, device);
   const inputName = (input: string) =>
-    chordParts(input).map(part => controllerInputLabel(part, layout, split)).join(' + ');
+    chordParts(input).map(part => controllerInputLabel(part, layout, split, device)).join(' + ');
 
   function entrySummary(entry: OverviewEntry) {
     if (entry.kind === 'setting') {
@@ -278,7 +278,7 @@ export function SimpleMappingView({
       hints.set(item.control, item.name ? `${label} · ${item.name} (${item.output})` : `${label} · ${item.output}`);
     }
     return hints;
-  }, [customControls, layout, split]);
+  }, [customControls, layout, split, device]);
 
   const unassignedActions = useMemo(
     () =>
@@ -367,7 +367,7 @@ export function SimpleMappingView({
           {pressed.length > 0 && (
             <div className={styles.pressed}>
               {pressed.map(key => (
-                <kbd key={key}>{controllerInputLabel(key, layout, split)}</kbd>
+                <kbd key={key}>{controllerInputLabel(key, layout, split, device)}</kbd>
               ))}
             </div>
           )}
@@ -405,10 +405,10 @@ export function SimpleMappingView({
         <div className={styles.stageFoot}>
           {extensionsVisible ? (
             <div className={styles.extensionBar} role="group" aria-label="背键与扩展键">
-              {extensionControls.map(control => {
+              {visibleExtensions(device, control=>counts.has(control)||selected===control).map(control => {
                 const count = counts.get(control) ?? 0;
                 const active = !!status?.buttons[buttonNames.indexOf(control)];
-                const name = controlHints.get(control) ?? controllerInputLabel(control, layout, split);
+                const name = controlHints.get(control) ?? controllerInputLabel(control, layout, split, device);
                 return (
                   <button
                     key={control}
@@ -417,13 +417,13 @@ export function SimpleMappingView({
                     data-active={active}
                     aria-pressed={selected === control}
                     aria-label={name}
-                    title={name}
+                    title={extensionInfo(control,device)}
                     disabled={locked}
                     onMouseEnter={() => setHovered(control)}
                     onMouseLeave={() => setHovered(current => (current === control ? null : current))}
                     onClick={() => handleSelectControl(control)}
                   >
-                    <span>{extensionLegends[control]}</span>
+                    <span>{extensionLegend(control,device)}</span>
                     {count > 0 && <span className={styles.pillDot} aria-hidden="true" />}
                   </button>
                 );

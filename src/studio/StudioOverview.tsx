@@ -2,7 +2,8 @@ import {powerLabel} from './ControllerInfo';
 import { useRef, useState } from 'react';
 import {isSensorOutput,sensorOutputLabel} from '../sensor-passthrough';
 import {nativeSmoothing,usesJsmAim} from '../motion-presets';
-import { buttonNames, labels, type Device, type Profile, type Status } from '../types';
+import {controllerInputLabel} from './controller-layout';
+import { buttonNames, type Device, type Profile, type Status } from '../types';
 import Controller from './Controller';
 import { QuickStartGuide, type GuideStep } from './QuickStartGuide';
 import { StudioIcon, type StudioIconName } from './StudioIcon';
@@ -89,7 +90,7 @@ export function StudioOverview({ profile, device, status, deviceCount, guideStep
           <div className={styles.controllerStage}><Controller device={device} status={live} /></div>
           <div className={styles.pressedRow}>
             {pressed.length ? <>
-              {pressed.slice(0, 8).map(button => <span key={button}>{labels[button] ?? button}</span>)}
+              {pressed.slice(0, 8).map(button => <span key={button}>{controllerInputLabel(button,'xbox',(device?.touchpads??0)>=2,device)}</span>)}
               {pressed.length > 8 && <span>+{pressed.length - 8}</span>}
             </> : <p>{live ? '随便按几个键或推推摇杆，看看实时反馈。'
               : '去「设备输入」开启监测，就能看到实时按键反馈。'}</p>}

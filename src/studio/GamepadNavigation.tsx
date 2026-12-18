@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {buttonNames,inputLabel,type UiBindings,type NavCommand,type Status} from '../types';
+import {controllerInputLabel} from './controller-layout';
+import {buttonNames,type UiBindings,type NavCommand,type Status} from '../types';
 import {Dialog} from './Controls';
 import {OptionDialog} from './OptionPicker';
 import {useControllerLayout} from './ControllerLayoutPicker';
@@ -180,6 +181,7 @@ export function GamepadNavigation({bindings,active,status,foreground,blocked,onS
   const append=(text:string)=>setKeyboard(current=>{if(!current)return current;const value=current.value+text;return current.element.maxLength>=0&&value.length>current.element.maxLength?current:{...current,value};});
   const inDialog=!!dialogHint?.isConnected;
   const prompt=(key:string,label:string,face=false)=><span className={styles.prompt}><kbd data-face={face}>{key}</kbd>{label}</span>;
+  const inputLabel=(key:string)=>controllerInputLabel(key,'xbox',(status?.device?.touchpads??0)>=2,status?.device);
   const keyLabel=(i:number, fallback:string)=>bindings.buttons[i] === [0,1,2,3,4,6,9,10][i] ? fallback : inputLabel(buttonNames[bindings.buttons[i]]);
   const legend=<div className={styles.hint} aria-label="手柄操作提示">
     <strong className={styles.mode}><StudioIcon name="games" size={17}/>手柄模式</strong>

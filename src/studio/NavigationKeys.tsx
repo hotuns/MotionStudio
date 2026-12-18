@@ -2,7 +2,8 @@ import {useContext,useRef,useState,type ComponentPropsWithoutRef} from 'react';
 import {OptionDialog} from './OptionPicker';
 import {inputConflict} from './BindingFields';
 import {PadInputCaptureContext,PadInputList} from './PadInputPicker';
-import {buttonNames,inputLabel,type UiBindings} from '../types';
+import {controllerInputLabel} from './controller-layout';
+import {buttonNames,type UiBindings} from '../types';
 import {t} from '../i18n';
 
 export const defaultUiBindings:UiBindings = {buttons:[0,1,2,3,4,6,9,10,11,12,13,14],swap_sticks:false,gesture:[4,6],start_function:0,stop_function:12};
@@ -17,7 +18,8 @@ export function ShortcutRow({label,children,...button}:KeyRowProps) {
 export function MappingShortcuts({value,onChange,disabled}:{value:UiBindings;onChange:(next:UiBindings)=>void;disabled:boolean}) {
   type Choice = {label:string;value:number;options:string[];choose:(index:number)=>void};
   type PadKey = 'start_pad'|'stop_pad';
-  const recording = !!useContext(PadInputCaptureContext)?.recording;
+  const picker = useContext(PadInputCaptureContext);
+  const recording = !!picker?.recording;
   const [pending, setPending] = useState<Partial<Record<PadKey,string>>>({});
   const [choice,setChoice]=useState<Choice|null>(null);
   const opener=useRef<HTMLButtonElement|null>(null);
@@ -30,7 +32,7 @@ export function MappingShortcuts({value,onChange,disabled}:{value:UiBindings;onC
     return <ShortcutRow key={item.label} label={item.label} disabled={disabled} aria-haspopup="dialog"
       onClick={e=>{opener.current=e.currentTarget;setChoice(item);}}>{item.options[item.value]}</ShortcutRow>;
   }
-  const buttonLabel=(i:number)=>inputLabel(buttonNames[i]);
+  const buttonLabel=(i:number)=>controllerInputLabel(buttonNames[i],'xbox',picker?.split,picker?.device);
   function padRow(key:PadKey,label:string) {
     const pair = value[key];
     const first = pending[key];

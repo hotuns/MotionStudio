@@ -1,6 +1,6 @@
 {
   "training": {
-    "version": "1.1.0",
+    "version": "1.1.1",
     "api": 1,
     "minHost": "0.20.7",
     "maxHost": "1.0.0",
@@ -14,7 +14,7 @@
     }
   },
   "lab": {
-    "version": "1.0.0",
+    "version": "1.0.1",
     "api": 1,
     "minHost": "0.20.7",
     "maxHost": "1.0.0",
@@ -24,7 +24,7 @@
     "notes": "支持手柄体检、摇杆精度诊断、陀螺仪采样和震动反馈分析。"
   },
   "filters": {
-    "version": "1.0.0",
+    "version": "1.0.1",
     "api": 1,
     "minHost": "0.20.7",
     "maxHost": "1.0.0",
@@ -34,7 +34,7 @@
     "notes": "支持 Rhai 脚本编辑、模拟预览、滤波器库和 AI 开发提示词。"
   },
   "dualsense": {
-    "version": "1.0.1",
+    "version": "1.0.2",
     "api": 1,
     "minHost": "0.26.0",
     "maxHost": "1.0.0",
@@ -43,8 +43,18 @@
     "component": "DualSenseCenter",
     "notes": "为 DualSense 和 DualSense Edge 设置灯光、玩家指示灯、手柄音频和游戏反馈。"
   },
+  "flydigi": {
+    "version": "1.2.0",
+    "api": 1,
+    "minHost": "0.31.0",
+    "maxHost": "1.0.0",
+    "entry": "src/studio/FlydigiCenter.tsx",
+    "global": "MSFlydigi",
+    "component": "FlydigiCenter",
+    "notes": "支持八爪鱼 4、5 自适应扳机和八爪鱼 6 Pro 四音圈反馈。"
+  },
   "overlay": {
-    "version": "1.0.2",
+    "version": "1.0.3",
     "api": 1,
     "minHost": "0.20.7",
     "maxHost": "1.0.0",

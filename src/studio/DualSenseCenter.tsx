@@ -117,7 +117,7 @@ export function DualSenseCenter({status,value,busy,save,devices,triggers,childre
           <button type="button" className="primary-btn" disabled={busy||!dirty} onClick={()=>save(lights)}>保存灯光</button>
         </div>
       </div>
-      {status?.light_error&&<p role="alert">手柄灯光写入失败，请检查连接或恢复默认灯光。</p>}
+      {status?.light_error&&<p role="alert" className={s.alertBox}>手柄灯光写入失败，请检查连接或恢复默认灯光。</p>}
       <fieldset disabled={busy} className={s.fields}>
         <label>灯条模式<select value={lights.mode} onChange={e=>patch({mode:e.target.value as ControllerLights['mode']})}>
           {modes.map(([key,name])=><option key={key} value={key}>{t(name)}</option>)}
@@ -125,9 +125,9 @@ export function DualSenseCenter({status,value,busy,save,devices,triggers,childre
         {custom&&<>
           {lights.mode!=='rainbow'&&<label>灯条颜色<input type="color" value={hex(lights.color)} onChange={e=>patch({color:e.target.value.slice(1).match(/../g)!.map(v=>parseInt(v,16))})}/></label>}
           {['rainbow','breathe'].includes(lights.mode)&&<label>循环周期<div className={s.line}>
-            <input type="range" min="1" max="20" value={lights.period_secs} onChange={e=>patch({period_secs:Number(e.target.value)})}/>{lights.period_secs} s
+            <input type="range" min="1" max="20" value={lights.period_secs} onChange={e=>patch({period_secs:Number(e.target.value)})}/><span className={s.rangeValue}>{lights.period_secs} s</span>
           </div></label>}
-          <label>灯条亮度<div className={s.line}><input type="range" min="0" max="100" value={lights.brightness} onChange={e=>patch({brightness:Number(e.target.value)})}/>{lights.brightness}%</div></label>
+          <label>灯条亮度<div className={s.line}><input type="range" min="0" max="100" value={lights.brightness} onChange={e=>patch({brightness:Number(e.target.value)})}/><span className={s.rangeValue}>{lights.brightness}%</span></div></label>
         </>}
         <label>玩家指示灯<select value={lights.player_battery?'battery':lights.player??''}
           onChange={e=>patch({player_battery:e.target.value==='battery',player:!e.target.value||e.target.value==='battery'?null:Number(e.target.value)})}>
@@ -138,11 +138,13 @@ export function DualSenseCenter({status,value,busy,save,devices,triggers,childre
           <option value="">不接管</option><option value="0">关闭</option><option value="1">常亮</option><option value="2">呼吸</option>
         </select></label>
       </fieldset>
-      {lights.mode==='pressure'&&<p>取左右扳机中较深的行程，从所选颜色逐渐过渡到红色。</p>}
-      {lights.player_battery&&<p>每格代表 25% 电量。无法读取电量时不接管玩家灯。</p>}
-      {lights.mode==='layer'&&<p>启用映射层时显示紫色，回到基础层时恢复所选颜色。</p>}
-      {lights.mode==='battery'&&<p>电量超过 50% 显示绿色，21–50% 显示橙色，20% 及以下显示红色。无法读取电量时使用所选颜色。</p>}
-      <p>麦克风指示灯仅控制灯光，不改变录音状态。</p>
+      <div className={s.hintList}>
+        {lights.mode==='pressure'&&<p>取左右扳机中较深的行程，从所选颜色逐渐过渡到红色。</p>}
+        {lights.player_battery&&<p>每格代表 25% 电量。无法读取电量时不接管玩家灯。</p>}
+        {lights.mode==='layer'&&<p>启用映射层时显示紫色，回到基础层时恢复所选颜色。</p>}
+        {lights.mode==='battery'&&<p>电量超过 50% 显示绿色，21–50% 显示橙色，20% 及以下显示红色。无法读取电量时使用所选颜色。</p>}
+        <p>麦克风指示灯仅控制灯光，不改变录音状态。</p>
+      </div>
     </section>}
     {panel==='audio'&&editor?.canObserve&&!status?.emitting&&status?.state!=='observing'&&
       <div className={s.body}><div><button className="primary-btn" type="button" disabled={busy} onClick={editor.onObserve}>开启观察</button></div></div>}

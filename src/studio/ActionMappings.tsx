@@ -1,3 +1,4 @@
+import {extensionWarning} from './controller-layout';
 import {hasDelay} from '../mapping-triggers';
 import {useMemo, useState} from 'react';
 import {isSensorOutput} from '../sensor-passthrough';
@@ -79,6 +80,7 @@ export function ActionMappings({
   const overviewBase = baseProfile ?? profile;
   const overview = useMemo(() => buildMappingOverview(overviewBase, layerId), [overviewBase, layerId]);
   const layout = useControllerLayout(device);
+  const unavailable=extensionWarning(overview.entries.flatMap(entry=>entry.controls),device);
   const passthrough = isSensorOutput(profile.gyro.output);
   const gamepadOutputs = virtualGamepadControls(profile.virtual_gamepad);
   const gamepadBindings = profile.gamepad_bindings ?? gamepadOutputs.map(output => ({input: output, output}));
@@ -246,6 +248,7 @@ export function ActionMappings({
 
   return (
     <>
+      {unavailable&&<p role="status" className="studio-muted" translate="no">{unavailable}</p>}
       {view === 'actions' ? (
         <section aria-label="手柄映射概览" data-pad-zone="mapping-overview">
           {uiMode === 'pro' && <MappingStatusPanel status={status} profileId={profileId} />}

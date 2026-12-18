@@ -9,6 +9,7 @@ export type PickerOption = {
   value: string;
   label: string;
   search?: string;
+  title?: string;
   disabled?: boolean;
   localize?: false;
 };
@@ -38,7 +39,7 @@ function sameGroups(previous: PickerGroup[], next: PickerGroup[]) {
       (group.options.length === other.options.length && group.options.every((option, i) => {
         const item = other.options[i];
         return option.value === item.value && option.label === item.label && option.search === item.search &&
-          option.disabled === item.disabled && option.localize === item.localize;
+          option.disabled === item.disabled && option.localize === item.localize && option.title === item.title;
       })));
   }));
 }
@@ -59,7 +60,7 @@ const OptionResults = memo(function OptionResults({value, groups, query, gamepad
         aria-pressed={option.value === value} autoFocus={gamepad && option.value === value && !option.disabled}
         disabled={option.disabled}>
         {layout === 'list' && icon && <span className={styles.optionIcon}><StudioIcon name={icon} size={18}/></span>}
-        <span className={layout === 'list' ? styles.optionName : undefined} title={label} translate="no">{label}</span>
+        <span className={layout === 'list' ? styles.optionName : undefined} title={option.title??label} translate="no">{label}</span>
         {layout === 'list' && option.value === value && <>
           {selectedLabel && <span className={styles.selectedLabel}>{selectedLabel}</span>}
           <StudioIcon name="check" size={17}/>
@@ -130,9 +131,10 @@ export function OptionPicker({label, value, groups, onChange, disabled, placehol
   const trigger = useRef<HTMLButtonElement>(null);
   const valueId = useId();
   let shown = value || t(placeholder);
+  let title: string | undefined;
   for (const group of groups) {
     const current = group.options.find(option => option.value === value);
-    if (current) { shown = display(current); break; }
+    if (current) { shown = display(current); title=current.title; break; }
   }
   const close = () => { setOpen(false); requestAnimationFrame(() => trigger.current?.focus()); };
 
@@ -140,7 +142,7 @@ export function OptionPicker({label, value, groups, onChange, disabled, placehol
     <button ref={trigger} type="button" className={[styles.trigger, className].filter(Boolean).join(' ')}
       aria-label={label} aria-describedby={valueId} aria-haspopup="dialog" aria-expanded={open}
       disabled={disabled} onClick={() => setOpen(true)}>
-      <span id={valueId} title={shown} translate="no">{shown}</span><StudioIcon name="search" size={14}/>
+      <span id={valueId} title={title??shown} translate="no">{shown}</span><StudioIcon name="search" size={14}/>
     </button>
     {open && <OptionDialog title={label} layout={layout} value={value} groups={groups} onClose={close} onChoose={next => {
       if (!trigger.current?.matches(':disabled')) onChange(next);

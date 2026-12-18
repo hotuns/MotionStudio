@@ -12,7 +12,7 @@ import {
 import padLayout from '../virtual-gamepad-layout.json';
 import type {Capture} from './ActionMappings';
 import {ChordModifiers, triggerNames} from './BindingFields';
-import {CommandGearDrawer, cueOptions} from './CommandGearDrawer';
+import {CommandGearDrawer, cueMode, cueOptions, patterns, destinations} from './CommandGearDrawer';
 import {controllerInputLabel, type ControllerLayout} from './controller-layout';
 import type {OverviewEntry} from './controller-mapping-overview';
 import {actionOutputLabel, gamepadControlLabel, virtualGamepadControls} from './GamepadBindingEditor';
@@ -93,6 +93,7 @@ export function ControlCommandList({
   profile,
   baseProfile,
   layerId,
+  device,
   layout,
   split,
   blocked,
@@ -137,7 +138,7 @@ export function ControlCommandList({
 
   const inputName = (value: string) =>
     chordParts(value)
-      .map(part => controllerInputLabel(part, layout, split))
+      .map(part => controllerInputLabel(part, layout, split, device))
       .join(' + ');
 
   const isPassthrough = (entry: OverviewEntry) =>
@@ -238,8 +239,11 @@ export function ControlCommandList({
     if (v.allow_simultaneous) badges.push(t('叠加生效'));
     if (entry.kind === 'binding' && entry.value.cycle) badges.push(t('按次循环'));
     if (entry.kind === 'binding' && entry.value.repeat_ms != null) badges.push(`${t('连续滚动')} ${entry.value.repeat_ms} ms`);
-    if (v.haptic && v.haptic !== 'off') {
-      const h = cueOptions.find(([k]) => k === v.haptic)?.[1];
+    const feedbackMode=cueMode(profile);
+    if (feedbackMode!=='off' && v.haptic && v.haptic !== 'off') {
+      const cue=typeof v.haptic==='object'?v.haptic.coil:undefined;
+      if(feedbackMode==='coils'&&cue) badges.push(t(patterns[cue.pattern])+' · '+t(destinations[cue.motor]));
+      const h = cueOptions.find(([k]) => k === (cue?.strength??v.haptic))?.[1];
       if (h) badges.push(`${t('震动')}:${t(h)}`);
     }
     return badges;

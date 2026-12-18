@@ -75,7 +75,7 @@ function PluginRow({id,item,manager,open}:{id:PluginId;item?:PluginStatus;manage
     <div className={p.entry} data-installed={!!installed}>
       <div className={p.description}>
         <p>{labels.description}</p>
-        {current&&<small>{item.signed?'官方签名已验证':id==='dualsense'&&item.bundled?.sha256===current.sha256?'内置版本':'本地预览包'}</small>}
+        {current&&<small>{item.signed?'官方签名已验证':(id==='dualsense'||id==='flydigi')&&item.bundled?.sha256===current.sha256?'内置版本':'本地预览包'}</small>}
         {broken&&<div className={s.notice}>插件文件异常，请重新安装。</div>}
         {(installed&&!item.compatible&&!broken||offered&&!item?.availableCompatible)&&<div className={s.notice}>
           插件与当前版本不兼容，请检查更新。
@@ -96,8 +96,9 @@ function PluginRow({id,item,manager,open}:{id:PluginId;item?:PluginStatus;manage
         </>}
         {installed&&<button type="button" className="ghost-btn" disabled={busy} onClick={()=>{purge(false);ask(true)}}>卸载插件</button>}
         <button type="button" className="secondary-btn" disabled={busy} onClick={()=>void run('local',id)}>从文件安装</button>
+        {!installed&&id==='flydigi'&&item?.bundled&&<button type="button" className="primary-btn" disabled={busy} onClick={()=>void run('restore',id)}>安装内置版本</button>}
         {!installed&&id==='dualsense'&&item?.bundled&&<button type="button" className="primary-btn" disabled={busy} onClick={()=>void run('restore',id)}>恢复内置版本</button>}
-        {online&&<button type="button" className={enabled?'secondary-btn':'primary-btn '+p.primary}
+        {online&&(id!=='flydigi'||offered||!item?.bundled)&&<button type="button" className={enabled?'secondary-btn':'primary-btn '+p.primary}
           disabled={busy||!!offered&&!item?.availableCompatible} onClick={()=>void run('online',id)}>
           {updating?'正在下载…':item?.update?'更新插件':installed?'重新安装':'在线安装'}
         </button>}
@@ -105,7 +106,7 @@ function PluginRow({id,item,manager,open}:{id:PluginId;item?:PluginStatus;manage
       </div>
     </div>
     {!enabled&&item?.pinned&&<p>已保留固定偏好，启用后会重新出现在侧栏。</p>}
-    {confirm&&<Dialog title="卸载插件" description={id==='dualsense'?'卸载后停止灯光控制。手柄音频和游戏配置保持不变。':id==='filters'?'已保存的滤波器会继续运行，仍可在体感设置中停用或删除。':id==='overlay'?'卸载将关闭桌面悬浮窗、OBS 源和游戏内快捷面板。显示设置会保留。':
+    {confirm&&<Dialog title="卸载插件" description={id==='flydigi'?'已保存的飞智反馈会继续随游戏配置生效。如需关闭，请先在控制中心停用效果。':id==='dualsense'?'卸载后停止灯光控制。手柄音频和游戏配置保持不变。':id==='filters'?'已保存的滤波器会继续运行，仍可在体感设置中停用或删除。':id==='overlay'?'卸载将关闭桌面悬浮窗、OBS 源和游戏内快捷面板。显示设置会保留。':
         labels.purge?'默认保留插件数据，重新安装后可以继续使用。':'卸载后会移除侧栏入口，已导出的采样文件会保留。'} onClose={()=>ask(false)}
       onSubmit={()=>{ask(false);void run(clear?'remove_data':'remove',id)}}
       actions={<><button type="button" autoFocus className="secondary-btn" onClick={()=>ask(false)}>取消</button>

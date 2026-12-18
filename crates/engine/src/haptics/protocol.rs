@@ -73,7 +73,7 @@ impl Layout {
         for key in outputs.iter().chain(&inputs) {
             let bits = sizes[key];
             ensure!(
-                key.1 <= 255 && (256..=512).contains(&bits) && bits % 8 == 0,
+                key.1 <= 255 && (248..=512).contains(&bits) && bits % 8 == 0,
                 "Unsupported APEX report size"
             );
         }
@@ -91,7 +91,8 @@ impl Layout {
     pub fn wrap(&self, frame: &[u8; 32]) -> Vec<u8> {
         let mut report = vec![0; self.output_size + 1];
         report[0] = self.output_id;
-        report[1..33].copy_from_slice(frame);
+        let n = self.output_size.min(frame.len());
+        report[1..=n].copy_from_slice(&frame[..n]);
         report
     }
     pub fn unwrap<'a>(&self, report: &'a [u8]) -> &'a [u8] {

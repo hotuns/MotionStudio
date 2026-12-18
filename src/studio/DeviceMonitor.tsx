@@ -80,7 +80,7 @@ export function DeviceMonitor({ device, status, summary }: { device: Device; sta
         <div className={styles.inputStrip}>
           <div className={styles.buttonList}>
             {pressed.length ? pressed.map(input => (
-              <span key={input} className={styles.buttonChip} data-pressed="true">{controllerInputLabel(input, displayedLayout, (device.touchpads ?? 0) >= 2)}</span>
+              <span key={input} className={styles.buttonChip} data-pressed="true">{controllerInputLabel(input, displayedLayout, (device.touchpads ?? 0) >= 2, device)}</span>
             )) : <span className="studio-muted">{status ? '当前无按键按下。' : '等待输入'}</span>}
           </div>
           <div className={styles.triggerReadouts}>

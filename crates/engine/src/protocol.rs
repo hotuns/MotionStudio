@@ -6,13 +6,16 @@ use std::{
     path::PathBuf,
 };
 
-// v52 carries per-input HidHide interface selections.
-pub const PROTOCOL_VERSION: u32 = 52;
+// v53 adds typed Flydigi hardware feedback and preview.
+// v55 adds per-interface input preferences and native APEX diagnostics.
+pub const PROTOCOL_VERSION: u32 = 55;
 pub const MAX_MESSAGE: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunConfig {
+    #[serde(default)]
+    pub flydigi_input: crate::sdl::FlydigiInput,
     pub profile_id: String,
     pub profile: Profile,
     pub profile_file: PathBuf,
@@ -55,6 +58,7 @@ pub enum Command {
     Start {
         config: Box<RunConfig>,
     },
+    FlydigiPreview { device_id:u32, expected_revision:u64, session:u64, begin:bool, preview:Option<crate::haptics::flydigi::Preview> },
     TriggerPreview {
         expected_revision: u64,
         session: u64,
@@ -67,6 +71,8 @@ pub enum Command {
         preview: Option<crate::haptics::probe::Effect>,
     },
     Navigate {
+        #[serde(default)]
+        flydigi_input: crate::sdl::FlydigiInput,
         device_path: String,
     },
     Apply {
@@ -383,6 +389,8 @@ pub struct TrainingView {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Status {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flydigi: Option<crate::haptics::flydigi::Report>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bt_audio: Option<crate::haptics::bt_audio::Meter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub training: Option<TrainingView>,
@@ -483,6 +491,7 @@ impl Default for Status {
             output_backend: None,
             output_gamepad: None,
             mouse_display_sync: None,
+            flydigi: None,
             bt_audio: None,
             training: None,
             output_preview: None,

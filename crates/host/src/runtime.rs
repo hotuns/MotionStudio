@@ -1,5 +1,7 @@
 use crate::{calibration::Calibration, io_clock::IoClock};
 mod capture;
+mod flydigi;
+use motion_core::feedback::HardwareRoute;
 mod native_xinput;
 mod output_worker;
 mod preparation;
@@ -195,6 +197,7 @@ struct TriggerPreview {
 }
 
 pub struct Runtime {
+    flydigi: Option<flydigi::Trial>,
     bt_audio: Option<motion_core::haptics::bt_audio::TestSession>,
     trigger_preview: Option<TriggerPreview>,
     dll: PathBuf,
@@ -264,6 +267,8 @@ pub struct Runtime {
     sony_relay: Option<motion_core::dualsense_relay::Relay>,
     haptics: Option<motion_core::haptics::Session>,
     haptic_identity: Option<(String, Vec<u8>)>,
+    // Never publish the hardware UID to the UI or the connection report.
+    native_uid: Option<Vec<u8>>,
     last_feedback: Instant,
     last_supervision: Option<Instant>,
     probe_port: motion_core::haptics::probe::Port,
@@ -418,6 +423,7 @@ impl Runtime {
             last_game_levels: Default::default(),
             cue_until: None, cue_level: 0., relay_game_grip: [0;4],
             grip_rumble: None,
+            flydigi: None,
             bt_audio: None,
             trigger_preview: None,
             adaptive: Default::default(),
@@ -428,6 +434,7 @@ impl Runtime {
             sony_relay: None,
             haptics: None,
             haptic_identity: None,
+            native_uid: None,
             last_feedback: Instant::now(),
             last_supervision: None,
             probe_port: Default::default(),
@@ -454,9 +461,13 @@ impl Runtime {
         }
         Ok(())
     }
+    fn hardware_route(&self) -> HardwareRoute {
+        self.engine.as_ref().map_or(HardwareRoute::Sdl, |e| e.profile.feedback.hardware_route(e.profile.virtual_gamepad))
+    }
     fn reset_feedback(&mut self) -> Result<()> {
         self.set_indicators(Default::default(), None);
         self.end_trigger_preview();
+        self.end_flydigi()?;
         let cue_owned = self.cue_until.take().is_some();
         self.cue_level = 0.;
         self.relay_game_grip = [0;4];
@@ -484,8 +495,9 @@ impl Runtime {
             .unwrap_or_default();
         self.last_game_levels.sequence = sequence;
         self.feedback.suspend(sequence, &config);
+        let native_grips = self.hardware_route().flydigi_grips();
         if let Some(sdl) = self.sdl.as_mut().filter(|_| owned && self.sony_relay.is_none()) {
-            if self.haptics.is_some() {
+            if native_grips {
                 sdl.feedback(motion_core::feedback::FeedbackPlan {
                     clear_lightbar: true,
                     ..Default::default()
@@ -660,6 +672,8 @@ impl Runtime {
         }
     }
     fn update_feedback(&mut self) {
+        self.tick_flydigi();
+        let route = self.hardware_route();
         let now = Instant::now();
         if self.trigger_preview.as_ref().is_some_and(|p| now >= p.deadline
             || p.revision != self.status.revision || self.status.ui_navigation) {
@@ -688,7 +702,12 @@ impl Runtime {
         let enabled = self.status.emitting && !self.status.ui_navigation && !self.output_paused()
             && self.engine.as_ref().is_some_and(|e| !e.is_measuring() && e.profile.feedback.rumble_enabled);
         let now = Instant::now();
-        if enabled && !pending.off() {
+        let coil = match pending {
+            motion_core::profile::CueStrength::Coil(cue) if enabled && !probing
+                && self.engine.as_ref().is_some_and(|e|e.profile.feedback.flydigi.mix().is_some()) => Some(cue),
+            _=>None,
+        };
+        if enabled && !pending.off() && coil.is_none() {
             self.cue_until = Some(now + Duration::from_millis(65));
             self.cue_level = pending.level();
         } else if !enabled || self.cue_until.is_some_and(|until| now >= until) {
@@ -707,6 +726,9 @@ impl Runtime {
             .or_else(|| self.trigger_preview.as_ref().map(|p| p.triggers));
         let incoming = frame.as_ref().filter(|_| native && active)
             .map_or([None; 2], |f| f.trigger_updates);
+        if active && !probing && !self.output_paused() && self.engine.as_ref().is_some_and(|e| e.profile.virtual_gamepad == GamepadTarget::DualSense && !e.is_measuring()) {
+            if let (Some(worker),Some(frame))=(&self.haptics,&frame) { worker.bus.incoming(frame.trigger_updates); }
+        }
         let changes = self.adaptive.update(settings, incoming);
         if !native {
             if let Err(error) = self.write_triggers(changes) {
@@ -714,7 +736,7 @@ impl Runtime {
                 return;
             }
         }
-        if frame.is_some() || was_cue || self.cue_until.is_some()
+        if frame.is_some() || self.grip_rumble.is_some() || was_cue || self.cue_until.is_some()
             || (native && changes.iter().any(Option::is_some)) {
             // A worker tick without a new frame must preserve game levels while
             // the cue expires, without replaying trigger, grip or speaker edges.
@@ -734,7 +756,7 @@ impl Runtime {
                 frame = Default::default();
                 cfg.lightbar_enabled = false;
             }
-            if self.haptics.is_some() {
+            if route.flydigi_grips() && cfg.audio_haptics_enabled {
                 if let Some(command) = frame.grip_updates.last() {
                     self.apex_mode = Some([command[0], command[1]]);
                 }
@@ -757,6 +779,9 @@ impl Runtime {
                 self.grip_rumble.as_ref()
                     .map_or([0.; 2], |bus| bus.levels(active && cfg.rumble_enabled))
             };
+            let grips = if cfg.flydigi.force_pad() && cfg.audio_haptics_enabled {
+                grips.map(|v| (v*cfg.audio_haptics_gain).min(1.))
+            } else { grips };
             let cue = self.cue_level;
             let mixed = grips.map(|level| level.max(cue));
             let mut plan = self.feedback.tick(&frame, &cfg, active || self.cue_until.is_some(), now, mixed);
@@ -811,24 +836,33 @@ impl Runtime {
                     return;
                 }
             }
-            if let Some(session) = &self.haptics {
-                session.bus.configure(cfg.haptic_tuning, self.apex_mode);
-                session.bus.update(
-                    active && cfg.audio_haptics_enabled,
-                    cfg.audio_haptics_gain,
-                    self.feedback.status.rumble,
-                );
-                let status = session.bus.status();
-                self.feedback.status.haptics = Some(status.clone());
-                // The audio worker owns all motors until restoration completes.
-                plan.rumble = None;
-                if let Some(error) = status.error {
-                    self.fault(format!("Haptic output failed: {error}"));
-                    return;
-                }
+            if let Some(limit)=cfg.flydigi_brightness.filter(|_| self.status.device.as_ref().is_some_and(|d|d.vendor==0x37d7)) {
+                plan.lightbar=plan.lightbar.map(|rgb|rgb.map(|v|v * f32::from(limit)/100.));
             }
+            if route.flydigi_grips() { plan.rumble = None; }
             if let Some(sdl) = self.sdl.as_mut().filter(|_| self.sony_relay.is_none()) {
                 sdl.feedback(plan);
+            }
+        }
+        // Refresh the hardware watchdog even when the virtual device has no new feedback.
+        if let (Some(worker), Some(engine)) = (&self.haptics, &self.engine) {
+            let cfg = &engine.profile.feedback;
+            let controls = self.status.emitting && !self.status.ui_navigation
+                && !self.output_paused() && !engine.is_measuring() && !probing;
+            let axes = if controls { [self.status.axes[4], self.status.axes[5]] } else { [0.; 2] };
+            worker.bus.controls(cfg.flydigi.resolved(&engine.profile), axes);
+            if route.flydigi_grips() {
+                worker.bus.configure(cfg.haptic_tuning, self.apex_mode);
+                worker.bus.update(active || controls, cfg.audio_haptics_gain, self.feedback.status.rumble);
+                if let Some(cue)=coil { worker.bus.play_cue(cue,cfg.rumble_gain); }
+            } else {
+                worker.bus.update(controls, 1., [0.; 2]);
+            }
+            let status = worker.bus.status();
+            self.feedback.status.haptics = Some(status.clone());
+            if let Some(error) = status.error {
+                self.fault(format!("Flydigi feedback failed: {error}"));
+                return;
             }
         }
         if let Some(scan) = &mut self.grip_playback {
@@ -904,6 +938,8 @@ impl Runtime {
             .filter(|_| self.sdl.as_ref().is_some_and(Capture::is_connected))
     }
     fn close_input(&mut self) {
+        let _ = self.end_flydigi();
+        self.status.flydigi = None;
         self.bt_audio.take();
         self.training = None;
         self.input_watermark = None;
@@ -1111,7 +1147,8 @@ impl Runtime {
         }
         let reuse = self
             .connected_input()
-            .is_some_and(|device| device.path.eq_ignore_ascii_case(&config.device_path));
+            .is_some_and(|device| device.path.eq_ignore_ascii_case(&config.device_path)
+                && device.apex_input.is_none_or(|a| a.native.is_some() == a.use_native(config.flydigi_input)));
         let keep_input = reuse || (self.config.is_none() && self.status.device.is_none());
         if reuse {
             // HidHide and output teardown can take longer than the FIFO budget.
@@ -1123,6 +1160,7 @@ impl Runtime {
         // An explicit Start is a new user selection. Automatic reconnect does
         // not call start(), and retains the previous receiver-bound identity.
         self.haptic_identity = None;
+        if !reuse { self.native_uid = None; }
         *self
             .watch
             .lock()
@@ -1201,15 +1239,15 @@ impl Runtime {
                 self.status.message =
                     "正在准备输出；HIDMaestro 首次启用可能请求 Windows 管理员授权".into();
                 self.publish_status();
-                let target = self.engine.as_ref().unwrap().profile.virtual_gamepad;
-                if config.profile.feedback.audio_haptics_enabled
-                    && target == GamepadTarget::DualSense
-                {
+                let target = config.profile.virtual_gamepad;
+                let route = config.profile.feedback.hardware_route(target);
+                if let HardwareRoute::Flydigi { config: flydigi, grips, .. } = route {
                     let device = self
                         .status
                         .device
                         .as_ref()
                         .context("Selected controller unavailable")?;
+                    anyhow::ensure!(device.origin != InputOrigin::Virtual, "Select a physical Flydigi controller");
                     let sdl = self.sdl.as_mut().context("SDL unavailable")?;
                     sdl.stop_feedback();
                     let factory = sdl.haptic_factory(device)?;
@@ -1217,21 +1255,25 @@ impl Runtime {
                         .haptic_identity
                         .as_ref()
                         .filter(|(path, _)| path.eq_ignore_ascii_case(&device.path))
-                        .map(|(_, uid)| uid.clone());
-                    self.haptics = Some(motion_core::haptics::Session::start(factory, expected)?);
+                        .map(|(_, uid)| uid.clone()).or_else(|| self.native_uid.clone());
+                    self.haptics = Some(motion_core::haptics::Session::open(factory, expected, flydigi, grips, None)?);
                 }
                 let sink: Box<dyn Sink + Send> = if target == GamepadTarget::DualSense {
-                    let feedback = &config.profile.feedback;
-                    if feedback.dualsense_native() {
+                    if route == HardwareRoute::DualSense {
                         let device = self.status.device.as_ref().context("Selected controller unavailable")?;
                         self.sony_relay = Some(motion_core::dualsense_relay::Relay::open(
                             device,
                             self.sdl.as_ref().context("SDL unavailable")?.effect_writer(),
                         )?);
                     }
-                    let pcm = if let Some(apex) = &self.haptics {
+                    let pcm = if matches!(route, HardwareRoute::Flydigi { config: pad,pcm:true,.. } if pad.force_pad()) {
+                        let grip = motion_core::dualsense::GripRumble::default();
+                        let sink = grip.pcm_sink(None);
+                        self.grip_rumble = Some(grip);
+                        Some(sink)
+                    } else if let Some(apex) = self.haptics.as_ref().filter(|_| matches!(route, HardwareRoute::Flydigi { pcm: true, .. })) {
                         Some(self.probe_port.connect(apex.bus.pcm_sink(), apex.bus.pcm_sink()))
-                    } else if feedback.dualsense_native() {
+                    } else if route == HardwareRoute::DualSense {
                         self.sony_relay.as_ref().and_then(|relay| {
                             let game = relay.pcm_sink()?;
                             let probe = relay.pcm_sink()?;
@@ -1373,6 +1415,9 @@ impl Runtime {
     fn discover(&mut self) -> Result<()> {
         let config = self.config.as_ref().context("Missing configuration")?;
         let path = config.device_path.clone();
+        let mode = if self.native_uid.is_some() {
+            motion_core::sdl::FlydigiInput::Native
+        } else { config.flydigi_input };
         let auto_hide = config.emit && config.auto_hide;
         let ids = config.hide_interfaces.clone();
         let manual = config.hide_target.as_ref().map(|id| format!("pad-group:{id}"));
@@ -1424,18 +1469,19 @@ impl Runtime {
             return Ok(());
         };
         self.missing_since = None;
-        if passthrough && (!device.gyro || !device.accelerometer) {
+        let probing = !reuse && device.apex_input.is_some_and(|a| a.use_native(mode));
+        if !probing && passthrough && (!device.gyro || !device.accelerometer) {
             self.fault(IMU_REQUIRES_SENSORS.into());
             return Ok(());
         }
-        if require_gyro && !device.gyro {
+        if !probing && require_gyro && !device.gyro {
             self.close_input();
             self.status.state = "waiting".into();
             self.status.message = "所选接口没有体感，请选择第三方接管的体感接口".into();
             self.next_discovery = Instant::now() + Duration::from_secs(2);
             return Ok(());
         }
-        if require_accel && !device.accelerometer {
+        if !probing && require_accel && !device.accelerometer {
             self.close_input();
             self.status.state = "waiting".into();
             self.status.message =
@@ -1450,11 +1496,24 @@ impl Runtime {
             return Ok(());
         }
         if !reuse {
-            self.status.device = Some(self.sdl.as_mut().unwrap().select(
-                device.id,
-                require_gyro,
-                !self.status.ui_navigation,
-            )?);
+            let selected = self.sdl.as_mut().unwrap().select(
+                device.id, path, require_gyro || (probing && require_accel), !self.status.ui_navigation, mode,
+            );
+            match selected {
+                Ok((d, uid)) => {
+                    if self.native_uid.is_some() && self.native_uid != uid {
+                        self.fault("飞智接收器已切换手柄，请重新选择".into());
+                        return Ok(());
+                    }
+                    self.native_uid = uid;
+                    self.status.device = Some(d);
+                }
+                Err(err) if device.apex_input.is_some() => {
+                    self.fault(format!("飞智输入未就绪，请在连接助手检查输入方式。{err:#}"));
+                    return Ok(());
+                }
+                Err(e) => return Err(e),
+            }
         }
         if let Err(error) = self.prepare_engine() {
             self.fault(format!("无法初始化输出，已暂停：{error:#}"));
@@ -1536,11 +1595,8 @@ impl Runtime {
         // The attached device may outlive a keyboard/mouse-only profile. Reuse
         // the neutral device when returning to its type within this session.
         let recreate = (config.emit
-            && (config.profile.feedback.audio_haptics_enabled
-                != profile.feedback.audio_haptics_enabled
-                || config.profile.feedback.dualsense_native() != profile.feedback.dualsense_native()
-                || ((self.sony_relay.is_some() || self.haptics.is_some())
-                    && profile.virtual_gamepad != GamepadTarget::DualSense)))
+            && config.profile.feedback.hardware_route(config.profile.virtual_gamepad)
+                != profile.feedback.hardware_route(profile.virtual_gamepad))
             || if config.emit {
                 match self.output.as_ref().and_then(Output::gamepad_status) {
                     Some(pad) => {
@@ -1695,7 +1751,7 @@ impl Runtime {
                 }
             }
             Control::Request(request) => {
-                let watching = matches!(request.command, Command::WatchSignals | Command::WatchOutput | Command::BluetoothAudio { .. } | Command::TriggerPreview { .. }
+                let watching = matches!(request.command, Command::FlydigiPreview { .. } | Command::WatchSignals | Command::WatchOutput | Command::BluetoothAudio { .. } | Command::TriggerPreview { .. }
                     | Command::StartStickPrecision { .. } | Command::EndStickPrecision { .. });
                 let shutdown = matches!(request.command, Command::Shutdown);
                 let shortcut_update = matches!(&request.command, Command::SetPadShortcuts { .. } | Command::SetUiBindings { .. });
@@ -1723,6 +1779,7 @@ impl Runtime {
                         | Command::SetSensorCalibration { .. } | Command::BeginMeasure { .. }
                         | Command::TrialTurn { .. } | Command::EndMeasure { .. } | Command::ResetPose
                     );
+                    if self.flydigi.is_some() && (changes_input || matches!(request.command, Command::Train{..} | Command::Apply{..} | Command::ApplyCursor{..} | Command::SetBindingCapture{active:true} | Command::StartCurveProbe{..} | Command::StartLinearityTest{..} | Command::HapticProbe{..} | Command::TriggerPreview{..} | Command::BluetoothAudio{..})) { self.end_flydigi()?; }
                     if self.bt_audio.is_some() && (changes_input || matches!(request.command,
                         Command::StartCurveProbe { .. } | Command::StartLinearityTest { .. } | Command::SetBindingCapture { active:true }
                         | Command::Train { .. } | Command::HapticProbe { .. } | Command::TriggerPreview { .. }
@@ -1757,11 +1814,13 @@ impl Runtime {
                             self.signals.watch();
                             Ok(())
                         }
+                        Command::FlydigiPreview{device_id,expected_revision,session,begin,preview} =>
+                            self.flydigi_preview(device_id,expected_revision,session,begin,preview),
                         Command::TriggerPreview {expected_revision, session, begin, preview} =>
                             self.preview_triggers(expected_revision, session, begin, preview),
                         Command::HapticProbe{expected_revision,session,preview}=>self.haptic_probe(expected_revision,session,preview),
                         Command::Start { config } => self.start_prepared(*config, candidate),
-                        Command::Navigate { device_path } => {
+                        Command::Navigate { device_path, flydigi_input } => {
                             if self.calibration.is_some()
                                 || self.engine.as_ref().is_some_and(Engine::is_measuring)
                             {
@@ -1770,6 +1829,7 @@ impl Runtime {
                             let profile =
                                 parse_profile(include_str!("../../../examples/blank.toml"))?;
                             self.start(RunConfig {
+                                flydigi_input,
                                 profile_id: "__studio_ui__".into(),
                                 profile,
                                 profile_file: PathBuf::new(),
@@ -3635,7 +3695,7 @@ mod tests {
             vendor: 0x4131,
             product: 0x3519,
             path: path.into(),
-            gameinput_container: None,
+            gameinput_container: None, apex_input: None,
             origin: InputOrigin::Physical,
             gamepad: false,
             gyro: false,
@@ -4487,7 +4547,7 @@ mod tests {
             vendor: 0,
             product: 0,
             path: "physical#MI_02".into(),
-            gameinput_container: None,
+            gameinput_container: None, apex_input: None,
             origin: InputOrigin::Physical,
             gyro: true,
             gamepad: true,
@@ -4624,6 +4684,7 @@ mod tests {
             .control(Control::Request(Request {
                 id: 42,
                 command: Command::Navigate {
+                    flydigi_input: Default::default(),
                     device_path: "test://absent".into(),
                 },
             }))
@@ -4913,6 +4974,7 @@ mod tests {
             auto_hide: false,
             hide_target: None,
             hide_interfaces: vec![],
+            flydigi_input: Default::default(),
             mouse_display_sync: false,
             io_rates: Default::default(),
             bias: [0.0; 3],
@@ -4954,7 +5016,7 @@ mod tests {
         r.sdl = Some(Capture::simulated(Instant::now()));
         r.status.device = Some(Device {
             id: 42, name: "Synthetic".into(), vendor: 0, product: 0,
-            path: "mock".into(), gameinput_container: None, origin: InputOrigin::Physical,
+            path: "mock".into(), gameinput_container: None, apex_input: None, origin: InputOrigin::Physical,
             gyro: false, gamepad: true, accelerometer: false, touchpads: 0,
             rumble: false, lightbar: false, buttons: vec![], open_error: None,
         });
@@ -5034,7 +5096,7 @@ mod tests {
         r.sdl = Some(Capture::simulated(Instant::now()));
         r.status.device = Some(Device {
             id: 42, name: "Simulated DS".into(), vendor: 0x054c, product: 0x0ce6,
-            path: "mock".into(), gameinput_container: None, origin: InputOrigin::Physical,
+            path: "mock".into(), gameinput_container: None, apex_input: None, origin: InputOrigin::Physical,
             gyro: true, gamepad: true, accelerometer: true, touchpads: 0,
             rumble: false, lightbar: false, buttons: vec![], open_error: None,
         });
@@ -5084,7 +5146,7 @@ mod tests {
         runtime.sdl = Some(Capture::simulated(Instant::now()));
         runtime.status.device = Some(Device {
             id: 42, name: "Synthetic".into(), vendor: 0x054c, product: 0x09cc,
-            path: "mock".into(), gameinput_container: None, origin: InputOrigin::Physical,
+            path: "mock".into(), gameinput_container: None, apex_input: None, origin: InputOrigin::Physical,
             gyro: true, gamepad: true, accelerometer: true, touchpads: 0,
             rumble: false, lightbar: false, buttons: vec![], open_error: None,
         });

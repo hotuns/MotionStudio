@@ -20,7 +20,7 @@ const effects:Record<string,AdaptiveTrigger>={
   '渐进式刹车':{...defaultEffect,mode:'progressive',start:1,strength:8},
   '脉冲振动':{...defaultEffect,mode:'vibration',start:3,frequency:12,strength:3},
 };
-const syncModes={manual:'手动位置',soft:'同步轻拉',full:'同步全拉',both:'同步轻拉和全拉'};
+export const syncModes={manual:'手动位置',soft:'同步轻拉',full:'同步全拉',both:'同步轻拉和全拉'};
 
 export function AdaptiveTriggers({value,side,change}:{value:Travel;side:Side;change:Change}){
   const effect=value.effect;

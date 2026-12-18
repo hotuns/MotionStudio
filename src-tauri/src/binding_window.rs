@@ -24,6 +24,9 @@ pub struct BatchScope {
     directory: String,
     #[serde(default)]
     stop_function: Option<u8>,
+    // Presentation only. The floating editor has no live device subscription.
+    #[serde(default)]
+    controller_ids: Option<(u16, u16)>,
     profile_id: String,
     profile_name: String,
     layer_id: String,

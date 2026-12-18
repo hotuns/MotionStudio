@@ -7,8 +7,8 @@ import {CopyAI,diagnosis} from './AIHelp';
 import {CustomFilters} from './CustomFilters';
 import {exportFilter,instantiate,parseFilter,type FilterPackage} from './filter-package';
 import reference from '../../docs/custom-motion-filters.md?raw';
-import s from './SettingsPage.module.css';
 import c from './CustomFilters.module.css';
+import fl from './FilterLab.module.css';
 
 const example={format:'msfilter-v1',api_version:1,version:'1.0.0',name:'Gain',stage:'before_builtin',requires_accel:false,
   params:{gain:1},ranges:{gain:{min:0,max:2,step:0.01}},source:'fn process(sample, params) { [sample.x * params.gain, sample.y * params.gain, sample.z] }'};
@@ -56,37 +56,57 @@ export function FilterLab({profile,update,statuses,running,onReset,layer,back}:{
     }catch(e){fail(String(e))}finally{wait(false)}
   }
   const errors=statuses?.map(s=>s.error).filter(Boolean).join('\n');
-  return <div className={s.page}>
-    <section className={s.section}>
-      <div className={s.heading}><h2>滤波实验室</h2><button className="secondary-btn" onClick={back}>返回体感设置</button></div>
-      <p><strong translate="no">{profile.name}{layer?' / '+layer:''}</strong> · 编辑的是当前草稿，保存配置后生效。</p>
-      <div className={c.actions}>
-        <CopyAI prompt={prompt(profile)}/>
-        <span>粘贴到你的 AI 工具，再告诉它想要的手感。</span>
-      </div>
-      {errors&&<div className={c.actions}><CopyAI label="复制 AI 诊断提示词" prompt={diagnosis('Rhai',statuses)} logs={errors}/></div>}
-    </section>
-    <section className={s.section}>
-      <div className={s.heading}><h2>滤波器库</h2>
-        <input type="file" hidden accept=".msfilter" ref={file} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void save(f)}}/>
-        <button className="secondary-btn" disabled={busy||!ready} onClick={()=>file.current?.click()}>导入 .msfilter</button>
-      </div>
-      <p>导入后只存入本机库。添加到配置时默认停用，请先检查代码并预览。</p>
-      {error&&<div className={s.error} role="alert" translate="no">{error}</div>}
-      {library.map((f,index)=><div className={c.card} key={index}>
-        <div className={c.identity}><strong translate="no">{f.name} · v{f.version} · {f.stage}</strong>
-          <details><summary>查看脚本</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:260,overflow:'auto'}} translate="no">{f.source}</pre></details>
+  return <div className={fl.shell}>
+    <section className={fl.card}>
+      <header className={fl.hero}>
+        <div className={fl.heroTitle}>
+          <h2>滤波实验室</h2>
+          <p><span className={fl.profilePill} translate="no">{profile.name}{layer?' / '+layer:''}</span>编辑的是当前草稿，保存配置后生效。</p>
         </div>
-        <div className={c.actions}>
-          <button className="secondary-btn" disabled={filters.length>=4||raw&&f.stage!=='raw_gyro'}
-            onClick={()=>update(p=>(p.gyro.motion.custom_filters??=[]).push(instantiate(f)))}>添加到配置</button>
-          <button className="ghost-btn" onClick={()=>void command('export',f).catch(e=>fail(String(e)))}>导出 .msfilter</button>
-          {remove===index?<><button className="danger-btn" disabled={busy} onClick={()=>void save(library.filter((_,i)=>i!==index))}>确认删除</button>
-          <button className="ghost-btn" onClick={()=>ask(undefined)}>取消</button></>:<button className="ghost-btn" onClick={()=>ask(index)}>移除</button>}
+        <button type="button" className="secondary-btn" onClick={back}>返回体感设置</button>
+      </header>
+      <div className={fl.aiBar}>
+        <div className={fl.aiHint}>
+          <CopyAI prompt={prompt(profile)}/>
+          <span>粘贴到你的 AI 工具，再告诉它想要的手感。</span>
         </div>
-      </div>)}
+        {errors&&<CopyAI label="复制 AI 诊断提示词" prompt={diagnosis('Rhai',statuses)} logs={errors}/>}
+      </div>
     </section>
-    <section className={s.section}>
+    <section className={fl.section}>
+      <div className={fl.sectionHead}>
+        <h3>滤波器库</h3>
+        <div>
+          <input type="file" hidden accept=".msfilter" ref={file} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void save(f)}}/>
+          <button type="button" className="secondary-btn" disabled={busy||!ready} onClick={()=>file.current?.click()}>导入 .msfilter</button>
+        </div>
+      </div>
+      <p className={fl.sectionNote}>导入后只存入本机库。添加到配置时默认停用，请先检查代码并预览。</p>
+      {error&&<div className={fl.errorBox} role="alert" translate="no">{error}</div>}
+      {library.length?<div className={fl.libraryList}>
+        {library.map((f,index)=><div className={fl.libraryCard} key={index}>
+          <div className={fl.libraryTop}>
+            <div className={fl.libraryMeta}>
+              <strong translate="no">{f.name}</strong>
+              <span className={fl.tag} translate="no">v{f.version}</span>
+              <span className={fl.tag+' '+fl.stageTag} translate="no">{f.stage}</span>
+            </div>
+            <div className={c.actions}>
+              <button type="button" className="secondary-btn" disabled={filters.length>=4||raw&&f.stage!=='raw_gyro'}
+                onClick={()=>update(p=>(p.gyro.motion.custom_filters??=[]).push(instantiate(f)))}>添加到配置</button>
+              <button type="button" className="ghost-btn" onClick={()=>void command('export',f).catch(e=>fail(String(e)))}>导出 .msfilter</button>
+              {remove===index?<><button type="button" className="danger-btn" disabled={busy} onClick={()=>void save(library.filter((_,i)=>i!==index))}>确认删除</button>
+              <button type="button" className="ghost-btn" onClick={()=>ask(undefined)}>取消</button></>:<button type="button" className="ghost-btn" onClick={()=>ask(index)}>移除</button>}
+            </div>
+          </div>
+          <details className={fl.codeDetails}>
+            <summary>查看脚本</summary>
+            <pre className={fl.codeBlock} translate="no">{f.source}</pre>
+          </details>
+        </div>)}
+      </div>:<div className={fl.emptyLibrary}>尚未导入本机滤波器，点击右上角「导入 .msfilter」或在下方直接新建脚本。</div>}
+    </section>
+    <section className={fl.section}>
       <CustomFilters profile={profile} update={update} statuses={statuses} running={running} onReset={onReset} rawGyroOnly={raw} embedded
         library={library} store={busy||!ready?undefined:id=>void save(filters.findIndex(f=>f.id===id))}/>
     </section>

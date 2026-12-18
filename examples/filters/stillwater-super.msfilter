@@ -1,0 +1,37 @@
+{
+  "format": "msfilter-v1",
+  "api_version": 1,
+  "name": "喷喷手感 · 超级稳定",
+  "version": "2.0.0",
+  "stage": "before_builtin",
+  "requires_accel": false,
+  "params": {
+    "hold_deg": 0.1,
+    "vertical": 1.5,
+    "free_dps": 32,
+    "rebound_deg": 0.32
+  },
+  "ranges": {
+    "hold_deg": {
+      "min": 0.02,
+      "max": 0.3,
+      "step": 0.01
+    },
+    "vertical": {
+      "min": 1,
+      "max": 2,
+      "step": 0.05
+    },
+    "free_dps": {
+      "min": 12,
+      "max": 60,
+      "step": 1
+    },
+    "rebound_deg": {
+      "min": 0,
+      "max": 0.8,
+      "step": 0.01
+    }
+  },
+  "source": "// 喷喷手感 · 超级稳定  |  腰射和走路用，开镜层可单独取消勾选。\n// 接入「内置滤波之前」，屏幕角速度为 °/s，时间为秒。\n// hold_deg   起步转角。越大越稳，小幅修正也越难起步。\n// vertical   纵向起步转角倍率。设为 1 时两个方向的门槛相同。\n// free_dps   快速转动完全放行的速度。越小越容易快速转身。\n// rebound_deg   快速转动后额外容纳的反向转角。设为 0 关闭额外抑制。\n\nfn ease(t) {\n    if t <= 0.0 { return 0.0; }\n    if t >= 1.0 { return 1.0; }\n    t * t * (3.0 - 2.0 * t)\n}\n\nfn axis(v, prior, radius, dt, fast, extra, direct) {\n    // 每轴记住最近一小段有符号的转角。来回晃动会互相抵消。\n    // 接近静止时更快回中，避免沿用上一次转身的方向。\n    let speed = abs(v);\n    let tau = 0.022 + 0.098 * ease(speed / (18.0 * radius));\n    let half = exp(-0.5 * dt / tau);\n    let carry = prior * half * half;\n    let step = v * tau * (1.0 - half);\n    let mid = prior * half + step;\n    let next = carry + step * (1.0 + half);\n\n    // 快转可以留下额外转角。减速时保留其自然衰减，反向则直接消耗它。\n    let cap = 1.6 * radius + extra * ease((speed / fast - 1.0) * 0.5);\n    let bound = max(cap, abs(carry));\n    next = min(bound, max(-bound, next));\n\n    // 用区间中点估计本次增益。只缩放当前输入，不补发历史位移。\n    let along = if v < 0.0 { -mid } else { mid };\n    let open = ease((along / radius - 1.0) / 0.6);\n    [next, v * (direct + (1.0 - direct) * open)]\n}\n\nfn process(sample, params) {\n    let x = sample.x;\n    let y = sample.y;\n    let dt = sample.dt;\n    if sample.stage != \"before_builtin\" || dt <= 0.0 {\n        return [x, y, sample.z];\n    }\n    if !this.contains(\"x\") {\n        this.x = 0.0;\n        this.y = 0.0;\n        this.hold = min(0.30, max(0.02, params.hold_deg ?? 0.10));\n        this.pitch = this.hold * min(2.0, max(1.0, params.vertical ?? 1.50));\n        this.fast = min(60.0, max(12.0, params.free_dps ?? 32.0));\n        this.extra = min(0.8, max(0.0, params.rebound_deg ?? 0.32));\n    }\n\n    // 快速转动按合速度放行，保留斜向转身的原始方向。\n    let direct = ease(2.0 * sqrt(x*x + y*y) / this.fast - 1.0);\n    let h = axis(x, this.x, this.hold, dt, this.fast, this.extra, direct);\n    let v = axis(y, this.y, this.pitch, dt, this.fast, this.extra, direct);\n    this.x = h[0];\n    this.y = v[0];\n    [h[1], v[1], sample.z]\n}\n"
+}

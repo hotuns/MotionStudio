@@ -1,12 +1,12 @@
 import {SegmentedControl} from './SegmentedControl';
-import {controllerInputLabel, type ControllerLayout} from './controller-layout';
-import {useEffect,useState} from 'react';
+import {controllerInputLabel, unavailableExtension, isExtension, extensionInfo, type ControllerLayout} from './controller-layout';
+import {useContext,useEffect,useState} from 'react';
 import {chordParts,inputs,outputLabel,wheelOutputs,type Action,type TriggerSettings} from '../types';
 import {MAX_DELAY_MS,triggerDefaults,triggerCompetition,type TriggerBinding} from '../mapping-triggers';
 import {t} from '../i18n';
 import {Range,Toggle} from './Controls';
 import {OptionPicker} from './OptionPicker';
-import {PadInputList} from './PadInputPicker';
+import {PadInputCaptureContext,PadInputList} from './PadInputPicker';
 import {padChoices, outputChoices} from './binding-choices';
 import {controllerCategory,controllerGroups} from './controller-catalog';
 import editorStyles from './ActionEditor.module.css';
@@ -32,7 +32,8 @@ export function ControllerInputChoices({value, combo, split = false, layout = 'x
   onRecordOuter?: () => void;
 }) {
   const parts = chordParts(value);
-  const groups = controllerGroups(allowed, split);
+  const device = useContext(PadInputCaptureContext)?.device;
+  const groups = controllerGroups(allowed.filter(key=>parts.includes(key)||!unavailableExtension(key,device)), split);
   const [category, setCategory] = useState(() => controllerCategory(parts[parts.length - 1] ?? '', split));
   // Follow captured input as well as manual selection, without resetting a browsed category.
   useEffect(() => {
@@ -53,8 +54,9 @@ export function ControllerInputChoices({value, combo, split = false, layout = 'x
         const combine = combo && !exclusive.includes(key) && !parts.some(part => exclusive.includes(part));
         const disabled = combine && !selected && (parts.length >= 4 || parts.some(part => inputConflict(part, key)));
         const next = !combine ? key : (selected ? parts.filter(part => part !== key) : [...parts, key]).join('+');
-        const name = controllerInputLabel(key,layout,split);
-        return <button type="button" key={key} aria-label={'选择输入 '+name} title={name}
+        const name = controllerInputLabel(key,layout,split,device);
+        const title = isExtension(key) && !(split && key==='misc2') ? extensionInfo(key,device) : name;
+        return <button type="button" key={key} aria-label={'选择输入 '+name} title={title}
           aria-pressed={selected} disabled={disabled} onClick={() => onChange(next)}>{name}</button>;
       })}
     </div>}

@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import type {Status} from '../types';
-import {inputLabel,outputLabel} from '../types';
+import {controllerInputLabel} from './controller-layout';
+import {chordParts,outputLabel} from '../types';
 import {t} from '../i18n';
 import {triggerNames} from './BindingFields';
 import {actionOutputLabel,gamepadControlLabel} from './GamepadBindingEditor';
@@ -13,6 +14,7 @@ const reasons:Record<string,string>={
   waiting_release:'等待松手',claimed:'已被同键其他动作接管',consumed:'已优先触发组合键',
 };
 export function MappingStatusPanel({status,profileId}:{status?:Status;profileId?:string}) {
+  const inputLabel=(value:string)=>chordParts(value).map(part=>controllerInputLabel(part,'xbox',(status?.device?.touchpads??0)>=2,status?.device)).join(' + ');
   const running=!!status&&status.profile_id===profileId&&status.emitting&&!status.binding_capture&&!status.ui_navigation;
   const entries=running?(status.mapping??[]):[];
   const relevant=entries.filter(row=>row.reason!=='idle');

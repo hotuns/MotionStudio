@@ -50,6 +50,9 @@
   border-bottom:1px solid var(--panel-border); max-width:none;
 }
 .toolbar .connectionActions { margin-inline-start:auto; padding:0; align-items:center; }
+.apexInput { display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding-bottom:var(--gutter); margin-bottom:var(--gutter); border-bottom:1px solid var(--panel-border); }
+.apexInput small { color:var(--text-muted); line-height:1.6; }
+.apexInput > [role="group"] { max-width:100%; flex-wrap:wrap; }
 .workspace > .assistant { max-width:760px; padding:var(--gutter); background:var(--bg-2); border-radius:16px; border:1px solid var(--panel-border); }
 .monitor,.inspector,.calibration {
   border-radius:16px; border:1px solid var(--panel-border); padding:var(--gutter);

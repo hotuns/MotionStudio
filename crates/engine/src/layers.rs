@@ -428,6 +428,9 @@ pub fn validate(base: &Profile) -> Result<()> {
                 ensure!(value.as_bool() == Some(enabled), "DualSense feedback routing is a base-profile setting");
             }
         }
+        if let Some(effect) = layer.settings.get("feedback").and_then(|v| v.get("flydigi")) {
+            ensure!(serde_json::from_value::<crate::haptics::flydigi::Config>(effect.clone())? == base.feedback.flydigi, "Flydigi settings belong to the base profile");
+        }
         if let Some(enabled) = layer.settings.get("feedback").and_then(|v| v.get("audio_haptics_enabled")) {
             ensure!(enabled.as_bool() == Some(base.feedback.audio_haptics_enabled), "Audio haptics mode is a base-profile device setting; layers may change its gain");
         }

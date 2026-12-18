@@ -29,7 +29,7 @@ export function MotionActionList({kind, profile, device, blocked = false, update
   const limit = isMotion ? 64 : 32;
   const inputText = (action: MotionAction) =>
     action.kind === 'turn'
-      ? chordParts(action.value.input).map(part => controllerInputLabel(part, layout, split)).join(' + ')
+      ? chordParts(action.value.input).map(part => controllerInputLabel(part, layout, split, device)).join(' + ')
       : motionActionLabels(action).input;
 
   return (

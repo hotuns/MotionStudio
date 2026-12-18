@@ -4,7 +4,7 @@ import {
   chordParts,
   wheelOutputs,
   type Action,
-  type CueStrength,
+  type CueStrength, type CoilCue, type CueLevel,
   type GamepadBinding,
   type LayerCue,
   type Profile,
@@ -16,7 +16,7 @@ import {actionOutputLabel} from './GamepadBindingEditor';
 import {convertGamepadToAction, patchCommand, type CommandRef} from './mapping-commands';
 import styles from './ControlCommandList.module.css';
 
-export const cueOptions: readonly (readonly [CueStrength, string])[] = [
+export const cueOptions: readonly (readonly [CueLevel, string])[] = [
   ['off', '关闭'],
   ['low', '轻'],
   ['medium', '中'],
@@ -149,22 +149,55 @@ export function CommandGearDrawer({
 }
 
 
-function CuePicker({label,value,onChange}:{label:string;value?:CueStrength;onChange:(strength:CueStrength)=>void}) {
-  return <label className={styles.cueChoice}>
-    <span>{label}</span>
-    <select aria-label={label} value={value??'off'} onChange={e=>onChange(e.currentTarget.value as CueStrength)}>
-      {cueOptions.map(([key,text])=><option key={key} value={key}>{t(text)}</option>)}
-    </select>
-  </label>;
+export const patterns={click:'清脆点击',shot:'击发冲击',heavy:'强力后坐',double:'双击提示',ramp:'渐强震动',latch:'机械卡扣'};
+export const destinations={left_grip:'左握把',right_grip:'右握把',grips:'双握把',left_trigger:'左扳机',right_trigger:'右扳机',triggers:'双扳机',all:'全部音圈'};
+export function cueMode(profile?:Profile) {
+  const feedback=profile?.feedback;
+  if(feedback?.rumble_enabled===false)return 'off';
+  return feedback?.flydigi?.model==='apex6'&&feedback.flydigi.mix?'coils':'standard';
+}
+function CuePicker({label,value,onChange,mode}:{label:string;value?:CueStrength;mode:ReturnType<typeof cueMode>;onChange:(strength:CueStrength)=>void}) {
+  if(mode==='off')return null;
+  // Preserve the preset when editing fallback strength.
+  const cue=typeof value==='object'?value.coil:undefined;
+  const level=typeof value==='string'?value:cue?.strength??'off';
+  return <>
+    <label className={styles.cueChoice}>
+      <span>{label}</span>
+      <select aria-label={label} value={level} onChange={e=>{
+        const strength=e.currentTarget.value as CueLevel;
+        onChange(cue&&strength!=='off'?{coil:{...cue,strength}}:strength);
+      }}>
+        {cueOptions.map(([key,text])=><option key={key} value={key}>{t(text)}</option>)}
+      </select>
+    </label>
+    {mode==='coils'&&level!=='off'&&<>
+      <label className={styles.cueChoice}><span>触觉预设</span>
+        <select value={cue?.pattern??''} onChange={e=>{
+          const pattern=e.currentTarget.value as CoilCue['pattern'];
+          onChange(pattern?{coil:{strength:level,pattern,motor:cue?.motor??'grips'}}:level);
+        }}>
+          <option value="">普通震动</option>
+          {Object.entries(patterns).map(([key,text])=><option key={key} value={key}>{t(text)}</option>)}
+        </select>
+      </label>
+      {cue&&<label className={styles.cueChoice}><span>反馈位置</span>
+        <select value={cue.motor} onChange={e=>onChange({coil:{...cue,motor:e.currentTarget.value as CoilCue['motor']}})}>
+          {Object.entries(destinations).map(([key,text])=><option key={key} value={key}>{t(text)}</option>)}
+        </select>
+      </label>}
+    </>}
+  </>;
 }
 
 export function CommandSettings({value,output,profile,refTarget,analog,selector,onChange}:{
   value:GamepadBinding & Partial<Omit<Action,"threshold">>;output:string;profile?:Profile;refTarget:CommandRef;
   analog:boolean;selector:'hidden'|'dropdown'|'buttons';onChange:(patch:Partial<Action>)=>void;
 }) {
+  const mode=cueMode(profile);
   const parts=chordParts(output);
   const layers=parts.filter(p=>p.startsWith('layer:'));
-  const threshold=analog ? value.haptic && value.haptic!=='off' : hasAnalogCondition(value.input);
+  const threshold=analog ? mode!=='off' && value.haptic && value.haptic!=='off' : hasAnalogCondition(value.input);
   return <div className={styles.gearSection}>
     {!analog && <ActionTriggerFields action={value} cycling={value.cycle} selector={selector}
       holdLayer={layers.some(p=>p.startsWith('layer:hold:'))}
@@ -177,13 +210,13 @@ export function CommandSettings({value,output,profile,refTarget,analog,selector,
     </>}
     {threshold && <Range label={analog?'触觉触发阈值':'触发阈值'} value={value.threshold??0.5}
       min={0} max={0.95} step={0.05} onChange={threshold=>onChange({threshold})}/>}
-    {!layers.length ? <CuePicker label="触发触觉强度" value={value.haptic} onChange={haptic=>onChange({haptic})}/> :
+    {!layers.length ? <CuePicker mode={mode} label="触发触觉强度" value={value.haptic} onChange={haptic=>onChange({haptic})}/> :
       layers.map(token=>{
         const cue:LayerCue=value.layer_cues?.[token]??{haptic:value.haptic};
         const patch=(update:LayerCue)=>onChange({layer_cues:{...value.layer_cues,[token]:{...cue,...update}}});
         return <div key={token} className={styles.cueRow}>
           <span className={styles.cueHeader}>{actionOutputLabel(token,profile?.virtual_gamepad??'none',profile?.layers)}</span>
-          <CuePicker label="切层震动" value={cue.haptic} onChange={haptic=>patch({haptic})}/>
+          <CuePicker mode={mode} label="切层震动" value={cue.haptic} onChange={haptic=>patch({haptic})}/>
           <Toggle label="切换时显示层名" value={!!cue.show_name} onChange={show_name=>patch({show_name})}/>
         </div>;
       })}

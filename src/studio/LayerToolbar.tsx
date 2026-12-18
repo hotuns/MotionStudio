@@ -37,12 +37,14 @@ export function LayerToolbar(props: Props) {
   const [creating, setCreating] = useState(false);
   const [managing, setManaging] = useState(false);
   const language = useLanguage();
-  const recording = !!useContext(PadInputCaptureContext)?.recording;
-  const split = (status?.device?.touchpads ?? 0) >= 2;
-  const layout = useControllerLayout(status?.device);
+  const capture = useContext(PadInputCaptureContext);
+  const recording = !!capture?.recording;
+  const device = capture?.device ?? status?.device;
+  const split = capture?.split ?? ((status?.device?.touchpads ?? 0) >= 2);
+  const layout = useControllerLayout(device);
   const inputLabel = useMemo(
-    () => (value: string) => chordParts(value).map(k => controllerInputLabel(k, layout, split)).join(' + '),
-    [layout, split, language],
+    () => (value: string) => chordParts(value).map(k => controllerInputLabel(k, layout, split, device)).join(' + '),
+    [layout, split, language, device],
   );
   const layers = profile.layers ?? [];
   const counts = useMemo(() => layers.map(l => changeRows(profile, l, inputLabel).length), [profile, layers, inputLabel]);
@@ -55,7 +57,7 @@ export function LayerToolbar(props: Props) {
   function triggerSummary(layer: ProfileLayer) {
     if (layer.input) {
       const mode = layer.activation_mode === 'toggle' ? t('按一下切换') : t('按住启用');
-      return `${mode} · ${simpleTriggerLabel(layer, layout, split)}`;
+      return `${mode} · ${simpleTriggerLabel(layer, layout, split, device)}`;
     }
     const sources = commandSources(profile, layer.id);
     if (sources.length) {

@@ -3,6 +3,8 @@ import {t} from '../i18n';
 import type {GamepadBindingRecording} from '../pad-capture';
 import {OptionPicker, type PickerGroup} from './OptionPicker';
 import {padInputLabel} from './binding-choices';
+import {controllerInputLabel, extensionInfo, extensionLegends, extensionWarning, isExtension,
+  unavailableExtension, type ControllerIdentity} from './controller-layout';
 import {StudioIcon} from './StudioIcon';
 import styles from './PadInputPicker.module.css';
 
@@ -11,6 +13,7 @@ export const PadInputCaptureContext = createContext<{
   available: boolean;
   locked: boolean;
   split: boolean;
+  device?: ControllerIdentity | null;
   recording?: GamepadBindingRecording & {controlId?: string};
   start: (request: PadPickerRequest) => void;
   cancel: (controlId: string) => void;
@@ -82,7 +85,26 @@ export function PadInputList({label, parts, choices, onChange, min = 0, max, dis
   const locked = disabled || !!capture?.locked;
   const single = max === 1;
   const canAdd = parts.length < max;
-  const groups = canAdd ? choices() : single ? choices(0) : [];
+  const device = context?.device;
+  const keyLabel = (key:string) => controllerInputLabel(key, 'xbox', context?.split, device);
+  const warning = extensionWarning(parts, device);
+  const options = (index?:number) => choices(index).map(group => ({...group,
+    options: group.options.flatMap(option => {
+      const key = option.value;
+      if (!isExtension(key) || (context?.split && key === 'misc2')) return [option];
+      const missing = unavailableExtension(key, device);
+      if (missing && (index == null || parts[index] !== key)) return [];
+      const common = t(padInputLabel(key));
+      const physical = keyLabel(key);
+      // A user-defined action can itself contain the generic button name.
+      const label = option.localize === false && option.label.endsWith(' · ' + common)
+        ? option.label.slice(0, -common.length) + physical
+        : option.label === common || option.label === padInputLabel(key) ? physical : option.label;
+      return [{...option, label, title:extensionInfo(key, device), disabled:missing || option.disabled,
+        search:[option.search, common, physical, extensionLegends[key], key].join(' ')}];
+    }),
+  }));
+  const groups = canAdd ? options() : single ? options(0) : [];
   const add = (input: string) => {
     if (input && (canAdd || single)) onChange(single ? [input] : [...parts, input]);
   };
@@ -92,16 +114,17 @@ export function PadInputList({label, parts, choices, onChange, min = 0, max, dis
     <StudioIcon name="keybinds" size={16}/>
     {parts.map((part, i) => part !== fixedInput && <div key={i} className={styles.key}>
       <OptionPicker label={single ? label : t(label) + ' ' + (i + 1)} value={part}
-        groups={single ? groups : choices(i)} disabled={locked}
+        groups={single ? groups : options(i)} disabled={locked}
         onChange={next => onChange(parts.map((input, j) => j === i ? next : input))}/>
       {parts.length > min && <button type="button" className="ghost-btn" disabled={locked}
-        aria-label={t('移除输入 {0}').replace('{0}', t(padInputLabel(part, context?.split)))}
+        aria-label={t('移除输入 {0}').replace('{0}', keyLabel(part))}
         onClick={() => onChange(parts.filter((_, j) => j !== i))}>×</button>}
     </div>)}
     {canAdd && <OptionPicker label={addLabel} placeholder={placeholder} value={null} groups={groups}
       disabled={locked} onChange={add}/>}
   </div>;
-  if (!listen || (!single && !canAdd)) return box;
+  const hint = warning && <p className={styles.hint} role="status">{warning}</p>;
+  if (!listen || (!single && !canAdd)) return hint ? <div className={styles.field}>{box}{hint}</div> : box;
   return <div className={styles.field}>
     <PadInputRow recording={!!recording} disabled={!recording && (locked || !capture?.available)}
       recordText={single && !canAdd ? '监听替换' : '监听添加'}
@@ -117,9 +140,10 @@ export function PadInputList({label, parts, choices, onChange, min = 0, max, dis
       }}>
       {box}
     </PadInputRow>
+    {hint}
     {recording && <p className={styles.hint} role="status">
       {recording.waitingForNeutral ? '请先松开当前输入并让摇杆回中。' :
-        recording.preview?.length ? <><strong translate="no">{recording.preview.map(input => t(padInputLabel(input, capture?.split))).join(' + ')}</strong> · 松开后完成录入</> :
+        recording.preview?.length ? <><strong translate="no">{recording.preview.map(keyLabel).join(' + ')}</strong> · 松开后完成录入</> :
         '请按下或接触要录入的手柄输入。'}
       <br/>录入期间暂停游戏输出，Esc 可取消。
     </p>}

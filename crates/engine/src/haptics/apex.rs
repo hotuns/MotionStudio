@@ -15,21 +15,28 @@ pub struct Apex {
     pub uid: Vec<u8>,
     slot: u8,
     dirty: bool,
+    grips: bool,
     cancel: Arc<AtomicBool>,
     probe: Option<(u8, Instant)>,
     next_probe: Instant,
 }
 impl Apex {
-    pub fn new(
+    #[cfg(test)]
+    pub fn new(io: Box<dyn Transport>, cancel: Arc<AtomicBool>, expected: Option<Vec<u8>>) -> Result<Self> {
+        Self::open(io,cancel,expected,false,true,false)
+    }
+    pub fn open(
         io: Box<dyn Transport>,
         cancel: Arc<AtomicBool>,
         expected: Option<Vec<u8>>,
+        triggers: bool, grips: bool, detect: bool,
     ) -> Result<Self> {
         let mut s = Self {
             io,
             uid: Vec::new(),
             slot: 0,
             dirty: false,
+            grips,
             cancel,
             probe: None,
             next_probe: Instant::now() + Duration::from_millis(500),
@@ -39,6 +46,7 @@ impl Apex {
             matches!(info[0], 150 | 152) && matches!(info[1], 0 | 1) && info[24] & 0x80 != 0,
             "Selected APEX does not report supported Pro linear grips over USB/receiver"
         );
+        if detect { return Ok(s); }
         s.uid = s.ask(4, &[], 16, false, true)?;
         ensure!(
             s.uid.iter().any(|b| *b != 0),
@@ -54,9 +62,10 @@ impl Apex {
         protocol::restore(&map)?;
         ensure!(!s.cancel.load(Ordering::Acquire), "Haptic setup cancelled");
         s.dirty = true;
-        if let Err(error) =
-            s.io.write(&frame(0x53, &[1, 2, 0]))
-                .and_then(|_| s.io.write(&frame(0x53, &[1, 0x12, 2, 0x40, 0])))
+        let trigger_mode: &[u8] = if triggers { &[1, 2, 3, 0, 0x40] } else { &[1, 2, 0] };
+        let grip_mode = &[1, 0x12, 2, 0x40, 0];
+        if let Err(error) = s.io.write(&frame(0x53, trigger_mode))
+                .and_then(|_| if grips { s.io.write(&frame(0x53, grip_mode)) } else { Ok(()) })
         {
             return match s.stop() {
                 Ok(()) => Err(error),
@@ -120,9 +129,13 @@ impl Apex {
         }
         Ok((slot, mapping))
     }
+    #[cfg(test)]
     pub fn write(&mut self, samples: [[f32; 2]; 8]) -> Result<()> {
+        self.send(&protocol::waveform(samples))
+    }
+    pub fn send(&mut self, packet:&[u8;32])->Result<()> {
         self.check_identity()?;
-        self.io.write(&protocol::waveform(samples))
+        self.io.write(packet)
     }
     fn check_identity(&mut self) -> Result<()> {
         for _ in 0..128 {
@@ -174,10 +187,11 @@ impl Apex {
             "APEX identity changed before motor restore"
         );
         let first = self.io.write(&frame(0x53, &[1, 2, 0]));
-        let second = self.io.write(&frame(0x53, &[1, 0x12, 0]));
+        let second = if self.grips { self.io.write(&frame(0x53, &[1, 0x12, 0])) } else { Ok(()) };
         let (_, mapping) = self.motor_map(false).context("Reading APEX motor profile during restoration")?;
         let mut error = first.err().or(second.err());
         for command in protocol::restore(&mapping)? {
+            if !self.grips && command[5] >= 0x10 { continue; }
             if let Err(e) = self.io.write(&command) {
                 error.get_or_insert(e);
             }
