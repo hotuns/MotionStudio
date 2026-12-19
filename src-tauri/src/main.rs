@@ -491,6 +491,8 @@ async fn save_settings(
         }
         settings.calibrations = current.calibrations.clone();
         settings.motion_calibrations = current.motion_calibrations.clone();
+        // Only a successful physical speaker command commits this preference.
+        settings.dualsense_speaker_volume = current.dualsense_speaker_volume;
         settings.selected_profile = current.selected_profile.clone();
         settings.device_profiles = current.device_profiles.clone();
         settings.games = current.games.clone();
@@ -620,6 +622,7 @@ fn start_entry(state: &AppState, entry: ProfileEntry, settings: &Settings, path:
     let (auto_hide, hide_target) = settings.hiding_for(path);
     state.client.request(Command::Start {
         config: Box::new(RunConfig {
+            dualsense_speaker_volume: settings.dualsense_speaker_volume,
             flydigi_input: settings.flydigi_inputs.get(&path.to_ascii_lowercase()).copied().unwrap_or_default(),
             profile_file: state.store.profile_path(&entry.id).map_err(text)?,
             profile_id: entry.id,

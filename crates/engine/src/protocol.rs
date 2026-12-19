@@ -8,12 +8,17 @@ use std::{
 
 // v53 adds typed Flydigi hardware feedback and preview.
 // v55 adds per-interface input preferences and native APEX diagnostics.
-pub const PROTOCOL_VERSION: u32 = 55;
+// v56 carries the physical speaker level on the first native feedback frame.
+pub const PROTOCOL_VERSION: u32 = 56;
 pub const MAX_MESSAGE: usize = 512 * 1024;
+
+pub fn default_speaker_volume() -> u8 { 25 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunConfig {
+    #[serde(default = "default_speaker_volume")]
+    pub dualsense_speaker_volume: u8,
     #[serde(default)]
     pub flydigi_input: crate::sdl::FlydigiInput,
     pub profile_id: String,

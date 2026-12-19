@@ -330,7 +330,17 @@ pub async fn dualsense_output(
     crate::background(move || {
         let _lock = state.operations.lock().map_err(crate::text)?;
         if !enabled(&state.store.root, "dualsense") { return Err("Plugin disabled".into()); }
-        state.client.request(motion_core::protocol::Command::SetControllerAudio { device_id, output, volume })
+        state.client.request(motion_core::protocol::Command::SetControllerAudio { device_id, output, volume })?;
+        if matches!(output, motion_core::dualsense_relay::AudioOutput::Speaker) {
+            let mut current = state.settings.lock().map_err(crate::text)?;
+            if current.dualsense_speaker_volume != volume {
+                let mut next = current.clone();
+                next.dualsense_speaker_volume = volume;
+                state.store.save_settings(&next).map_err(|_| "Speaker volume not saved".to_string())?;
+                *current = next;
+            }
+        }
+        Ok(())
     }).await
 }
 

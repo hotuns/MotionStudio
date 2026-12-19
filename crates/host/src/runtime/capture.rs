@@ -623,7 +623,11 @@ impl Capture {
     }
 
     pub fn set_controller_audio(&self, report: [u8; 47]) -> Result<()> {
-        self.call(move |worker| worker.sdl.send_dualsense_effect(&report))
+        self.call(move |worker| {
+            // Drain an earlier route/resume before applying the user's newer level.
+            worker.feedback()?;
+            worker.sdl.send_dualsense_effect(&report)
+        })
     }
 
     pub fn light_error(&self) -> bool {

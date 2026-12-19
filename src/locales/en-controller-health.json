@@ -88,6 +88,8 @@
   "电量联动": "Battery level",
   "手柄麦克风": "Controller microphone",
   "手柄扬声器": "Controller speaker",
+  "应用后，所有游戏通过 DualSense 原生反馈播放的扬声器音效都会使用此音量。设为 0% 可静音。": "Apply to use this speaker level for DualSense native feedback in all games. Set it to 0% to mute the speaker.",
+  "音量已应用到手柄，但保存失败。请检查设置目录写入权限后重试。": "The controller volume changed, but could not be saved. Check write access to the settings folder and try again.",
   "应用音量": "Apply volume",
   "取消静音": "Unmute",
   "静音": "Mute",

@@ -3,6 +3,10 @@ use anyhow::{ensure, Result};
 use flexinput_core::Signal;
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedbackDevice { Standard, DualSense, Flydigi }
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct FeedbackConfig {
@@ -19,6 +23,10 @@ pub struct FeedbackConfig {
     pub haptic_tuning: crate::haptics::tuning::Tuning,
     pub left_trigger: crate::adaptive::Trigger,
     pub right_trigger: crate::adaptive::Trigger,
+    /// Older profiles inferred the writer from the enabled features.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feedback_device: Option<FeedbackDevice>,
+    pub dualsense_rumble: bool,
     pub dualsense_triggers: bool,
     pub dualsense_speaker: bool,
     pub dualsense_bt_haptics: bool,
@@ -36,6 +44,8 @@ impl Default for FeedbackConfig {
             haptic_tuning: Default::default(),
             left_trigger: Default::default(),
             right_trigger: Default::default(),
+            feedback_device: None,
+            dualsense_rumble: true,
             dualsense_triggers: false,
             dualsense_speaker: false,
             dualsense_bt_haptics: false,
@@ -47,7 +57,7 @@ impl Default for FeedbackConfig {
 pub enum HardwareRoute {
     #[default]
     Sdl,
-    DualSense,
+    DualSense { speaker: bool, grips: bool, triggers: bool },
     Flydigi { config: crate::haptics::flydigi::Config, grips: bool, pcm: bool },
 }
 impl HardwareRoute {
@@ -62,8 +72,12 @@ impl FeedbackConfig {
         // four-coil mixer already owns the grips.
         let pcm = native && self.audio_haptics_enabled;
         let grips = pcm || self.flydigi.mix().is_some();
-        if native && self.dualsense_native() {
-            HardwareRoute::DualSense
+        if self.dualsense_native() {
+            if native {
+                HardwareRoute::DualSense { speaker: self.dualsense_speaker, grips: self.dualsense_bt_haptics, triggers: self.dualsense_triggers }
+            } else { HardwareRoute::Sdl }
+        } else if self.feedback_device == Some(FeedbackDevice::Standard) {
+            HardwareRoute::Sdl
         } else if grips || self.flydigi.enabled() {
             HardwareRoute::Flydigi { config: self.flydigi, grips, pcm }
         } else {
@@ -73,17 +87,21 @@ impl FeedbackConfig {
 
     // Profiles shared by older Studio builds store individual native features separately.
     pub fn dualsense_native(&self) -> bool {
-        self.dualsense_bt_haptics || self.dualsense_triggers || self.dualsense_speaker
+        self.feedback_device.map_or(
+            self.dualsense_bt_haptics || self.dualsense_triggers || self.dualsense_speaker,
+            |device| device == FeedbackDevice::DualSense,
+        )
     }
 
     pub fn validate(&self) -> Result<()> {
         self.flydigi.validate()?;
         ensure!(self.flydigi_brightness.is_none_or(|v|v<=100),"Invalid Flydigi light limit");
-        ensure!(!(self.flydigi.enabled() && self.dualsense_native()), "请选择与实体手柄型号匹配的反馈模式");
+        if self.feedback_device.is_none() && self.dualsense_native() {
+            ensure!(!self.flydigi.enabled() && !self.audio_haptics_enabled, "请选择与实体手柄型号匹配的反馈模式");
+        }
         self.left_trigger.validate()?;
         self.right_trigger.validate()?;
         ensure!(self.haptic_tuning.valid(), "Invalid haptic filter");
-        ensure!(!(self.audio_haptics_enabled && self.dualsense_native()), "请选择与实体手柄型号匹配的反馈模式");
         ensure!(self.audio_haptics_gain.is_finite() && (0.0..=2.).contains(&self.audio_haptics_gain), "Audio haptics gain must be between 0 and 2");
         ensure!(
             self.rumble_gain.is_finite() && (0.0..=2.).contains(&self.rumble_gain),
@@ -103,6 +121,18 @@ pub struct FeedbackFrame {
     pub lightbar: Option<[f32; 3]>,
 }
 impl FeedbackFrame {
+    pub fn filter_native_rumble(&mut self, enabled: bool, gain: f32) {
+        if !enabled {
+            self.grip_updates.clear();
+            return;
+        }
+        for command in &mut self.grip_updates {
+            for level in &mut command[2..] {
+                *level = (f32::from(*level) * gain).round() as u8;
+            }
+        }
+    }
+
     pub fn read(device: &mut dyn flexinput_virtual::VirtualDevice) -> Self {
         let pins = device.poll_outputs();
         let get = |pin| {
@@ -137,6 +167,14 @@ pub struct FeedbackStatus {
     pub forwarded: u64,
     #[serde(default)]
     pub haptics: Option<crate::haptics::HapticStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dualsense_warning: Option<AudioWarning>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AudioWarning {
+    pub speaker: bool,
+    pub grips: bool,
+    pub reason: String,
 }
 #[derive(Default, Debug)]
 pub struct FeedbackPlan {
@@ -251,6 +289,35 @@ impl FeedbackRouter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn partial_legacy_native_and_explicit_device_routes() {
+        use crate::profile::GamepadTarget::{DualSense, None as NoPad};
+        let mut cfg: FeedbackConfig = serde_json::from_str(r#"{"dualsense_triggers":true,"rumble_enabled":false}"#).unwrap();
+        assert!(cfg.dualsense_rumble);
+        assert_eq!(cfg.hardware_route(DualSense), HardwareRoute::DualSense { speaker:false, grips:false, triggers:true });
+        cfg.feedback_device = Some(FeedbackDevice::DualSense);
+        cfg.audio_haptics_enabled = true;
+        cfg.validate().unwrap();
+        cfg.dualsense_speaker = true;
+        assert_eq!(cfg.hardware_route(NoPad), HardwareRoute::Sdl);
+        assert_eq!(cfg.hardware_route(DualSense), HardwareRoute::DualSense { speaker:true, grips:false, triggers:true });
+        assert_eq!(serde_json::to_value(&cfg).unwrap()["feedback_device"], "dual_sense");
+        cfg.feedback_device = Some(FeedbackDevice::Standard);
+        assert_eq!(cfg.hardware_route(DualSense), HardwareRoute::Sdl);
+        cfg.feedback_device = Some(FeedbackDevice::Flydigi);
+        assert!(cfg.hardware_route(DualSense).flydigi_grips());
+        assert!(!cfg.rumble_enabled && cfg.dualsense_triggers && cfg.dualsense_speaker);
+    }
+    #[test]
+    fn native_rumble_filter_preserves_order_and_other_channels() {
+        let mut frame = FeedbackFrame { grip_updates: vec![[3,4,18,255],[0;4],[3,0,10,20]],
+            speaker_test: Some(true), ..Default::default() };
+        frame.filter_native_rumble(true, 1.5);
+        assert_eq!(frame.grip_updates, [[3,4,27,255],[0;4],[3,0,15,30]]);
+        frame.filter_native_rumble(false, 1.);
+        assert!(frame.grip_updates.is_empty());
+        assert_eq!(frame.speaker_test, Some(true));
+    }
     #[test]
     fn grip_audio_can_start_and_stop_while_previous_hid_feedback_is_suspended() {
         let mut router = FeedbackRouter::default();

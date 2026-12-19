@@ -334,7 +334,8 @@ impl Runtime {
         }
         if let Some(scan)=&self.grip_playback {status.haptic_probe=Some(scan.report.clone());}
         if let Some(relay) = &self.sony_relay {
-            if let Some(usb)=relay.usb_status(){status.feedback.haptics=Some(usb);}
+            status.feedback.haptics = relay.audio_status();
+            status.feedback.dualsense_warning = relay.warning.clone();
             status.feedback.rumble = relay.rumble_levels();
             status.feedback.active = status.emitting && !self.output_paused() && !status.ui_navigation;
         }
@@ -508,7 +509,7 @@ impl Runtime {
         }
         let release = self.adaptive.update(None, [None; 2]);
         if self.sony_relay.is_none() { self.write_triggers(release)?; }
-        if let Some(relay) = &mut self.sony_relay { relay.update(false, [None; 2], &[], None, None, 0.)?; }
+        if let Some(relay) = &mut self.sony_relay { relay.update(false, 0, [None; 2], &[], None, None, 0.)?; }
         Ok(())
     }
     // Restore only controls already consumed by the mapping thread. A newer
@@ -573,7 +574,7 @@ impl Runtime {
                 Route::Apex => cfg.audio_haptics_enabled && self.probe_port.ready()
                     && self.haptics.as_ref().is_some_and(|h| h.bus.identity().is_some()),
                 Route::DualSense => cfg.dualsense_native() && self.probe_port.ready()
-                    && self.sony_relay.is_some(),
+                    && self.sony_relay.as_ref().is_some_and(|relay| relay.grips_enabled),
                 Route::Rumble => cfg.rumble_enabled && self.sony_relay.is_none()
                     && (self.haptics.as_ref().is_some_and(|h| h.bus.identity().is_some())
                         || self.status.device.as_ref().is_some_and(|d| d.rumble)),
@@ -704,7 +705,7 @@ impl Runtime {
         let now = Instant::now();
         let coil = match pending {
             motion_core::profile::CueStrength::Coil(cue) if enabled && !probing
-                && self.engine.as_ref().is_some_and(|e|e.profile.feedback.flydigi.mix().is_some()) => Some(cue),
+                && route.flydigi_grips() && self.engine.as_ref().is_some_and(|e|e.profile.feedback.flydigi.mix().is_some()) => Some(cue),
             _=>None,
         };
         if enabled && !pending.off() && coil.is_none() {
@@ -724,7 +725,7 @@ impl Runtime {
             .map(|e| motion_core::adaptive::resolve(e.profile.feedback.right_trigger,
                 e.profile.feedback.left_trigger, &e.profile.trigger_stages, &e.profile.input))
             .or_else(|| self.trigger_preview.as_ref().map(|p| p.triggers));
-        let incoming = frame.as_ref().filter(|_| native && active)
+        let incoming = frame.as_ref().filter(|_| native && active && matches!(route, HardwareRoute::DualSense { triggers: true, .. }))
             .map_or([None; 2], |f| f.trigger_updates);
         if active && !probing && !self.output_paused() && self.engine.as_ref().is_some_and(|e| e.profile.virtual_gamepad == GamepadTarget::DualSense && !e.is_measuring()) {
             if let (Some(worker),Some(frame))=(&self.haptics,&frame) { worker.bus.incoming(frame.trigger_updates); }
@@ -779,18 +780,23 @@ impl Runtime {
                 self.grip_rumble.as_ref()
                     .map_or([0.; 2], |bus| bus.levels(active && cfg.rumble_enabled))
             };
-            let grips = if cfg.flydigi.force_pad() && cfg.audio_haptics_enabled {
+            let grips = if route.flydigi_grips() && cfg.flydigi.force_pad() && cfg.audio_haptics_enabled {
                 grips.map(|v| (v*cfg.audio_haptics_gain).min(1.))
             } else { grips };
             let cue = self.cue_level;
             let mixed = grips.map(|level| level.max(cue));
+            let had_light = self.feedback.status.lightbar.is_some();
             let mut plan = self.feedback.tick(&frame, &cfg, active || self.cue_until.is_some(), now, mixed);
             if self.indicators.rgb.is_some() && !self.sdl.as_ref().is_some_and(Capture::light_error) {
                 plan.lightbar = None;
                 plan.clear_lightbar = false;
             }
             if let Some(relay) = &mut self.sony_relay {
-                if let Some(command) = frame.grip_updates.last() { self.relay_game_grip = *command; }
+                frame.filter_native_rumble(active && cfg.dualsense_rumble, cfg.rumble_gain);
+                if !active || !cfg.dualsense_rumble || probing {
+                    if self.relay_game_grip != [0; 4] { frame.grip_updates.push([0; 4]); }
+                    self.relay_game_grip = [0; 4];
+                } else if let Some(command) = frame.grip_updates.last() { self.relay_game_grip = *command; }
                 if cue > 0. || was_cue {
                     let mut grip = self.relay_game_grip;
                     if cue > 0. {
@@ -806,15 +812,17 @@ impl Runtime {
                 }
                 if let Err(error) = relay.update(
                     active,
+                    self.config.as_ref().map_or(0, |c| c.dualsense_speaker_volume),
                     changes,
                     &frame.grip_updates,
-                    plan.lightbar,
+                    plan.lightbar.or_else(|| (plan.clear_lightbar && had_light).then_some([0.; 3])),
                     frame.speaker_test,
                     cfg.audio_haptics_gain,
                 ) {
                     self.fault(error.to_string());
                     return;
                 }
+                if probing && !relay.grips_enabled { self.end_grip_playback(); }
             }
             let levels = self.sony_relay.as_ref().map_or(self.feedback.status.rumble, |r| r.rumble_levels());
             self.signals.motors(if active { levels } else { [0.; 2] });
@@ -829,12 +837,6 @@ impl Runtime {
                     frame.grip_updates.last().map(|v| [v[0], v[1]]),
                 );
                 grips.bus.update(active, gain, [0.; 2]);
-                let status = grips.bus.status();
-                self.feedback.status.haptics = Some(status.clone());
-                if let Some(error) = status.error {
-                    self.fault(error);
-                    return;
-                }
             }
             if let Some(limit)=cfg.flydigi_brightness.filter(|_| self.status.device.as_ref().is_some_and(|d|d.vendor==0x37d7)) {
                 plan.lightbar=plan.lightbar.map(|rgb|rgb.map(|v|v * f32::from(limit)/100.));
@@ -914,13 +916,9 @@ impl Runtime {
         self.end_grip_playback();
         self.probe_port = Default::default();
         self.grip_rumble.take();
-        if let Some(mut relay) = self.sony_relay.take() {
-            if let Some(mut grips) = relay.bluetooth_audio.take() {
-                let stopped = grips.stop();
-                self.feedback.status.haptics = Some(grips.bus.status());
-                stopped?;
-            }
-        }
+        // Relay drop suspends and joins optional audio workers. A failed audio
+        // transport must not turn a normal mapping stop into an output fault.
+        self.sony_relay.take();
         if let Some(mut session) = self.haptics.take() {
             if let (Some(device), Some(uid)) = (&self.status.device, session.bus.identity()) {
                 self.haptic_identity = Some((device.path.clone(), uid));
@@ -1131,6 +1129,7 @@ impl Runtime {
     }
     fn start_prepared(&mut self, config: RunConfig, candidate: Candidate) -> Result<()> {
         self.finish_precision(true);
+        anyhow::ensure!(config.dualsense_speaker_volume <= 100, "Invalid controller volume");
         config.io_rates.validate()?;
         let prepared = candidate.unwrap_or_else(|| Prepared::build(&config.profile))?;
         if config.device_path.trim().is_empty() {
@@ -1259,10 +1258,10 @@ impl Runtime {
                     self.haptics = Some(motion_core::haptics::Session::open(factory, expected, flydigi, grips, None)?);
                 }
                 let sink: Box<dyn Sink + Send> = if target == GamepadTarget::DualSense {
-                    if route == HardwareRoute::DualSense {
+                    if let HardwareRoute::DualSense { speaker, grips, .. } = route {
                         let device = self.status.device.as_ref().context("Selected controller unavailable")?;
                         self.sony_relay = Some(motion_core::dualsense_relay::Relay::open(
-                            device,
+                            device, speaker, grips,
                             self.sdl.as_ref().context("SDL unavailable")?.effect_writer(),
                         )?);
                     }
@@ -1273,11 +1272,11 @@ impl Runtime {
                         Some(sink)
                     } else if let Some(apex) = self.haptics.as_ref().filter(|_| matches!(route, HardwareRoute::Flydigi { pcm: true, .. })) {
                         Some(self.probe_port.connect(apex.bus.pcm_sink(), apex.bus.pcm_sink()))
-                    } else if route == HardwareRoute::DualSense {
-                        self.sony_relay.as_ref().and_then(|relay| {
-                            let game = relay.pcm_sink()?;
-                            let probe = relay.pcm_sink()?;
-                            Some(self.probe_port.connect(game, probe))
+                    } else if let Some(relay) = &self.sony_relay {
+                        relay.pcm_sink().map(|game| {
+                            if let Some(probe) = relay.pcm_sink().filter(|_| relay.grips_enabled) {
+                                self.probe_port.connect(game, probe)
+                            } else { game }
                         })
                     } else {
                         if self.status.device.as_ref().is_some_and(|d| d.gamepad && d.origin != InputOrigin::Virtual
@@ -1829,6 +1828,7 @@ impl Runtime {
                             let profile =
                                 parse_profile(include_str!("../../../examples/blank.toml"))?;
                             self.start(RunConfig {
+                                dualsense_speaker_volume: motion_core::protocol::default_speaker_volume(),
                                 flydigi_input,
                                 profile_id: "__studio_ui__".into(),
                                 profile,
@@ -1937,7 +1937,13 @@ impl Runtime {
                                     device.id == device_id && device.origin == motion_core::sdl::InputOrigin::Physical
                                     && motion_core::dualsense_relay::supports_triggers(device)),
                                 "Select a physical DualSense");
-                            capture.set_controller_audio(output.report(volume)?)
+                            capture.set_controller_audio(output.report(volume)?)?;
+                            if let (motion_core::dualsense_relay::AudioOutput::Speaker, Some(config)) =
+                                (output, self.config.as_mut())
+                            {
+                                config.dualsense_speaker_volume = volume;
+                            }
+                            Ok(())
                         }
                         Command::SetControllerLights { lights } => {
                             anyhow::ensure!(lights.valid(), "Invalid controller lights");
@@ -4966,6 +4972,7 @@ mod tests {
         let profile = parse_profile(include_str!("../../../examples/keyboard-mouse.toml")).unwrap();
         let held = Rc::new(RefCell::new(BTreeSet::new()));
         runtime.config = Some(RunConfig {
+            dualsense_speaker_volume: motion_core::protocol::default_speaker_volume(),
             profile_id: "combat".into(),
             profile: profile.clone(),
             profile_file: "combat.toml".into(),

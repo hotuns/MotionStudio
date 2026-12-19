@@ -34,7 +34,7 @@
     "notes": "支持 Rhai 脚本编辑、模拟预览、滤波器库和 AI 开发提示词。"
   },
   "dualsense": {
-    "version": "1.0.2",
+    "version": "1.0.3",
     "api": 1,
     "minHost": "0.26.0",
     "maxHost": "1.0.0",
@@ -44,9 +44,9 @@
     "notes": "为 DualSense 和 DualSense Edge 设置灯光、玩家指示灯、手柄音频和游戏反馈。"
   },
   "flydigi": {
-    "version": "1.2.0",
+    "version": "1.2.1",
     "api": 1,
-    "minHost": "0.31.0",
+    "minHost": "0.32.0",
     "maxHost": "1.0.0",
     "entry": "src/studio/FlydigiCenter.tsx",
     "global": "MSFlydigi",

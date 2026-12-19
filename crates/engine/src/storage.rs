@@ -71,6 +71,7 @@ pub struct Settings {
     #[serde(default,skip_serializing_if="std::ops::Not::not")]
     pub quick_panels: bool,
     pub dualsense_lights: crate::controller_lights::Lights,
+    pub dualsense_speaker_volume: u8,
     pub battery_threshold: u8,
     pub auto_start_mapping: bool,
     pub map_on_connect: bool,
@@ -119,6 +120,7 @@ impl Default for Settings {
             hide_overrides: BTreeMap::new(),
             quick_panels: false,
             dualsense_lights: Default::default(),
+            dualsense_speaker_volume: crate::protocol::default_speaker_volume(),
             battery_threshold: 20,
             auto_start_mapping: false,
             map_on_connect: false,
@@ -550,6 +552,7 @@ impl Settings {
         self.game_detection.validate(&self.games)?;
         self.controller_overlay.validate()?;
         anyhow::ensure!(self.dualsense_lights.valid(), "Invalid controller lights");
+        anyhow::ensure!(self.dualsense_speaker_volume <= 100, "Invalid controller volume");
         anyhow::ensure!(matches!(self.battery_threshold, 0 | 10 | 20 | 30), "Invalid battery threshold");
         if !(1000..=8000).contains(&self.overlay_duration_ms) {
             bail!("配置提示显示时长应在 1 到 8 秒之间");

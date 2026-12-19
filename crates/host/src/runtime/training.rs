@@ -322,6 +322,7 @@ mod tests {
         let mut runtime = Runtime::new(PathBuf::new(), Publisher(tx), Arc::new(Mutex::new(None)));
         let base = parse_profile(include_str!("../../../../examples/blank.toml")).unwrap();
         runtime.config = Some(RunConfig {
+            dualsense_speaker_volume: motion_core::protocol::default_speaker_volume(),
             profile_id: "lab".into(),
             profile: base.clone(),
             profile_file: "lab.toml".into(),

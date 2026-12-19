@@ -15,22 +15,27 @@ const hex=(rgb:number[])=>'#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join(''
 
 type Output='speaker'|'headphones';
 const outputLabels={speaker:'手柄扬声器',headphones:'手柄耳机'};
-function ControllerOutput({deviceId,bt}:{deviceId:number;bt?:Status}){
+type SpeakerProps={speakerVolume?:number;onSpeakerApplied?:(value:number)=>void};
+function ControllerOutput({deviceId,bt,speakerVolume=25,onSpeakerApplied}:SpeakerProps&{deviceId:number;bt?:Status}){
   const test=useAudioTest(deviceId,bt);
-  const [levels,setLevels]=useState({speaker:25,headphones:15});
+  const [levels,setLevels]=useState({speaker:speakerVolume,headphones:15});
   const [sending,send]=useState<Output|null>(null);
   const [sent,ack]=useState<{output:Output;volume:number}>();
-  const [error,fail]=useState(false);
+  const [error,fail]=useState('');
   async function apply(output:Output){
     const volume=levels[output];
-    send(output);fail(false);ack(undefined);
+    send(output);fail('');ack(undefined);
     try{
       await invoke('dualsense_output',{deviceId,output,volume});
+      if(output==='speaker')onSpeakerApplied?.(volume);
       ack({output,volume});
-    }catch{fail(true);}finally{send(null);}
+    }catch(e){fail(String(e)==='Speaker volume not saved'
+      ?t('音量已应用到手柄，但保存失败。请检查设置目录写入权限后重试。')
+      :t('音频设置发送失败，请检查手柄连接并确认已更新主程序。'));}finally{send(null);}
   }
   return <><div className={s.audioBlock}>
     <h3>{bt?'蓝牙音频输出':'手柄输出'}</h3>
+    {onSpeakerApplied&&<p>应用后，所有游戏通过 DualSense 原生反馈播放的扬声器音效都会使用此音量。设为 0% 可静音。</p>}
     {bt&&<p>测试将使用下方音量，耳机请接入手柄的 3.5 mm 插孔。测试音先左后右，请从低音量开始。</p>}
     {!bt&&<p>选择一路应用，手柄会切换输出。滑杆是待发送值，无法读取手柄当前音量。</p>}
     <div className={s.channels}>
@@ -46,7 +51,7 @@ function ControllerOutput({deviceId,bt}:{deviceId:number;bt?:Status}){
       </div>)}
     </div>
     {(!bt||sent)&&<p role="status">{sent?t('已发送至{0} · {1}%').replace('{0}',t(outputLabels[sent.output])).replace('{1}',String(sent.volume)):t('耳机需接入手柄的 3.5 mm 插孔。')}</p>}
-    {error&&<p role="alert">音频设置发送失败，请检查手柄连接并确认已更新主程序。</p>}
+    {error&&<p role="alert">{error}</p>}
   </div>
   {bt&&<BluetoothMic test={test} observe={bt.state==='observing'&&!bt.emitting}/>}</>;
 }
@@ -83,9 +88,9 @@ function AudioEndpoint({deviceId,mic}:{deviceId:number;mic:boolean}) {
 
 const panels=[['lights','灯光与指示灯'],['triggers','自适应扳机'],['feedback','游戏反馈'],['touch','触控设置'],['audio','手柄音频']] as const;
 export type CenterPanel=typeof panels[number][0];
-type Props={initial?:CenterPanel;editor?:TriggerEditor;touch?:ReactNode;status?:Status;value?:ControllerLights;busy:boolean;save:(lights:ControllerLights)=>void;
+type Props=SpeakerProps&{initial?:CenterPanel;editor?:TriggerEditor;touch?:ReactNode;status?:Status;value?:ControllerLights;busy:boolean;save:(lights:ControllerLights)=>void;
   devices:()=>void;triggers:()=>void;children?:ReactNode;profile?:string};
-export function DualSenseCenter({status,value,busy,save,devices,triggers,children,profile,initial,editor,touch}:Props) {
+export function DualSenseCenter({status,value,busy,save,devices,triggers,children,profile,initial,editor,touch,speakerVolume,onSpeakerApplied}:Props) {
   const [panel,show]=useState<CenterPanel>(initial??'lights');
   const motion=useNavigationMotion<HTMLDivElement>(panel,true);
   const [lights,edit]=useState(value??defaults);
@@ -149,7 +154,8 @@ export function DualSenseCenter({status,value,busy,save,devices,triggers,childre
     {panel==='audio'&&editor?.canObserve&&!status?.emitting&&status?.state!=='observing'&&
       <div className={s.body}><div><button className="primary-btn" type="button" disabled={busy} onClick={editor.onObserve}>开启观察</button></div></div>}
     {panel==='audio'&&supported&&(status?.state==='running'||status?.state==='observing')&&<section className={s.body+' '+settingStyles.editorGrid} key={device.id}>
-      <ControllerOutput deviceId={device.id} bt={status?.power?.connection==='bluetooth'?status:undefined}/>
+      <ControllerOutput deviceId={device.id} speakerVolume={speakerVolume} onSpeakerApplied={onSpeakerApplied}
+        bt={status?.power?.connection==='bluetooth'?status:undefined}/>
       {status?.power?.connection!=='bluetooth'&&<div className={s.audioBlock}>
         <div className={s.heading}><h3>Windows 音频设备</h3>
           <button type="button" className="ghost-btn" onClick={()=>show('lights')}>麦克风指示灯设置</button>

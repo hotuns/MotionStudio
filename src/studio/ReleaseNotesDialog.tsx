@@ -1,7 +1,7 @@
 import {Dialog} from './Controls';
 import styles from './ReleaseNotesDialog.module.css';
 
-export const RELEASE_NOTES_VERSION = '0.31.0';
+export const RELEASE_NOTES_VERSION = '0.32.0';
 const RELEASE_NOTES_STORAGE_KEY = 'motion-studio-seen-release-notes';
 
 export function hasSeenReleaseNotes(): boolean {
@@ -35,14 +35,12 @@ export function ReleaseNotesDialog({onClose}: {onClose: () => void}) {
     >
       <div className={styles.content}>
         <section className={styles.highlights} aria-label="体验升级亮点">
-          <h3>飞智控制中心与原生手柄输入</h3>
+          <h3>DualSense 游戏反馈可独立调节</h3>
           <ul>
-            <li>新增可选实验性插件「飞智控制中心」。可在「系统设置 → 插件」中安装。请使用 USB 或 2.4 GHz 接收器连接。八爪鱼 4 需使用 DInput 模式，蓝牙暂不支持专用反馈。</li>
-            <li>八爪鱼 4 与八爪鱼 5 支持独立调节左右自适应扳机，提供 12 种预设并支持实时预览。</li>
-            <li>八爪鱼 6 Pro 支持测试四音圈反馈并调整普通震动。开启四音圈后可为按键映射或游戏动作指定反馈位置与手感。例如把开火映射到鼠标左键，再给右扳机选「击发冲击」。</li>
-            <li>使用虚拟 DualSense 输出时，可跟随游戏的扳机效果和握把触觉反馈。游戏需支持对应效果，八爪鱼 6 Pro 通过振动模拟扳机效果。</li>
-            <li>如果八爪鱼 6 Pro 联名款在 SDL 下缺少体感或背键，点击左上角手柄卡片，在「连接助手」中尝试「原生 HID · 实验性」。已适配机型可读取底部两键，兼容性取决于固件。</li>
-            <li>已识别的八爪鱼 6 Pro 在 SDL 和原生 HID 下共用 M1 至 M4、LM、RM 键名。通用背键和扩展键的简写改为 LP、RP 和 EXT。切换输入方式时保留原有绑定。</li>
+            <li>选择虚拟 DualSense 输出，在「DualSense 控制中心 → 游戏反馈」开启原生反馈。普通震动、音圈触觉、游戏自适应扳机、扬声器和灯光都可以单独开关。</li>
+            <li>游戏音效沿用「手柄音频」里设置的扬声器音量。只想保留震动和扳机手感时，可以单独关闭扬声器。</li>
+            <li>USB 或蓝牙音频中断时，按键映射和其他可用反馈继续运行。「游戏反馈」会显示受影响的功能和原因。检查连接后，重新开启映射即可重试。</li>
+            <li>关闭原生反馈会恢复之前的普通震动开关。切换到 DualSense 时会保留飞智设置，可在更新后的飞智控制中心恢复。</li>
           </ul>
         </section>
       </div>

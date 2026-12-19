@@ -7,6 +7,7 @@ import s from './DualSenseCenter.module.css';
 import f from './FlydigiCenter.module.css';
 import {FlydigiTriggers} from './FlydigiTriggers';
 import {forPreview} from './flydigi-trigger';
+import {nativeFeedback,selectFeedback} from './feedback-device';
 import {writeSide,type Side,type Travel} from './trigger-model';
 
 type Model=FlydigiConfig['model'];
@@ -90,15 +91,12 @@ export function FlydigiCenter({profileId,device,status,profile,busy,layer,dirty,
       else if(different)f.audio_haptics_enabled=false;
       if(!mixer&&!f.audio_haptics_enabled&&pair.every(e=>e.mode==='off'))delete f.flydigi;
       else f.flydigi={model,triggers:pair,...(mixer?{mix:mixer}:{})};
-      if(f.flydigi||f.audio_haptics_enabled){
-        f.dualsense_speaker=false;f.dualsense_bt_haptics=false;f.dualsense_triggers=false;
-      }
-      p.feedback=f;
+      if(f.flydigi||f.audio_haptics_enabled)selectFeedback(p,f,'flydigi');
+      else p.feedback=f;
       for(const l of p.layers??[]){
         const o=l.settings.feedback as Partial<FeedbackConfig>|undefined;
         if(o&&typeof o==='object'){
           delete o.flydigi;delete o.audio_haptics_enabled;
-          delete o.dualsense_speaker;delete o.dualsense_bt_haptics;delete o.dualsense_triggers;
         }
       }
     });
@@ -109,7 +107,8 @@ export function FlydigiCenter({profileId,device,status,profile,busy,layer,dirty,
     commit([side===0||sync?next:triggers[0],side===1||sync?next:triggers[1]]);
   }
   const options=(Object.keys(modes) as (keyof typeof modes)[]);
-  const native=feedback?.dualsense_speaker||feedback?.dualsense_bt_haptics||feedback?.dualsense_triggers;
+  const native=nativeFeedback(feedback);
+  const paused=native||feedback?.feedback_device==='standard';
   const different=feedback?.flydigi?feedback.flydigi.model!==model:!six&&feedback?.audio_haptics_enabled;
   const canTest=ready&&!layer&&!busy&&(!detected||detected===model);
   const channel=status?.feedback?.haptics;
@@ -117,7 +116,7 @@ export function FlydigiCenter({profileId,device,status,profile,busy,layer,dirty,
   const rumble=feedback?.rumble_enabled!==false;
   const virtual=profile.virtual_gamepad!=='none';
   const ds5=profile.virtual_gamepad==='dualsense';
-  const audio=!different&&ds5&&!!feedback?.audio_haptics_enabled;
+  const audio=!paused&&!different&&ds5&&!!feedback?.audio_haptics_enabled;
   const timeout=/APEX command 0xa1 timed out/i.test(channel?.error || (status?.state==='faulted'&&status.message) || '');
   const hasEffects=!!(feedback?.flydigi||feedback?.audio_haptics_enabled);
   function patchRumble(patch:Partial<Pick<FeedbackConfig,'rumble_enabled'|'rumble_gain'|'lightbar_enabled'|'flydigi_brightness'>>){
@@ -152,7 +151,8 @@ export function FlydigiCenter({profileId,device,status,profile,busy,layer,dirty,
       {error&&<p role="alert" className={f.alert}>请确认型号和接口，并关闭其他手柄反馈工具后重试。<br/><span translate="no">{error}</span></p>}
       {layer&&<p className={f.alert} role="alert">请先返回基础层编辑飞智反馈。</p>}
       {detected&&detected!==model&&<p className={f.notice}>所选型号与已连接的手柄不同，仅可编辑配置。</p>}
-      {(native||different)&&<p className={f.notice}>当前配置使用另一种设备反馈。启用此型号的效果会替换原反馈设置。</p>}
+      {different&&<p className={f.notice}>当前配置使用另一种设备反馈。启用此型号的效果会替换原反馈设置。</p>}
+      {paused&&!different&&hasEffects&&<button type="button" className="secondary-btn" disabled={layer||busy} onClick={()=>update(p=>{if(p.feedback)selectFeedback(p,p.feedback,'flydigi');})}>恢复飞智反馈设置</button>}
       <fieldset className={f.settings} disabled={layer||busy}>
         {six&&<div className={f.testRow}>
           <span>{t('四音圈测试')}</span>

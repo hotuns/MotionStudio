@@ -1,6 +1,7 @@
 //! Return game-authored feedback to the selected physical Sony pad.
 mod speaker_test;
 use speaker_test::SpeakerTest;
+use crate::feedback::AudioWarning;
 use crate::sdl::{Device, InputOrigin};
 use anyhow::{anyhow, ensure, Context, Result};
 use flexinput_devices::devnode;
@@ -230,7 +231,7 @@ impl Speaker {
                 render_stream(&stream, &shared);
             })?;
         let hr = result.recv()?;
-        ensure!(hr >= 0, "未能打开所选 DualSense 的 USB 音频端点；原生握把触觉需要四声道 ({hr:#010x})");
+        ensure!(hr >= 0, "DualSense USB audio endpoint unavailable ({hr:#010x})");
         Ok(Self {
             bus,
             drops: Default::default(),
@@ -279,7 +280,7 @@ impl Speaker {
             self.bus.1.notify_one();
         }
         if let Some(hr) = q.error {
-            return Err(anyhow!("DualSense 扬声器播放失败 ({hr:#010x})"));
+            return Err(anyhow!("DualSense USB audio playback failed ({hr:#010x})"));
         }
         Ok(())
     }
@@ -354,19 +355,44 @@ impl Effect {
     }
 }
 
+// A USB endpoint may expose stereo playback without the rear grip channels.
+// A Bluetooth encoder failure can still leave the grip-only transport usable.
+fn open_audio<T>(speaker: bool, grips: bool, bluetooth: bool,
+    mut open: impl FnMut(bool, bool) -> Result<T>) -> (Option<T>, Option<AudioWarning>) {
+    if !speaker && !grips { return (None, None); }
+    let error = match open(speaker, grips) {
+        Ok(stream) => return (Some(stream), None),
+        Err(error) => error,
+    };
+    let mut warning = AudioWarning { speaker, grips, reason: format!("{error:#}") };
+    if speaker && grips {
+        if let Ok(stream) = open(!bluetooth, bluetooth) {
+            warning.speaker = bluetooth;
+            warning.grips = !bluetooth;
+            return (Some(stream), Some(warning));
+        }
+    }
+    (None, Some(warning))
+}
+
 pub struct Relay {
     last_bt_write: Option<Instant>,
     submit: Box<dyn Fn(Effect) -> Result<()>>,
     owned: [bool; 2],
+    light_owned: bool,
     speaker: Option<Speaker>,
+    bluetooth: bool,
+    speaker_enabled: bool,
+    pub grips_enabled: bool,
+    pub warning: Option<AudioWarning>,
     grip: [u8; 4],
-    speaker_test: SpeakerTest,
+    speaker_test: Option<SpeakerTest>,
     speaker_routed: bool,
     pub bluetooth_audio: Option<crate::haptics::Session>,
     enhanced: bool,
 }
 impl Relay {
-    pub fn open(device: &Device, submit: impl Fn(Effect) -> Result<()> + 'static) -> Result<Self> {
+    pub fn open(device: &Device, front: bool, grips: bool, submit: impl Fn(Effect) -> Result<()> + 'static) -> Result<Self> {
         ensure!(
             supports_triggers(device),
             "此反馈功能需要选择实体 PS5 DualSense 手柄"
@@ -385,21 +411,32 @@ impl Relay {
             "此反馈功能需要选择实体 PS5 DualSense 手柄"
         );
         ensure!(usb || bluetooth, "无法识别所选 DualSense 的连接方式");
-        let speaker = (usb && !bluetooth).then(|| Speaker::open(&device.path, true, true)).transpose()?;
-        let bluetooth_audio = bluetooth.then(|| crate::haptics::dualsense_bt::start(&device.path, true, true)).transpose()?;
+        let (speaker, bluetooth_audio, warning) = if bluetooth {
+            let (bt, warning) = open_audio(front, grips, true, |s, g| crate::haptics::dualsense_bt::start(&device.path, s, g));
+            (None, bt, warning)
+        } else {
+            let (usb, warning) = open_audio(front, grips, false, |s, g| Speaker::open(&device.path, s, g));
+            (usb, None, warning)
+        };
+        let speaker_enabled = front && !warning.as_ref().is_some_and(|w| w.speaker);
         Ok(Self {
             submit: Box::new(submit),
             last_bt_write: None,
             owned: [false; 2],
+            light_owned: false,
             speaker,
+            bluetooth, speaker_enabled,
+            grips_enabled: grips && !warning.as_ref().is_some_and(|w| w.grips),
+            warning,
             grip: [0; 4],
-            speaker_test: SpeakerTest::new(&device.path, bluetooth)?,
+            speaker_test: speaker_enabled.then(|| SpeakerTest::new(&device.path, bluetooth)).transpose()?,
             speaker_routed: false,
             bluetooth_audio,
             enhanced: false,
         })
     }
-    pub fn usb_status(&self) -> Option<crate::haptics::HapticStatus> {
+    pub fn audio_status(&self) -> Option<crate::haptics::HapticStatus> {
+        if let Some(bt) = &self.bluetooth_audio { return Some(bt.bus.status()); }
         let q = self.speaker.as_ref()?.bus.0.lock().ok()?;
         let mut s = q.metrics.clone();
         s.callback_drops = self.speaker.as_ref()?.drops.load(Ordering::Relaxed);
@@ -419,16 +456,54 @@ impl Relay {
         self.bluetooth_audio.as_ref().map(|session| session.bus.pcm_sink())
             .or_else(|| self.speaker.as_ref().map(Speaker::sink))
     }
-    // Forward grip mode bits independently. Only the controller selects the actuator mode.
+    fn disable_audio(&mut self, reason: String) {
+        // The virtual device retains a callback. Closing/suspending its queue
+        // discards future PCM without detaching the gamepad or replaying it.
+        self.speaker.take();
+        self.bluetooth_audio.take();
+        self.speaker_test.take();
+        let previous = self.warning.take();
+        self.warning = Some(AudioWarning {
+            speaker: self.speaker_enabled || previous.as_ref().is_some_and(|w| w.speaker),
+            grips: self.grips_enabled || previous.as_ref().is_some_and(|w| w.grips),
+            reason,
+        });
+        self.speaker_enabled = false;
+        self.grips_enabled = false;
+    }
 
     pub fn rumble_levels(&self) -> [f32; 2] {
         if self.grip[0] & 1 == 0 && self.grip[1] == 0 { return [0.; 2]; }
         [self.grip[3], self.grip[2]].map(|level| f32::from(level) / 255.)
     }
 
-    pub fn update(&mut self, active: bool, updates: [Option<[u8; 11]>; 2],
+    pub fn update(&mut self, active: bool, speaker_volume: u8, updates: [Option<[u8; 11]>; 2],
         grips: &[[u8; 4]], colour: Option<[f32; 3]>, tone: Option<bool>, gain: f32) -> Result<()> {
-        let mut report = [0u8; 47];
+        if let Some(speaker) = &self.speaker {
+            if let Err(error) = speaker.activate(active, gain) {
+                self.disable_audio(format!("{error:#}"));
+            }
+        }
+        if let Some(error) = self.bluetooth_audio.as_ref().and_then(|bt| bt.bus.status().error) {
+            self.disable_audio(error);
+        }
+        if let Some(test) = &mut self.speaker_test {
+            if let Err(error) = test.update(if active { tone } else { Some(false) }) {
+                self.speaker_test.take();
+                let warning = self.warning.get_or_insert_with(|| AudioWarning {
+                    speaker: false, grips: false, reason: String::new(),
+                });
+                warning.reason = format!("{} {error:#}", warning.reason).trim().to_owned();
+            }
+        }
+        // A live edit is sent directly on the SDL worker. Reapply the preference
+        // on every new route, including resumes after a temporary suspension.
+        let route_speaker = active && self.speaker_enabled;
+        let mut report = if route_speaker != self.speaker_routed {
+            let mut audio = AudioOutput::Speaker.report(if route_speaker { speaker_volume } else { 0 })?;
+            if !route_speaker { audio[7] = 0; }
+            audio
+        } else { [0u8; 47] };
         let mut owned = self.owned;
         for (side, incoming) in updates.into_iter().enumerate() {
             let effect = if active {
@@ -445,19 +520,14 @@ impl Relay {
                 owned[side] = !matches!(effect[0], 0 | 5);
             }
         }
-        let routed = active;
-        if routed != self.speaker_routed {
-            report[0] |= 0xa0; // speaker volume and audio routing only
-            report[5] = if routed { 0x50 } else { 0 };
-            report[7] = if routed { 0x30 } else { 0 };
-        }
-        if let Some(rgb) = colour.filter(|_| active) {
+        let colour = if active { colour } else { self.light_owned.then_some([0.; 3]) };
+        if let Some(rgb) = colour {
             report[1] |= 4;
             report[44..47].copy_from_slice(&rgb.map(|v| (255. * v.clamp(0., 1.)).round() as u8));
         }
         let neutral = [[0; 4]];
         let commands = if active { grips } else { &neutral };
-        let bt = self.bluetooth_audio.is_some();
+        let bt = self.bluetooth;
         let controls = report[0] != 0 || report[1] != 0 || (active && bt && !self.enhanced);
         // The control report already carries motor state. Fold only the final
         // BT command into it, preserving every earlier transition in order.
@@ -479,12 +549,9 @@ impl Relay {
             self.grip = command;
             if bt { self.last_bt_write = Some(Instant::now()); }
             self.owned = owned;
-            self.speaker_routed = routed;
+            if colour.is_some() { self.light_owned = active; }
+            self.speaker_routed = route_speaker;
             self.enhanced = true;
-        }
-        self.speaker_test.update(if active { tone } else { Some(false) })?;
-        if let Some(speaker) = &self.speaker {
-            speaker.activate(active, gain)?;
         }
         if !active {
             if let Some(grips) = &self.bluetooth_audio { grips.bus.suspend(); }
@@ -503,6 +570,86 @@ impl Relay {
 }
 impl Drop for Relay {
     fn drop(&mut self) {
-        let _ = self.update(false, [None; 2], &[], None, None, 0.);
+        let _ = self.update(false, 0, [None; 2], &[], None, None, 0.);
     }
+}
+
+#[cfg(test)]
+fn mock_relay(submit: impl Fn(Effect) -> Result<()> + 'static) -> Relay {
+    Relay {
+        submit: Box::new(submit), light_owned: false,
+        last_bt_write: None, owned: [false; 2], speaker: None, grip: [0; 4],
+        speaker_test: None, speaker_routed: false, bluetooth: false,
+        speaker_enabled: true, grips_enabled: true, warning: None,
+        bluetooth_audio: None, enhanced: false,
+    }
+}
+
+#[test]
+fn speaker_route_uses_saved_volume_on_start_and_resume() {
+    use std::{cell::RefCell, rc::Rc};
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let sent = reports.clone();
+    let mut relay = mock_relay(move |effect| { sent.borrow_mut().push(effect.report); Ok(()) });
+    for level in [17, 0, 100] {
+        relay.update(true, level, [None; 2], &[], None, None, 2.).unwrap();
+        assert_eq!(reports.borrow_mut().pop().unwrap(), AudioOutput::Speaker.report(level).unwrap());
+        relay.update(true, level, [None; 2], &[], None, None, 0.).unwrap();
+        assert!(reports.borrow().is_empty());
+        relay.update(false, level, [None; 2], &[], None, None, 0.).unwrap();
+        let off = reports.borrow_mut().pop().unwrap();
+        assert_eq!((off[0] & 0xa0, off[5], off[7]), (0xa0, 0, 0));
+    }
+}
+
+#[test]
+fn optional_audio_only_opens_requested_channels_and_retries_a_subset() {
+    let (stream, warning) = open_audio::<()>(false, false, false, |_, _| panic!("unexpected audio"));
+    assert!(stream.is_none() && warning.is_none());
+    for bt in [false, true] {
+        for pair in [(false, true), (true, false)] {
+            let (stream, warning) = open_audio(pair.0, pair.1, bt, |s,g| Ok((s,g)));
+            assert_eq!(stream, Some(pair));
+            assert!(warning.is_none());
+        }
+        let (stream, warning) = open_audio(true, true, bt, |s,g| {
+            ensure!(!(s && g), "dual stream unavailable");
+            Ok((s,g))
+        });
+        assert_eq!(stream, Some((!bt, bt)));
+        let warning = warning.unwrap();
+        assert_eq!((warning.speaker, warning.grips), (bt, !bt));
+        let (stream, warning) = open_audio::<()>(true, true, bt, |_,_| anyhow::bail!("offline"));
+        assert!(stream.is_none() && warning.is_some_and(|w| w.speaker && w.grips));
+    }
+}
+
+#[test]
+fn usb_failure_releases_speaker_once_and_preserves_control_reports() {
+    let (tx, rx) = mpsc::channel();
+    let mut relay = mock_relay(move |effect| Ok(tx.send(effect.report)?));
+    let bus = Bus::default();
+    relay.speaker = Some(Speaker { bus: bus.clone(), drops: Default::default(), worker: None });
+    relay.update(true, 40, [None;2], &[], None, None, 1.).unwrap();
+    assert_eq!(rx.try_recv().unwrap()[5], 40);
+    bus.0.lock().unwrap().error = Some(-1);
+    let trigger = [1; 11];
+    relay.update(true, 40, [Some(trigger),None], &[[3,0,9,10]], Some([1.,0.,0.]), None, 1.).unwrap();
+    assert!(relay.warning.as_ref().is_some_and(|w| w.grips && w.speaker));
+    assert!(!relay.grips_enabled && relay.pcm_sink().is_none());
+    assert!(bus.0.lock().unwrap().closed);
+    let motor = rx.try_recv().unwrap();
+    assert_eq!(&motor[2..4], &[9,10]);
+    let controls = rx.try_recv().unwrap();
+    assert_eq!((controls[0] & 0xa0, controls[5], controls[7]), (0xa0,0,0));
+    assert_eq!(&controls[10..21], &trigger);
+    assert_eq!(&controls[44..], &[255,0,0]);
+    relay.update(true, 40, [None;2], &[], None, Some(true), 1.).unwrap();
+    assert!(rx.try_recv().is_err());
+    relay.update(false, 0, [None;2], &[], None, None, 0.).unwrap();
+    assert_eq!(&rx.try_recv().unwrap()[2..4], &[0,0]);
+    let off = rx.try_recv().unwrap();
+    assert_eq!((off[0] & 0xa0, off[10], off[1] & 4, off[44]), (0,5,4,0));
+    relay.submit = Box::new(|_| anyhow::bail!("control write failed"));
+    assert!(relay.update(true, 40, [None;2], &[[3,0,12,13]], None, None, 1.).is_err());
 }

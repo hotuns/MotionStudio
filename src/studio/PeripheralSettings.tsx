@@ -1,5 +1,6 @@
 import type {Device,Profile,Status,FeedbackConfig,TouchpadConfig} from '../types';
 import {HapticLab} from './HapticLab';
+import {nativeFeedback,selectFeedback,type NativeChannel} from './feedback-device';
 import {Range,Toggle} from './Controls';
 import {settingStyles} from './SettingLayout';
 import styles from './MotionControls.module.css';
@@ -9,38 +10,40 @@ type Props={center?:boolean;canProbe?:boolean;profileId?:string;profile:Profile;
 
 export function FeedbackSettings({center,canProbe,profileId,profile,device,status,layerMode,update}:Props){
  const config=feedbackConfig(profile),runtime=status?.feedback;
- const native=profile.virtual_gamepad==='dualsense'&&!!(config.dualsense_bt_haptics||config.dualsense_triggers||config.dualsense_speaker);
+ const native=profile.virtual_gamepad==='dualsense'&&nativeFeedback(config);
+ const warning=native&&status?.profile_id===profileId?runtime?.dualsense_warning:undefined;
+ const grips=native&&!!config.dualsense_bt_haptics&&!warning?.grips;
+ const apex=profile.virtual_gamepad==='dualsense'&&!native&&config.feedback_device!=='standard'&&config.audio_haptics_enabled&&(!config.flydigi||config.flydigi.model==='apex6');
  const set=<K extends keyof FeedbackConfig>(key:K,value:FeedbackConfig[K])=>update(p=>{const next={...feedbackConfig(p),[key]:value};
   p.feedback=next;});
- const setNative=(enabled:boolean)=>update(p=>{
-  const next=feedbackConfig(p);
-  next.dualsense_speaker=enabled;
-  next.dualsense_triggers=enabled;
-  next.dualsense_bt_haptics=enabled;
-  next.rumble_enabled=false;
-  if(enabled){next.audio_haptics_enabled=false;delete next.flydigi;}
-  p.feedback=next;
-  for(const layer of p.layers??[]){
-   const overrides=layer.settings.feedback;
-   if(overrides&&typeof overrides==='object'){
-    const feedback=overrides as Partial<FeedbackConfig>;
-    delete feedback.dualsense_speaker;
-    delete feedback.dualsense_triggers;
-    delete feedback.dualsense_bt_haptics;
-    if(enabled){delete feedback.flydigi;delete feedback.rumble_enabled;delete feedback.audio_haptics_enabled;}
-   }
-  }
- });
- const showPreview=!layerMode&&profile.virtual_gamepad!=='none';
+ const setNative=(enabled:boolean)=>update(p=>selectFeedback(p,feedbackConfig(p),enabled?'dual_sense':'standard'));
+ const channel=(key:NativeChannel)=>(value:boolean)=>update(p=>selectFeedback(p,feedbackConfig(p),'dual_sense',{[key]:value}));
+ const showPreview=!layerMode&&profile.virtual_gamepad!=='none'&&(!native||grips);
  return <div className={center?[styles.peripherals,styles.feedback,settingStyles.editorGrid].join(' '):styles.peripherals} data-preview={showPreview}>
   {!center&&<p className={styles.hint}>把游戏发给虚拟手柄的震动和灯光传回实体手柄。Xbox 支持震动，DualShock 4 / DualSense 还支持灯光，实际效果取决于手柄硬件。</p>}
   <div className={center?styles.forward:settingStyles.fieldGrid}>
    {center&&<h3>游戏震动与灯光</h3>}
    {center&&profile.virtual_gamepad==='dualsense'&&<div>
     <Toggle label="DualSense 原生反馈" settingPath="feedback.dualsense_bt_haptics" disabled={layerMode} value={native} onChange={setNative}/>
-    <p className={styles.hint}>同时转发游戏的震动指令、触觉波形、自适应扳机和扬声器音效。实际播放效果取决于游戏和手柄固件。</p>
-    {native&&<Range label="音圈触觉强度" settingPath="feedback.audio_haptics_gain" value={config.audio_haptics_gain} min={0} max={2} step={0.05} unit="×" onChange={v=>set('audio_haptics_gain',v)}/>}
+    <p className={styles.hint}>关闭后使用普通反馈，保留各项选择。游戏需要支持相应效果。</p>
    </div>}
+   {native&&<>
+    {warning&&<div role="status" className={styles.audioWarning}>
+     <strong>{warning.grips&&warning.speaker?'音圈触觉和扬声器暂不可用':warning.grips?'音圈触觉暂不可用':warning.speaker?'扬声器暂不可用':'扬声器测试音暂不可用'}</strong>
+     <p>映射和其他可用反馈继续运行。检查连接后，重新开启映射即可重试。</p>
+     <small translate="no">{warning.reason}</small>
+    </div>}
+    <div>
+     <Toggle label="回传普通游戏震动" settingPath="feedback.dualsense_rumble" disabled={layerMode} value={config.dualsense_rumble!==false} onChange={channel('dualsense_rumble')}/>
+     {config.dualsense_rumble!==false&&<Range label="普通震动强度" settingPath="feedback.rumble_gain" value={config.rumble_gain} min={0} max={2} step={0.05} unit="×" onChange={v=>set('rumble_gain',v)}/>}
+    </div>
+    <div>
+     <Toggle label="回传音圈触觉" disabled={layerMode} value={!!config.dualsense_bt_haptics} onChange={channel('dualsense_bt_haptics')}/>
+     {config.dualsense_bt_haptics&&<Range label="音圈触觉强度" settingPath="feedback.audio_haptics_gain" value={config.audio_haptics_gain} min={0} max={2} step={0.05} unit="×" onChange={v=>set('audio_haptics_gain',v)}/>}
+    </div>
+    <Toggle label="回传游戏自适应扳机" settingPath="feedback.dualsense_triggers" disabled={layerMode} value={!!config.dualsense_triggers} onChange={channel('dualsense_triggers')}/>
+    <Toggle label="回传扬声器音效" settingPath="feedback.dualsense_speaker" disabled={layerMode} value={!!config.dualsense_speaker} onChange={channel('dualsense_speaker')}/>
+   </>}
    {!native&&<div>
     <Toggle label="回传普通游戏震动" settingPath="feedback.rumble_enabled" value={config.rumble_enabled} onChange={v=>set('rumble_enabled',v)}/>
     {config.rumble_enabled&&<Range label="普通震动强度" settingPath="feedback.rumble_gain" value={config.rumble_gain} min={0} max={2} step={0.05} unit="×" onChange={v=>set('rumble_gain',v)}/>}
@@ -50,7 +53,7 @@ export function FeedbackSettings({center,canProbe,profileId,profile,device,statu
   </div>
   {showPreview&&<HapticLab center={center} key={profile.virtual_gamepad+'/'+native+'/'+config.audio_haptics_enabled}
     canProbe={canProbe} profileId={profileId} status={status} device={device} native={native}
-    apex={profile.virtual_gamepad==='dualsense'&&config.audio_haptics_enabled&&(!config.flydigi||config.flydigi.model==='apex6')} rumble={!native&&config.rumble_enabled}
+    apex={apex} rumble={!native&&config.rumble_enabled}
     value={config.haptic_tuning} onChange={v=>set('haptic_tuning',v)}/>}
   <div className={center?styles.feedbackStatus:styles.feedbackNotes}>
   {device&&<p className={styles.hint}>所选接口：{device.rumble?'支持震动':'未报告震动支持'} · {device.lightbar?'支持灯光':'未报告灯光支持'}</p>}

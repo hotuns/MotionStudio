@@ -1,5 +1,19 @@
 # Studio interaction over FlexInput
 
+## DualSense feedback channels and audio recovery
+
+At FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, Studio uses
+`crates/virtual/src/composite_device.rs` for the ordered grip commands,
+trigger updates, speaker test and lightbar state, and the existing
+`flexinput_usbip::PcmSink` callback for game audio. The upstream virtual
+device does not manage selected physical audio endpoints or user preferences.
+Studio selects a single physical writer in `crates/engine/src/feedback.rs`,
+filters game channels before local overrides in `crates/host/src/runtime.rs`,
+and contains optional USB or Bluetooth audio failures in
+`crates/engine/src/dualsense_relay.rs`. Audio warnings last for the current
+session. The virtual device and existing SDL control writer keep running.
+No vendor source, sample timing, transport format or SDL runtime changed.
+
 ## Curve inspection and local zoom
 
 FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be` exposes biased point sampling in
@@ -90,6 +104,8 @@ Pinned FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be` remains unchanged.
 - Studio computes rainbow, trigger depth and battery indicator values from the existing runtime clock, selected pad axes and power sample. It reuses the same feedback path and player LED masks above without extra polling. The bundled, removable editor uses existing profile effects and trigger preview commands.
 - FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be` has no independent physical speaker/headset level API in `crates/devices/src/gyro.rs`. The controls in `crates/usbip/src/audio.rs` address the virtual device. Studio sends only the selected volume and routing fields through the same SDL worker as the indicators. The [DualSense Tester output controls](https://github.com/daidr/dualsense-tester/blob/main/src/router/DualSense/views/OutputPanel.vue) and [volume ranges](https://github.com/daidr/dualsense-tester/blob/main/src/utils/dualsense/audioVolume.ts) provided protocol references. No audio stream or additional device handle is opened.
 - The plugin reuses the physical container matching in dualsense_relay.rs and FlexInput `crates/devices/src/devnode.rs` for Windows endpoint volume and mute. No default audio device fallback or global mixer control.
+
+- Studio persists the last applied speaker percentage in local settings. The USB and Bluetooth game relay in dualsense_relay.rs restores the speaker routing and level through the selected SDL worker on activation and resume. FlexInput at c69f53ad3bca4ed34ef5f2d63509addaa7c767be supplies the virtual PCM stream in crates/usbip/src/audio.rs and documents the output flags in crates/devices/src/gyro.rs. Physical volume policy remains in Studio, independent of grip gain and temporary sound tests.
 
 ## Controller mapping shortcuts
 

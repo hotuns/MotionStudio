@@ -2066,6 +2066,11 @@ export default function App() {
             side:centerTarget?.side,onObserve:()=>void run(()=>startMapping(false,false))}:undefined}
           touch={profile&&<CenterTouch center profile={profile} device={device} status={status} update={update}/>}
           status={snapshot?.engine_ready?status:undefined} value={workspace.settings.dualsense_lights} busy={locked}
+          speakerVolume={workspace.settings.dualsense_speaker_volume}
+          onSpeakerApplied={dualsense_speaker_volume=>{
+            workspaceEpoch.current++;
+            setWorkspace(current=>current&&{...current,settings:{...current.settings,dualsense_speaker_volume}});
+          }}
           save={dualsense_lights=>void run(()=>changeSettings({dualsense_lights}))}
           devices={()=>navigate('controllerStatus')} triggers={()=>navigate('games','triggers')} profile={profile?.name}>
           {draft&&profile&&<CenterFeedback center canProbe={canMeasure} profileId={draft.id} profile={profile}
