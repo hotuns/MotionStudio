@@ -8,6 +8,9 @@ pub struct VisibilityStatus {
     pub requested: bool,
     pub active: bool,
     pub hidden_paths: Vec<String>,
+    /// Updated by the existing lease audit. The observer never opens HidHide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe_exempt: Option<bool>,
     pub error: Option<String>,
 }
 
@@ -20,6 +23,8 @@ pub use control::{authorize_engine, inspect, native_image_path, InspectionError}
 mod session;
 #[cfg(windows)]
 mod topology;
+#[cfg(windows)]
+pub mod probe;
 #[cfg(windows)]
 pub use topology::{controller_groups, preview, InterfacePreview};
 #[cfg(windows)]

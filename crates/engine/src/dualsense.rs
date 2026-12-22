@@ -72,7 +72,7 @@ impl GripRumble {
     }
 }
 
-const KEY: &str = "motion-studio.dualsense";
+pub(crate) const KEY: &str = "motion-studio.dualsense";
 /// Read-only presence check; does not open or attach a virtual USB device.
 pub fn host_controller_available() -> bool {
     flexinput_usbip::vhci::is_available()

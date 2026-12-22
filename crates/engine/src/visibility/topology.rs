@@ -55,7 +55,7 @@ fn hid_roles(id: &str, hardware: &[String], compatible: &[String]) -> (bool, boo
     (gaming, other_input, known)
 }
 impl Node {
-    fn is_virtual(&self) -> bool {
+    pub(super) fn is_virtual(&self) -> bool {
         virtual_id(&self.id) || self.parents.iter().any(|p| virtual_id(p))
     }
     fn family(&self) -> Option<&str> {
@@ -93,14 +93,14 @@ impl Node {
     fn is_xinput_game(&self) -> bool {
         self.xinput || (self.gaming && has_xinput_tag(&self.id))
     }
-    fn is_below(&self, id: &str) -> bool {
+    pub(super) fn is_below(&self, id: &str) -> bool {
         self.id.eq_ignore_ascii_case(id) || contains(&self.parents, id)
     }
 }
 
+// GUID_DEVINTERFACE_HID, not the HID setup class GUID.
+pub(super) const HID: GUID = GUID::from_u128(0x4d1e55b2_f16f_11cf_88cb_001111000030);
 pub(super) fn inventory() -> Vec<Node> {
-    // GUID_DEVINTERFACE_HID, not the HID setup class GUID.
-    const HID: GUID = GUID::from_u128(0x4d1e55b2_f16f_11cf_88cb_001111000030);
     let mut result = Vec::new();
     for path in devnode::interface_list(&HID) {
         let Some(id) = devnode::interface_instance_id(&path) else {
@@ -169,7 +169,7 @@ fn game_nodes<'a>(all: &'a [Node], in_container: impl Fn(&str) -> bool) -> Vec<&
 
 // Resolve the input and the plan from the same inventory, even when the automatic
 // plan is ambiguous. The editor still needs the related interfaces in that case.
-fn resolve<'a>(path: &str, container: Option<&str>, all: &'a [Node]) -> Result<(&'a Node, Result<Vec<String>>)> {
+pub(super) fn resolve<'a>(path: &str, container: Option<&str>, all: &'a [Node]) -> Result<(&'a Node, Result<Vec<String>>)> {
     if is_gameinput_path(path) {
         let container = container.and_then(container_guid).context(GAMEINPUT_UNRESOLVED)?.to_bytes_le();
         let matches = |id: &str| devnode::container_of_instance(id) == Some(container);

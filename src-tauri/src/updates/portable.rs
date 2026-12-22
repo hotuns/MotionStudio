@@ -14,6 +14,7 @@ const REQUIRED: &[&str] = &[
     "portable.flag",
     portable_launcher::RUNTIME,
     "resources/motion-engine.exe",
+    "resources/motion-probe.exe",
     "resources/SDL3.dll",
     "resources/runtime-manifest.json",
     "drivers/manifest.json",

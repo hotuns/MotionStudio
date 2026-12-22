@@ -32,28 +32,35 @@ if(result.status!==0)process.exit(result.status||1);
 const desktopTarget=resolve(root,process.env.CARGO_TARGET_DIR||'target');
 const builtEngine=release?resolve(staticTarget,'x86_64-pc-windows-msvc/release/motion-engine.exe'):resolve(desktopTarget,'debug/motion-engine.exe');
 const sdlLinkage=verifySdlLinkage(builtEngine);
-const engineHash=sha(builtEngine);
-const exe=release?resolve(root,'src-tauri/resources/motion-engine.exe'):
-  resolve(root,'target/studio-dev-runtime',engineHash,'motion-engine.exe');
-if (release) {
-  copyFileSync(builtEngine,exe);
-  const releaseEngine = resolve(desktopTarget, 'release/motion-engine.exe');
-  mkdirSync(dirname(releaseEngine), { recursive: true });
-  copyFileSync(builtEngine, releaseEngine);
-} else if (!existsSync(exe)) {
-  // A running worker or helper can keep its executable locked on Windows.
-  // Stage each dev build beside earlier builds instead of replacing a live file.
-  mkdirSync(dirname(exe), {recursive:true});
-  const staging=exe+'.'+randomUUID()+'.tmp';
-  try {
-    copyFileSync(builtEngine,staging);
-    try { renameSync(staging,exe); }
-    catch (error) { if (!existsSync(exe)) throw error; }
-  } finally {
-    rmSync(staging,{force:true});
+const builtProbe=resolve(dirname(builtEngine),'motion-probe.exe');
+verifySdlLinkage(builtProbe,{required:false});
+function stageBinary(source,name){
+  const hash=sha(source);
+  const exe=release?resolve(root,'src-tauri/resources',name):
+    resolve(root,'target/studio-dev-runtime',hash,name);
+  if (release) {
+    copyFileSync(source,exe);
+    const releaseEngine = resolve(desktopTarget, 'release',name);
+    mkdirSync(dirname(releaseEngine), { recursive: true });
+    copyFileSync(source, releaseEngine);
+  } else if (!existsSync(exe)) {
+    // A running worker or helper can keep its executable locked on Windows.
+    // Stage each dev build beside earlier builds instead of replacing a live file.
+    mkdirSync(dirname(exe), {recursive:true});
+    const staging=exe+'.'+randomUUID()+'.tmp';
+    try {
+      copyFileSync(source,staging);
+      try { renameSync(staging,exe); }
+      catch (error) { if (!existsSync(exe)) throw error; }
+    } finally {
+      rmSync(staging,{force:true});
+    }
   }
+  if(sha(exe)!==hash)throw new Error('Staged checksum mismatch: '+name);
+  return {name,sha256:hash};
 }
-if(sha(exe)!==engineHash)throw new Error('Staged engine checksum mismatch');
+const engine=stageBinary(builtEngine,'motion-engine.exe');
+const probe=stageBinary(builtProbe,'motion-probe.exe');
 const manifestPath=resolve(root,release?'src-tauri/resources/runtime-manifest.json':'target/studio-dev-runtime/runtime-manifest.json');
 const manifest=JSON.stringify({
   version,engine:'motion-engine',flexinputCommit:'c69f53ad3bca4ed34ef5f2d63509addaa7c767be',
@@ -72,7 +79,7 @@ const manifest=JSON.stringify({
   sdlVersion:sdlManifest.version,sdlPatch:null,
   sdlSource:{repository:sdlManifest.repository,tag:sdlManifest.tag,branch:sdlManifest.branch,
     commit:sdlManifest.commit,workflowRun:sdlManifest.workflowRun,modified:sdlManifest.modified},
-  files:[{name:'motion-engine.exe',sha256:engineHash},{name:'SDL3.dll',sha256:sha(sdl)}],
+  files:[engine,probe,{name:'SDL3.dll',sha256:sha(sdl)}],
 },null,2)+'\n';
 const manifestStaging=manifestPath+'.'+randomUUID()+'.tmp';
 try {

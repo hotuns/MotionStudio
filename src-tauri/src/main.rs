@@ -14,6 +14,7 @@ mod import_files;
 mod config_open;
 mod installers;
 mod obs_overlay;
+mod output_probe;
 mod overlay;
 mod policy;
 mod quick;
@@ -1245,6 +1246,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::new(portable_restart.clone()))
         .manage(obs_overlay::RecordingSource::default())
+        .manage(output_probe::Monitor::default())
         .setup(move |app| {
             let handle = app.handle().clone();
             let root = runtime::runtime_dir(&handle).map_err(anyhow::Error::msg)?;
@@ -1403,6 +1405,7 @@ fn main() {
             hide_target_ready,
             preview_hide_interfaces,
             hide_controller_groups,
+            output_probe::output_probe,
             start_mapping,
             activate_profile,
             trigger_preview,

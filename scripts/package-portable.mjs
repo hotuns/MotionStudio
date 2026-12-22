@@ -17,12 +17,13 @@ export const portableEntries=['Motion Studio.exe','StudioRuntime.exe','portable.
 export function stagePortable(version,output){
   const runtime=resolve(build,'resources');
   verifySdlLinkage(resolve(runtime,'motion-engine.exe'));
+  verifySdlLinkage(resolve(runtime,'motion-probe.exe'),{required:false});
   verifySdlLinkage(resolve(build,'motion-studio.exe'),{required:false});
   const host=readFileSync(resolve(build,'motion-studio.exe'));
   if(!host.includes(readFileSync(resolve(runtime,'runtime-manifest.json'))))throw Error('Engine manifest does not match host');
   const manifest=JSON.parse(readFileSync(resolve(runtime,'runtime-manifest.json'),'utf8'));
   if(manifest.version!==version)throw new Error('Rebuild the runtime for '+version);
-  for(const name of ['motion-engine.exe','SDL3.dll']){
+  for(const name of ['motion-engine.exe','motion-probe.exe','SDL3.dll']){
     if(manifest.files.find(file=>file.name===name)?.sha256!==sha(resolve(runtime,name))){
       throw new Error('Packaged runtime checksum mismatch: '+name);
     }
@@ -45,7 +46,7 @@ export function stagePortable(version,output){
     const source=dir==='drivers'?resolve(root,'src-tauri/drivers'):dir==='licenses'?resolve(root,'licenses'):runtime;
     if(dir==='resources'){
       mkdirSync(resolve(output,dir));
-      for(const name of ['motion-engine.exe','SDL3.dll','runtime-manifest.json'])copyFileSync(resolve(source,name),resolve(output,dir,name));
+      for(const name of ['motion-engine.exe','motion-probe.exe','SDL3.dll','runtime-manifest.json'])copyFileSync(resolve(source,name),resolve(output,dir,name));
       continue;
     }
     cpSync(source,resolve(output,dir),{recursive:true});

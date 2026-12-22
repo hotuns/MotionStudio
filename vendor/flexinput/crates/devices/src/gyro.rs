@@ -1897,6 +1897,16 @@ pub(crate) fn output_pin_byte(pin_id: &str, f: f32) -> u8 {
     }
 }
 
+/// Studio headless readback: reuse the native USB decoder and pin mapping
+/// without initializing any provider, feature reports or output transport.
+pub fn sony_usb_pins(report: &[u8], dualsense: bool) -> Option<Vec<(String, String, flexinput_core::Signal)>> {
+    if report.first() != Some(&0x01) { return None; }
+    let reading = if dualsense { parse_dualsense(report, &mut None)? } else { parse_ds4(report)? };
+    let mut pins = Vec::new();
+    push_sony_reading(&mut pins, "", &reading, dualsense, false);
+    Some(pins)
+}
+
 /// A Sony pad's full Bluetooth input report off the dongle's HID interrupt
 /// channel — `0x31` from a DualSense, `0x11` from a DualShock 4 — decoded as
 /// the HID path decodes it. `None` for anything else, the short `0x01`

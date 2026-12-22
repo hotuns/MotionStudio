@@ -45,7 +45,7 @@ pub(super) fn result(code: u32) -> Result<InstallResult, String> {
         _ => Err(format!("Driver installer exited with code {code} (0x{code:08X}). Check the installer message and try again.")),
     }
 }
-pub fn expected_engine_hash() -> Result<String, String> {
+pub fn runtime_hash(name: &str) -> Result<String, String> {
     #[cfg(debug_assertions)]
     const ENGINE_MANIFEST: &str =
         include_str!("../../target/studio-dev-runtime/runtime-manifest.json");
@@ -55,15 +55,18 @@ pub fn expected_engine_hash() -> Result<String, String> {
         serde_json::from_str(ENGINE_MANIFEST).map_err(|e| e.to_string())?;
     manifest["files"]
         .as_array()
-        .and_then(|files| files.iter().find(|f| f["name"] == "motion-engine.exe"))
+        .and_then(|files| files.iter().find(|f| f["name"] == name))
         .and_then(|f| f["sha256"].as_str())
         .filter(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .map(str::to_owned)
         .ok_or_else(|| "Engine integrity manifest is missing".into())
 }
 pub fn verify_engine(path: &Path) -> Result<File, String> {
-    let sha256 = expected_engine_hash()?;
+    let sha256 = runtime_hash("motion-engine.exe")?;
     verify(path, &sha256)
+}
+pub fn verify_probe(path: &Path) -> Result<File, String> {
+    verify(path, &runtime_hash("motion-probe.exe")?)
 }
 
 // Called with the component lock held. The parent locks the engine image and

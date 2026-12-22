@@ -4472,6 +4472,7 @@ mod tests {
                 requested: true,
                 active: true,
                 hidden_paths: vec!["physical".into()],
+                probe_exempt: None,
                 error: None,
             }))
         }
@@ -4525,6 +4526,7 @@ mod tests {
             requested: true,
             active: !absent,
             hidden_paths: vec!["physical".into()],
+            probe_exempt: None,
             error: None,
         };
         events

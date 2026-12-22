@@ -4,6 +4,7 @@ import type { MouseTracePoint, PadTracePoint, Status, VirtualPadPreview } from '
 import {mouseTrajectory,signedCount as signed} from '../mouse-trajectory';
 import styles from './OutputMonitor.module.css';
 import {OutputWaveform} from './OutputWaveform';
+import {OutputProbe} from './OutputProbe';
 
 const TRACE_MS = 3000;
 const MAX_POINTS = 385;
@@ -125,6 +126,7 @@ export function OutputMonitor({ status, visible }: { status?: Status; visible: b
       <h3>最终输出波形</h3>
       <span className={styles.badge} data-live={!!preview && !!status?.emitting} role="status">{mode}</span>
     </div>
+    {!frozen && <OutputProbe status={status}/>}
     {preview ? <>
       <OutputWaveform mouse={display.mouse} pad={display.pad} mouseTime={display.mouseTime}
         padTime={display.padTime} hasPad={!!display.padState} sampleMs={preview.sample_ms||8}/>

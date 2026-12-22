@@ -1,9 +1,23 @@
-.panel { min-width: 0; border-bottom: 1px solid var(--panel-border); margin-bottom: 14px; padding-bottom: 12px; font-size: 12px; }
-.panel summary { cursor: pointer; color: var(--text-strong); line-height: 24px; }
+.panel { container-type:inline-size; min-width:0; border-bottom:1px solid var(--panel-border); margin-bottom:12px; padding-bottom:8px; font-size:12px; }
+.panel summary { cursor:pointer; color:var(--text-strong); line-height:26px; font-weight:550; overflow-wrap:anywhere; }
+.panel[open] summary { margin-bottom:6px; }
 .panel summary > span { margin-left: 10px; color: var(--accent); }
+.panel summary > span:last-child { color:var(--text-muted); font-weight:400; }
 .panel p { color: var(--text-muted); line-height: 1.7; margin: 8px 0; }
-.panel ul { list-style: none; padding: 0; margin: 12px 0 0; max-height: 320px; overflow-y: auto; }
-.panel li { display: grid; gap: 5px; padding: 10px 0; border-top: 1px solid var(--panel-border); overflow-wrap: anywhere; }
+.panel summary > span.fault,.panel p.fault { color:var(--warn-text); overflow-wrap:anywhere; }
+.panel ul { list-style:none; padding:0; margin:5px 0; max-height:108px; overflow-y:auto; overscroll-behavior:contain; }
+.panel .history { max-height:148px; margin:0; font-size:11px; }
+.panel li { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,5fr) minmax(0,2fr); align-items:center; gap:3px 10px; padding:6px 4px; line-height:1.5; border-bottom:1px solid var(--panel-border); overflow-wrap:anywhere; }
+.panel li strong { font-weight:550; }
+.history time { font-variant-numeric:tabular-nums; font-weight:400; color:var(--text-muted); margin-inline-end:4px; }
 .panel li > span { color: var(--text-muted); line-height: 1.5; }
-.panel em { font-style: normal; color: var(--text-mid); }
+.panel em { font-style:normal; color:var(--text-mid); text-align:end; }
 .panel em[data-active='true'] { color: var(--accent); }
+.tools { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
+.tools button { font-size:12px; min-height:28px; padding:4px 7px; }
+.tools button:first-child { margin-inline-end:auto; padding-inline-start:0; }
+.tools span { color:var(--text-muted); font-variant-numeric:tabular-nums; }
+@container (max-width:540px) {
+  .panel li { grid-template-columns:minmax(0,2fr) minmax(0,1fr); }
+  .panel li > span { grid-column:1/-1; grid-row:2; }
+}

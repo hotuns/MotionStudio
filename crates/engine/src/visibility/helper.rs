@@ -97,6 +97,7 @@ impl Lease {
             requested: true,
             active: true,
             hidden_paths: targets.clone(),
+            probe_exempt: None,
             error: None,
         };
         let reply = Reply::State { status: status.clone() };
@@ -121,6 +122,11 @@ impl Lease {
         policy::check(&mut driver, record)?;
         let state = driver.read()?;
         drop(driver);
+        // A user may have allowed the observer manually. Be conservative even
+        // for another installation with the same filename. No extra driver IO.
+        self.status.probe_exempt = Some(state.apps.iter().any(|image| {
+            image.rsplit(r"\").next().is_some_and(|name| name.eq_ignore_ascii_case("motion-probe.exe"))
+        }));
         topology::verify(
             &topology::inventory(),
             &state.hidden,
