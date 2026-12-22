@@ -30,8 +30,8 @@ const {outputFiles}=await build({
         <PadInputPicker label="Test" value={value} groups={groups}/>
       </PadInputCaptureContext.Provider>);
     }
-    export function renderConnectionGuide(){
-      setLanguage('zh-CN');
+    export function renderConnectionGuide(language='zh-CN'){
+      setLanguage(language);
       return renderToStaticMarkup(<ConnectionAssistant busy={false}/>);
     }
     export function renderReport(props,language='zh-CN'){
@@ -217,8 +217,17 @@ test('connection report checks engine permissions even without readable controll
 
 test('connection assistant keeps setup guidance separate from input checks',()=>{
   const html=module.exports.renderConnectionGuide();
+  assert.match(html,/九尾狐.*MS 实测/s);
+  assert.match(html,/八爪鱼.*驱动支持/s);
+  assert.match(html,/天王星 8K[^<]*<\/span><small[^>]*>[^<]*MS 实测/);
+  assert.match(html,/光剑 Plus<\/span><small[^>]*>[^<]*DS4[^<]*MS 实测/);
+  assert.doesNotMatch(html,/天剑|社区方法|风刃/);
+  assert.match(module.exports.renderConnectionGuide('en'),/Tarantula Pro 8K.*Tested in MS/s);
   assert.match(html,/搜索手柄型号/);
   assert.match(html,/无线接收器/);
+  assert.match(html,/第三方接管.*DInput.*PS 或 NS.*Xbox（XInput）/s);
+  assert.match(html,/游戏配置的输出方式可保持不变/);
+  assert.match(module.exports.renderConnectionGuide('en'),/third-party control.*DInput.*PS or NS.*Xbox [(]XInput[)]/s);
   assert.doesNotMatch(html,/测试手柄输入|测试背键|返回输入测试/);
   const pad={id:1,name:'Pad',gamepad:true,origin:'physical',path:'pad',vendor:1,product:2,gyro:true};
   const other={...pad,id:2,path:'other'};
@@ -228,6 +237,18 @@ test('connection assistant keeps setup guidance separate from input checks',()=>
   assert.equal(report({...pad,open_error:'busy'}).verdict,'读取失败');
   assert.equal(report(pad,'waiting').verdict,'等待重连');
   assert.doesNotMatch(report(pad).html,/下方测试/);
+});
+
+test('connection guidance separates gyro sampling from motion and Switch Capture from paddles',()=>{
+  const pad={id:1,path:'pad',origin:'physical',name:'Nintendo Switch Pro Controller',gamepad:true,
+    vendor:0x057e,product:0x2009,buttons:['south','misc1'],gyro:true};
+  const report=(device,moving,live=device)=>module.exports.renderReport({device,
+    status:{device:live,state:'observing',stats:{gyro_quality:{received:750,moving}}},
+    components:{hidhide:{status:'missing'}},snapshot:{engine_ready:true,devices:[device]}}).text;
+  assert.match(report(pad,0),/收到采样，尚未检测到转动.*未识别独立扩展键/s);
+  assert.match(report(pad,20),/最近检测到转动/);
+  assert.doesNotMatch(report(pad,20,{...pad,id:2}),/最近检测到转动/);
+  assert.match(report({...pad,buttons:['left_paddle1']},20),/已识别背键接口.*无需切换模式/s);
 });
 
 test('connection summary excludes raw errors, logs, paths and unrelated device transport',()=>{

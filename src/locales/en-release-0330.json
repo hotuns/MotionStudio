@@ -1,0 +1,7 @@
+{
+  "按型号查看手柄连接方法": "Find connection instructions for your controller",
+  "首次连接时，或点击左上角手柄卡片进入「连接助手」，搜索品牌或型号，查看推荐模式、切换步骤、体感和扩展键支持情况。": "Search by brand or model during setup or open Connection Assistant from the controller card at the top left. See recommended modes, switching steps, motion support and extra buttons.",
+  "天王星 8K 使用接收器黄灯模式，光剑 Plus 使用 DS4 模式和触摸板滑动。黑武士 3 Pro 和 4 Pro 要使用体感和独立扩展键，建议切到 DInput。": "Use the yellow receiver mode on GameSir G7 Pro 8K and DS4 mode with touchpad swipes on LeadJoy Saber Plus. For motion and independent extra buttons on Flydigi Vader 3 Pro and 4 Pro, try DInput.",
+  "型号指引区分「MS 实测」和「驱动支持」。连接助手会分别提示是否识别到体感接口、是否收到采样，以及最近是否检测到手柄转动。": "Guides distinguish devices tested in MS from those with driver support. Connection Assistant now distinguishes motion sensor detection, incoming samples and recent rotation.",
+  "修正了部分 Switch 手柄的截图键被误判为独立背键的问题。": "The Capture button on some Switch controllers is no longer mistaken for an independent rear button."
+}

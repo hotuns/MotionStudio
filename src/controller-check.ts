@@ -1,6 +1,6 @@
 import {buttonNames, type Device, type Status} from './types';
 import {isInputDevice} from './controller-discovery';
-import {extensionControls} from './studio/controller-layout';
+import {controllerModel,extensionControls} from './studio/controller-layout';
 
 export function observedInput(device:Device,status?:Status|null) {
   if (!status?.device || status.device.path!==device.path || status.device.id!==device.id
@@ -18,7 +18,10 @@ type Check = {
 
 const extras:ReadonlySet<string>=new Set(extensionControls);
 const basic:ReadonlySet<string>=new Set(buttonNames.slice(0,15));
-const isExtra=(key:string,s:Status)=>extras.has(key) && !(key==='misc2' && (s.device?.touchpads??0)>=2);
+// SDL's miscellaneous slots also cover standard buttons such as Switch Capture.
+export const isExtraControl=(key:string,device?:Device|null)=>extras.has(key)
+  && !(key==='misc2' && (device?.touchpads??0)>=2)
+  && !(key==='misc1' && device && controllerModel(device)==='switchPro');
 const neutral=(s:Status)=>!s.buttons.some(Boolean);
 
 export function startCheck(status:Status):Check {
@@ -42,9 +45,9 @@ function backResult(back:BackTest|undefined,status:Status,edges:number):BackTest
   if (edges>1 || (edges===1 && ((status.input_chord?.length??0)>1 || back.step==='held'))) return {step:'retry'};
   if (back.step!=='held' && !edges) return back;
   const key=back.step==='held'?back.key:status.last_input;
-  if (!key || !(basic.has(key)||isExtra(key,status))) return {step:'retry'};
+  if (!key || !(basic.has(key)||isExtraControl(key,status.device))) return {step:'retry'};
   if (!neutral(status)) return back.step==='held'?back:{step:'held',key};
-  return {step:isExtra(key,status)?'extra':'ordinary',key};
+  return {step:isExtraControl(key,status.device)?'extra':'ordinary',key};
 }
 
 // Read only the host's existing Status snapshot and its serialised press edge.
@@ -59,7 +62,7 @@ export function checkInput(check:Check,status:Status):Check {
   const next:Check={
     ...check,serial:status.input_serial,
     button:inputs.find(key=>basic.has(key))??check.button,
-    extra:inputs.find(key=>isExtra(key,status))??check.extra,
+    extra:inputs.find(key=>isExtraControl(key,status.device))??check.extra,
     leftStick:check.leftStick || Math.hypot(lx,ly)>.4 || inputs.some(key=>/^left_stick_(up|down|left|right)$/.test(key)),
     rightStick:check.rightStick || Math.hypot(rx,ry)>.4 || inputs.some(key=>/^right_stick_(up|down|left|right)$/.test(key)),
     leftTrigger:check.leftTrigger || lt>.25 || inputs.includes('left_trigger'),

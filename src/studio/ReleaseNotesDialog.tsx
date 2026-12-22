@@ -1,7 +1,7 @@
 import {Dialog} from './Controls';
 import styles from './ReleaseNotesDialog.module.css';
 
-export const RELEASE_NOTES_VERSION = '0.32.0';
+export const RELEASE_NOTES_VERSION = '0.33.0';
 const RELEASE_NOTES_STORAGE_KEY = 'motion-studio-seen-release-notes';
 
 export function hasSeenReleaseNotes(): boolean {
@@ -35,12 +35,12 @@ export function ReleaseNotesDialog({onClose}: {onClose: () => void}) {
     >
       <div className={styles.content}>
         <section className={styles.highlights} aria-label="体验升级亮点">
-          <h3>DualSense 游戏反馈可独立调节</h3>
+          <h3>按型号查看手柄连接方法</h3>
           <ul>
-            <li>选择虚拟 DualSense 输出，在「DualSense 控制中心 → 游戏反馈」开启原生反馈。普通震动、音圈触觉、游戏自适应扳机、扬声器和灯光都可以单独开关。</li>
-            <li>游戏音效沿用「手柄音频」里设置的扬声器音量。只想保留震动和扳机手感时，可以单独关闭扬声器。</li>
-            <li>USB 或蓝牙音频中断时，按键映射和其他可用反馈继续运行。「游戏反馈」会显示受影响的功能和原因。检查连接后，重新开启映射即可重试。</li>
-            <li>关闭原生反馈会恢复之前的普通震动开关。切换到 DualSense 时会保留飞智设置，可在更新后的飞智控制中心恢复。</li>
+            <li>首次连接时，或点击左上角手柄卡片进入「连接助手」，搜索品牌或型号，查看推荐模式、切换步骤、体感和扩展键支持情况。</li>
+            <li>天王星 8K 使用接收器黄灯模式，光剑 Plus 使用 DS4 模式和触摸板滑动。黑武士 3 Pro 和 4 Pro 要使用体感和独立扩展键，建议切到 DInput。</li>
+            <li>型号指引区分「MS 实测」和「驱动支持」。连接助手会分别提示是否识别到体感接口、是否收到采样，以及最近是否检测到手柄转动。</li>
+            <li>修正了部分 Switch 手柄的截图键被误判为独立背键的问题。</li>
           </ul>
         </section>
       </div>

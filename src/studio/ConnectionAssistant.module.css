@@ -33,6 +33,17 @@
 .details dl div { display:flex; gap:9px; }
 .details dt { flex:none; color:var(--text-muted); }
 .details dd { margin:0; }
+.modes { container-type:inline-size; min-width:0; }
+.modes summary { cursor:pointer; font-size:14px; font-weight:600; }
+.modes summary::marker { color:var(--accent); }
+.modes dl,.modes dd { margin:0; }
+.modes dl > div { display:grid; grid-template-columns: minmax(130px,25%) minmax(0,1fr); gap:4px 16px; padding-block:12px; }
+.modes dl > div + div { border-top:1px solid var(--panel-border); }
+.modes dt { font-weight:600; color:var(--accent); }
+.modes strong { display:block; font-weight:600; }
+.modes p + strong { margin-top:8px; }
+.modes .verify { padding-inline-start:10px; border-inline-start:2px solid var(--accent); }
+@container(max-width:450px) { .modes dl > div { grid-template-columns:minmax(0,1fr); } }
 .help { padding-top:12px; border-top:1px solid var(--panel-border); }
 .help summary { cursor:pointer; color:var(--text-mid); font-weight:500; }
 .help p { margin:10px 0; }

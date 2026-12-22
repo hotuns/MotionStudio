@@ -109,7 +109,7 @@ export default function DevicePage({ apexMode, onApexMode, components, checking,
             </span>
             <span className={styles.deviceMetaLine}>
               <small>设备 #{entry.id}</small><small>{entry.buttons.length} 键</small>
-              <small>{entry.gyro?'体感可用':entry.apex_input&&!entry.apex_input.sdl_motion?'等待输入验证':'当前模式未检测到体感'}</small>
+              <small>{entry.gyro?'已识别体感接口':entry.apex_input&&!entry.apex_input.sdl_motion?'等待输入验证':'当前模式未检测到体感'}</small>
             </span>
             {current && status?.device && <ControllerInfo status={status}/>}
             <span className={styles.deviceAction}>

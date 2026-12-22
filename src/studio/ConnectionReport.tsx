@@ -3,6 +3,7 @@ import {useState} from 'react';
 import {version} from '../../package.json';
 import {componentStateNames} from '../component-setup';
 import {isInputDevice} from '../controller-discovery';
+import {isExtraControl} from '../controller-check';
 import {t} from '../i18n';
 import type {ComponentStatus,Device,Snapshot,Status} from '../types';
 import styles from './ConnectionReport.module.css';
@@ -22,7 +23,8 @@ export function connectionReport({snapshot,device,status,components,checking,hid
   const readable=pads.filter(d=>d.path&&!d.open_error);
   const selected=device&&isInputDevice(device)&&device.gamepad?device:null;
   const online=!!snapshot?.engine_ready;
-  const live=online&&status?.device?.path===selected?.path&&selected?status:undefined;
+  const live=online&&selected&&status?.device?.path===selected.path&&status.device.id===selected.id
+    &&(status.state==='observing'||status.state==='running')?status:undefined;
   const visibility=online?status?.visibility:undefined;
   const session=!!(visibility?.active||visibility?.requested);
   const driver=hideDriver??components?.hidhide.status??'unknown';
@@ -40,6 +42,16 @@ export function connectionReport({snapshot,device,status,components,checking,hid
   const failed=pads.filter(d=>d.open_error).length;
   const native=live?.device?.apex_input?.native;
   const current=selected&&pads.find(p=>p.id===selected.id&&p.path===selected.path);
+  const pad=live?.device??current;
+  const readablePad=online&&snapshot?.devices_ready!==false&&!!current?.path&&!current.open_error&&status?.state!=='waiting';
+  const quality=live?.stats?.gyro_quality;
+  const motion=!!quality?.moving;
+  const sensor=!!(native||pad?.gyro||quality?.received);
+  // Capability lists alone never prove that a rear button sends an independent press.
+  const paddles=pad?.buttons?.some(key=>key.includes('_paddle'));
+  const extra=pad?.buttons?.some(key=>isExtraControl(key,pad));
+  const gyroLabel=motion?'最近检测到转动':quality?.received?'收到采样，尚未检测到转动':sensor?'已识别体感接口':'当前模式未检测到体感';
+  const extraLabel=paddles?'已识别背键接口':extra?'有附加按键，需逐键确认':'未识别独立扩展键';
   const verdict=t(!online?'引擎离线':status?.state==='waiting'?'等待重连':snapshot?.devices_ready===false?'正在检测手柄…':
     current?.open_error?'读取失败':current?.path?'手柄已连接 · 接口可读取':
     readable.length?'未选择手柄':failed?'读取失败':inputs.length?'仅检测到原始接口':'未发现手柄');
@@ -56,7 +68,10 @@ export function connectionReport({snapshot,device,status,components,checking,hid
     !readable.length&&inputs.length?'仅检测到原始接口，请检查手柄模式和 Windows 游戏控制器。':
     !readable.length?'未发现手柄，请检查数据线、接收器或蓝牙配对，然后重新检测。':
     !current?.path?'请选择要使用的手柄，或查看其他连接方式。':
-    !native&&!current.gyro?'已识别手柄。需要体感时，请核对该型号的连接模式。':'当前连接模式支持体感。';
+    !sensor?'仅需普通按键和摇杆时可继续使用。需要体感或独立扩展键，请在下方按型号查看连接模式。':
+    !motion?'请在「实时输入」中转动手柄，确认体感读数会变化。':
+    !paddles?'体感已有响应。需要独立背键时，请在下方按型号查看扩展按键和连接方式。':
+    '体感已有响应。请在「实时输入」中逐个确认背键，能单独识别就无需切换模式。';
   const rows=[
     [t('MS 引擎'),t(online?'引擎已连接':'引擎离线')],
     [t('手柄接口'),t('可用 {0} · 读取失败 {1}').replace('{0}',String(readable.length)).replace('{1}',String(failed))],
@@ -68,7 +83,8 @@ export function connectionReport({snapshot,device,status,components,checking,hid
     ['VID / PID',selected?hex(selected.vendor)+' / '+hex(selected.product):'—'],
     ...(selected?.apex_input?[[t('输入方式'),native?t('飞智原生输入'):live?t('SDL 兼容输入'):t('等待输入验证')]]:[]),
     ...(native?[[t('型号编号'),String(native.model)],[t('固件版本'),'0x'+hex(native.firmware)]]:[]),
-    [t('体感'),selected?t(native||selected.gyro?'体感可用':'当前模式未检测到体感'):'—'],
+    [t('体感'),readablePad?t(gyroLabel):'—'],
+    [t('扩展按键'),readablePad?t(extraLabel):'—'],
   ];
   const name=selected?.name||t('未选择手柄');
   const tip=t(checking?'正在检测…':advice);

@@ -1,5 +1,5 @@
 import source from '../docs/chinese-controller-guide.md?raw';
-import {standard,notes,en,aliases} from './controller-catalog-data.json';
+import {standard,notes,en,aliases,reviewed,proSteps} from './controller-catalog-data.json';
 
 export type ConnectionMethod='usb'|'receiver'|'bluetooth';
 export type ControllerGuide={
@@ -30,13 +30,12 @@ function fromTable(line:string):ControllerGuide[] {
   const [name,mode,how,buttons,gyro]=cells.map(plain);
   const id=ref+'-'+name.split(' ').slice(1).join('-').replace(/[^\w\u4e00-\u9fff-]/g,'');
   const connections:ConnectionMethod[]=[];
-  // On G7 Pro 8K, USB is a troubleshooting comparison only.
-  if(/USB|有线|数据线/.test(mode+how)&&ref!=='g8')connections.push('usb');
+  if(/USB|有线|数据线/.test(mode+how))connections.push('usb');
   if(/接收器|2\.4G/.test(mode+how))connections.push('receiver');
   if(/蓝牙|BT 档/.test(mode+how))connections.push('bluetooth');
   const note=/第三方接管/.test(mode)?notes.flydigi:ref==='g8'?notes.gamesir:
-    /^八位堂/.test(name)?notes.bitdo:/^动感指尖/.test(name)?notes.leadjoy:'';
-  const confidence=/已实测/.test(mode)?'tested':ref==='g8'?'community':
+    ref==='lj2'?notes.saberPlus:/^八位堂/.test(name)?notes.bitdo:/^动感指尖/.test(name)?notes.leadjoy:'';
+  const confidence=/已实测/.test(mode)?'tested':
     /未确认|可试/.test(gyro)?'unverified':'driver';
   return [{id,name,mode,how,buttons,gyro,note,connections,confidence}];
 }
@@ -45,23 +44,51 @@ const guides:ControllerGuide[]=[
   ...standard.map(guide=>({...guide,connections:guide.connections as ConnectionMethod[],confidence:'standard' as const})),
   ...source.split(/\r?\n/).filter(line=>line.startsWith('|')).flatMap(fromTable),
 ];
-const catalog=guides.map(guide=>{
+// The reference includes community experiments. Only explicitly reviewed
+// model/transport pairs can appear in the app, even if a new table row looks supported.
+type ReviewedGuide=ControllerGuide & {steps?:Partial<Record<ConnectionMethod,string>>;extra?:string};
+const supported:ReviewedGuide[]=[
+  ...guides.filter(g=>g.confidence==='standard'),
+  ...reviewed.flatMap((entry):ReviewedGuide[]=>{
+    const row=guides.find(g=>g.name===entry.source);
+    if(!row||!(row.confidence==='driver'||row.confidence==='tested'))return [];
+    return [{...row,confidence:entry.tested?'tested':'driver',connections:entry.connections as ConnectionMethod[],
+      id:entry.name??row.id,name:entry.name??row.name,buttons:entry.buttons??row.buttons,
+      mode:entry.mode??row.mode,how:entry.how??row.how,note:entry.note??row.note,
+      steps:entry.steps??(row.id.startsWith('p2-')?proSteps:undefined),extra:entry.extra}];
+  }),
+];
+
+function indexGuide(guide:ReviewedGuide){
   const {id,name,mode,how,buttons,gyro,note}=guide;
-  const english={...guide,name:translate(name),mode:translate(mode),how:translate(how),
-    buttons:translate(buttons),gyro:translate(gyro),note:translate(note)};
+  const english:ReviewedGuide={...guide,name:translate(name),mode:translate(mode),how:translate(how),
+    buttons:translate(buttons),gyro:translate(gyro),note:translate(note),extra:guide.extra&&translate(guide.extra),
+    steps:guide.steps&&Object.fromEntries(Object.entries(guide.steps).map(([key,value])=>[key,translate(value)]))};
   const alias=alternativeNames[id]??alternativeNames[id.split('-')[0]]??[];
   const [brand,...model]=name.split(' ');
   const [otherBrand,...otherModel]=english.name.split(' ');
   const keys=[name,english.name,brand+otherModel.join(''),otherBrand+model.join(''),...alias,
     ...[brand,otherBrand].flatMap(b=>alias.map(m=>b+m))].map(normalize);
   return {guide,english,keys};
-});
+}
+const catalog=guides.map(indexGuide);
+const reviewedCatalog=supported.map(indexGuide);
 
-export function searchControllers(query:string,language='zh-CN'):ControllerGuide[]{
+function search(catalog:ReturnType<typeof indexGuide>[],query:string,language:string){
   const words=query.trim().split(/\s+/).map(normalize).filter(Boolean);
   // Keep a warning such as “non-8K” searchable without matching an 8K query.
   const excludeStandard=/8k/.test(words.join(''))&&!/非8k/.test(words.join(''));
   return catalog.filter(({keys})=>!(excludeStandard&&/非8k/.test(keys[0]))
     &&words.every(word=>keys.some(key=>key.includes(word))))
     .map(item=>language==='en'?item.english:item.guide);
+}
+
+export function searchControllers(query:string,language='zh-CN'):ControllerGuide[]{
+  return search(catalog,query,language);
+}
+
+export function searchSupportedControllers(query:string,language='zh-CN',method:ConnectionMethod='usb'):ControllerGuide[]{
+  return search(reviewedCatalog,query,language).map(({steps,extra,...item})=>({
+    ...item,how:steps?.[method]??item.how,note:[item.note,extra].filter(Boolean).join(' '),
+  }));
 }

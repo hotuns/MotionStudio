@@ -63,7 +63,7 @@ export function FirstRun(props:Props) {
         {devices.map(item=><button type="button" key={item.path} className={styles.choice} disabled={busy||!!props.onCancelWait}
           aria-pressed={item.path===device?.path} onClick={()=>onDevice(item.path)}>
           <StudioIcon name="games"/><span><strong translate="no">{item.name}</strong>
-            <small>{item.gyro?'体感可用':'当前模式未检测到体感'} · 设备 #{item.id}</small></span>
+            <small>{item.gyro?'已识别体感接口':'当前模式未检测到体感'} · 设备 #{item.id}</small></span>
           {item.path===device?.path&&<StudioIcon name="check"/>}
         </button>)}
         <SetupConnection key={[props.snapshot?.restart_count,device?.id,device?.path,connected].join(':')} {...props} device={connected?device:null}/>

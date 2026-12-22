@@ -81,3 +81,11 @@ test('a touchpad or second touchpad click can never pass as a rear button',()=>{
   }
   assert.equal(checkInput(listen(),press('misc2')).extra,'misc2');
 });
+
+test('Switch Capture does not count as a verified rear button',()=>{
+  const ns={...device,vendor:0x057e,product:0x2009};
+  const seen=checkInput(listen(),press('misc1',{device:ns}));
+  assert.equal(seen.extra,undefined);
+  assert.equal(seen.back.step,'retry');
+  assert.equal(checkInput(listen(),press('left_paddle1',{device:ns})).back.step,'extra');
+});

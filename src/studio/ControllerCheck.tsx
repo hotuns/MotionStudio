@@ -40,7 +40,7 @@ function Verify({status}:{status:Status}) {
     :back?.step==='held'?t('请松开背键。')
     :back?.step==='retry'?t('请只按一个背键，不要同时操作其他控件，再试一次。')
     :back?.step==='ordinary'?t('只收到普通按键「{0}」。请检查板载映射和连接模式。').replace('{0}',name(back.key))
-    :back?.step==='extra'?t('已收到独立扩展键「{0}」。').replace('{0}',name(back.key)):null;
+    :back?.step==='extra'?t(gyro==='motion'?'已检测到转动和独立扩展键「{0}」，无需切换模式。':'已收到独立扩展键「{0}」。').replace('{0}',name(back.key)):null;
   return <>
     <dl className={styles.list} aria-live="polite">
       <div><dt>普通按键</dt><dd>{result(!!button,button?name(button):t('按一下正面按键'))}</dd></div>

@@ -1,5 +1,19 @@
 # Studio interaction over FlexInput
 
+## Controller mode guidance
+
+FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be` exposes controller buttons,
+paddles, miscellaneous controls and motion through
+`crates/devices/src/sdl_backend.rs`. Studio displays the selected device's
+existing capabilities and recent motion counters from
+`crates/host/src/runtime/signals.rs` alongside model-specific advice. The
+connection check excludes Switch Capture from independent rear-button results.
+The in-app catalog limits enhanced mode instructions to reviewed models and
+transports. Driver support refers to SDL `e21b424c76b3c27cf07b420cfd565292c876d554`,
+`src/joystick/hidapi/SDL_hidapi_{flydigi,gamesir,8bitdo}.c` and
+`src/joystick/SDL_gamepad.c`. MS hardware tests are labeled separately.
+No changes to vendor code, device modes, event timing or mappings.
+
 ## DualSense feedback channels and audio recovery
 
 At FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, Studio uses
