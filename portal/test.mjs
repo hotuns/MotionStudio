@@ -73,7 +73,7 @@ try {
   await p.fill('#finder input', '黑武士 4');
   await p.locator('#hits a').first().click();
   await p.waitForSelector('details[open]');
-  assert.match(await p.innerText('details[open]'), /FN \+ X/);
+  assert.match(await p.innerText('details[open]'), /PC DInput[\s\S]*FN \+ A.*蓝灯/);
   await p.selectOption('#brand', '飞智');
   await p.check('#gyro');
   await p.check('#extra');
