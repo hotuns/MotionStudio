@@ -2243,6 +2243,7 @@ export default function App() {
         onUninstall={uninstallComponent} uninstalling={uninstallingComponent} componentResult={componentResult}
         checkError={componentError} pendingRestart={componentRestarts} plan={setupPlan} onStop={stop}
         onRecover={() => void run(() => invoke('engine_action', { action: 'recover' }), '引擎已重启，请手动启用输出')}
+        onRecoverDualSense={() => void run(() => invoke('engine_action', { action: 'recover_dualsense' }), '虚拟连接已清理，请手动启动映射')}
         onRestore={() => void run(async () => { await invoke('restore_backup', { id: 'settings' }); await refresh(); }, '已恢复设置备份')}
         onDiagnostics={() => void run(exportDiagnostics)} />}
     </StudioShell>

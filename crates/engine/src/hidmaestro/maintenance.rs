@@ -34,6 +34,7 @@ pub enum Job {
     Usbip,
     RepairHidmaestro,
     RemoveHidmaestro,
+    RemoveOwnedHidmaestro,
     RepairUsbip,
     RemoveUsbip,
     RemoveVigemDriver,
@@ -41,7 +42,10 @@ pub enum Job {
 impl Job {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Hidmaestro | Self::RemoveHidmaestro | Self::RepairHidmaestro => "hidmaestro",
+            Self::Hidmaestro
+            | Self::RemoveHidmaestro
+            | Self::RemoveOwnedHidmaestro
+            | Self::RepairHidmaestro => "hidmaestro",
             Self::Hidhide => "hidhide",
             Self::Usbip | Self::RemoveUsbip | Self::RepairUsbip => "usbip",
             Self::RemoveVigemDriver => "vigem",
@@ -122,15 +126,25 @@ fn execute(job: Job) -> Result<u32> {
         return Ok(3010);
     }
     match job {
-        Job::Hidmaestro | Job::RepairHidmaestro | Job::RemoveHidmaestro => {
+        Job::Hidmaestro
+        | Job::RepairHidmaestro
+        | Job::RemoveHidmaestro
+        | Job::RemoveOwnedHidmaestro => {
+            if job == Job::RemoveOwnedHidmaestro {
+                ensure!(owns_hidmaestro(), "HIDMaestro ownership changed");
+            }
             if job != Job::Hidmaestro {
                 helper::remove_idle_driver()?;
-                if job == Job::RemoveHidmaestro {
+                let _ = ownership::write(None);
+                if job != Job::RepairHidmaestro {
                     return Ok(0);
                 }
             }
             // Force reinstall is never selected by the automatic installation plan.
-            deploy::ensure_driver_installed()?;
+            if deploy::ensure_driver_installed()? {
+                // Missing receipts must never cause an external install to be claimed.
+                let _ = ownership::write(ownership::fingerprint());
+            }
             super::probe()?;
             Ok(0)
         }
@@ -150,6 +164,9 @@ fn checked(code: u32) -> Result<()> {
     }
     Ok(())
 }
+mod ownership;
+pub use ownership::owns_hidmaestro;
+
 const RESTART: &str = r"SOFTWARE\MotionStudio\PendingRestart";
 pub fn pending_restart(name: &str) -> bool {
     let mut n = 0;

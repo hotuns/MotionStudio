@@ -1789,6 +1789,7 @@ impl Runtime {
                             | Command::Navigate { .. }
                             | Command::Stop
                             | Command::RecoverVisibility
+                            | Command::RecoverDualSense
                             | Command::TrialTurn { .. }
                             | Command::HapticProbe { .. }
                             | Command::SetCalibrationControls { .. }
@@ -1886,6 +1887,13 @@ impl Runtime {
                             profile_file,
                         } => self.apply_profile(profile_id, *profile, profile_file, true, candidate),
                         Command::Stop => self.stop_mapping("映射已停止，输出已释放"),
+                        Command::RecoverDualSense => {
+                            anyhow::ensure!(!self.status.emitting || self.status.output_gamepad.as_ref()
+                                .is_some_and(|pad| pad.target == GamepadTarget::DualSense),
+                                "Stop the current mapping first");
+                            self.stop("映射已停止，输出已释放")?;
+                            motion_core::dualsense::recover()
+                        }
                         Command::Shutdown => self.stop("映射已停止，输出已释放"),
                         Command::PrepareMaintenance => {
                             anyhow::ensure!(!self.config.as_ref().is_some_and(|c| c.emit)
@@ -2194,6 +2202,8 @@ impl Runtime {
         Ok(true)
     }
     fn lost_device(&mut self) -> Result<()> {
+        self.record_health("device_lost", "SDL input disconnected", false);
+        eprintln!("[ds-life] input_lost revision={} reconnects={}", self.status.revision, self.status.reconnects);
         self.pipeline = Default::default();
         self.status.stats.performance_window = None;
         self.finish_precision(true);

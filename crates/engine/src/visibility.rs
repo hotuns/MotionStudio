@@ -38,6 +38,14 @@ pub fn hide_target_ready(path: &str, target: Option<&str>, ids: &[String]) -> bo
 pub use session::{acquire, heartbeat, preparing, recover, release, run_helper, verify_outputs};
 
 #[cfg(windows)]
+pub(crate) fn composite_present(serial: &str) -> bool {
+    topology::inventory().iter().any(|node| {
+        std::iter::once(&node.id).chain(&node.parents).any(|id|
+            id.rsplit('\\').next().is_some_and(|s| s.eq_ignore_ascii_case(serial)))
+    })
+}
+
+#[cfg(windows)]
 pub(crate) fn wait_for_composite(serial: &str) -> anyhow::Result<Vec<String>> {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
     loop {

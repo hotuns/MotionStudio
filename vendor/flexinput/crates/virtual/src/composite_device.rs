@@ -84,6 +84,14 @@ impl CompositeDevice {
         Ok(dev)
     }
 
+    /// Transfer teardown responsibility to a caller that checks VHCI removal.
+    /// The server stays alive until the caller drops this device.
+    #[cfg(windows)]
+    pub fn take_attachment(&mut self) -> Option<(i32, u16, String)> {
+        let usb = self.usb.as_ref()?;
+        Some((self.vport.take()?, usb.port(), usb.busid().to_owned()))
+    }
+
     pub fn host_connected(&self) -> bool {
         self.usb.as_ref().is_some_and(EmulatedDevice::is_connected)
     }

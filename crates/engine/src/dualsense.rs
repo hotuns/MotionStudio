@@ -73,6 +73,8 @@ impl GripRumble {
 }
 
 pub(crate) const KEY: &str = "motion-studio.dualsense";
+mod lifecycle;
+pub use lifecycle::recover;
 /// Read-only presence check; does not open or attach a virtual USB device.
 pub fn host_controller_available() -> bool {
     flexinput_usbip::vhci::is_available()
@@ -90,19 +92,21 @@ pub fn probe() -> Result<()> {
     Ok(())
 }
 pub struct DualSenseSink {
-    device: CompositeDevice,
+    device: lifecycle::Attached,
     protected: Vec<String>,
 }
 impl DualSenseSink {
     pub fn new(pcm: Option<flexinput_usbip::PcmSink>) -> Result<Self> {
         probe()?;
-        let device = CompositeDevice::attach_existing(
+        lifecycle::ready()?;
+        let mut device = lifecycle::Attached::new(CompositeDevice::attach_existing(
             KEY,
             flexinput_usbip::profiles::DUALSENSE_COMPOSITE_JSON,
             pcm,
         )
-        .map_err(anyhow::Error::msg)?;
+        .map_err(anyhow::Error::msg)?)?;
         let protected = crate::visibility::wait_for_composite(&flexinput_usbip::serial_for(KEY))?;
+        device.remember_parent(&protected);
         ensure!(
             device.host_connected(),
             "Virtual DualSense USB connection was lost during startup"
@@ -118,7 +122,7 @@ impl Sink for DualSenseSink {
         crate::output::OutputStats { usb_queue, ..Default::default() }
     }
     fn feedback(&mut self) -> Option<FeedbackFrame> {
-        let mut frame = FeedbackFrame::read(&mut self.device);
+        let mut frame = FeedbackFrame::read(&mut *self.device);
         frame.speaker_test = self.device.take_speaker_test_update();
         frame.grip_updates = self.device.take_grip_updates();
         frame.trigger_updates = self.device.take_trigger_updates();
@@ -146,7 +150,7 @@ impl Sink for DualSenseSink {
     }
     fn gamepad(&mut self, pad: PadState) -> Result<()> {
         self.poll()?;
-        crate::flex_output::write_pad(&mut self.device, pad);
+        crate::flex_output::write_pad(&mut *self.device, pad);
         self.device.send("btn_mute", flexinput_core::Signal::Bool(pad.mic_mute));
         let contacts = pad.touches.map(|point| point.map(|xy| xy.map(crate::engine::axis_from_i16)));
         self.device.set_touch_contacts(contacts);

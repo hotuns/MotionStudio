@@ -74,12 +74,20 @@ pub fn verify_probe(path: &Path) -> Result<File, String> {
 pub(super) fn maintain(
     app: &AppHandle,
     jobs: &[Job],
-    mut notify: impl FnMut(Progress),
+    notify: impl FnMut(Progress),
 ) -> Result<InstallResult, String> {
     let path = super::runtime::engine_path(app)?;
-    let _verified = verify_engine(&path)?;
+    maintain_at(&path, jobs, notify)
+}
+
+pub(super) fn maintain_at(
+    path: &Path,
+    jobs: &[Job],
+    mut notify: impl FnMut(Progress),
+) -> Result<InstallResult, String> {
+    let _verified = verify_engine(path)?;
     let mut code = 0;
-    let operation = maintenance::run(&path, jobs, |step| {
+    let operation = maintenance::run(path, jobs, |step| {
         if let Some(exit) = step.exit_code {
             if exit != 0 {
                 code = exit;

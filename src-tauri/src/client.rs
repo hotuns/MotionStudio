@@ -1,4 +1,5 @@
 use crate::runtime;
+mod history;
 use motion_core::{
     motion::GameAngleMeasurement,
     protocol::{Command as EngineCommand, Event, Request, Status, PROTOCOL_VERSION},
@@ -93,6 +94,7 @@ impl Snapshot {
 }
 
 pub struct Client {
+    pub history: history::History,
     app: AppHandle,
     lifecycle: Mutex<()>,
     child: Mutex<Option<Child>>,
@@ -110,6 +112,7 @@ pub struct Client {
 impl Client {
     pub fn new(app: AppHandle) -> Arc<Self> {
         Arc::new(Self {
+            history: Default::default(),
             app,
             lifecycle: Mutex::new(()),
             child: Mutex::new(None),
@@ -203,6 +206,9 @@ impl Client {
                 if this.generation.load(Ordering::SeqCst) != generation {
                     break;
                 }
+                if let Some(event) = line.strip_prefix("[ds-life] ") {
+                    this.history.event(event);
+                }
                 this.log(line.chars().take(2000).collect());
             }
         });
@@ -289,6 +295,7 @@ impl Client {
                     }
                     let waiting_changed = (snapshot.status.state == "waiting") != (status.state == "waiting");
                     let paused = snapshot.status.emitting && !status.emitting;
+                    self.history.transition(&snapshot.status, &status);
                     snapshot.status = *status.clone();
                     snapshot.status_seen = Some(Instant::now());
                     (new_fault, snapshot.take_start_notice(), snapshot.take_stop_notice(), paused, waiting_changed)
@@ -539,6 +546,7 @@ impl Client {
         self.spawn_worker()
     }
     pub fn monitor(self: &Arc<Self>) {
+        history::start(self);
         let this = self.clone();
         std::thread::spawn(move || {
             let mut restarts = Vec::<Instant>::new();

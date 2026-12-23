@@ -1,7 +1,7 @@
 import {Dialog} from './Controls';
 import styles from './ReleaseNotesDialog.module.css';
 
-export const RELEASE_NOTES_VERSION = '0.36.0';
+export const RELEASE_NOTES_VERSION = '0.37.0';
 const RELEASE_NOTES_STORAGE_KEY = 'motion-studio-seen-release-notes';
 
 export function hasSeenReleaseNotes(): boolean {
@@ -35,18 +35,17 @@ export function ReleaseNotesDialog({onClose}: {onClose: () => void}) {
     >
       <div className={styles.content}>
         <section className={styles.highlights}>
-          <h3>从便携版迁移到安装版</h3>
+          <h3>DualSense 重连与音频恢复</h3>
           <ul>
-            <li>推荐日常使用安装版。便携版继续提供下载和更新，是否迁移由你决定。</li>
-            <li>保存配置后，在便携版「系统设置 → 版本与数据」选择「迁移到安装版」。从托盘完全退出后，启动 v0.36.0 或更高版本的安装版。</li>
-            <li>使用旧便携版时，也可先退出，再在安装版选择「从便携版迁移」，选中原便携版文件夹。</li>
+            <li>重连前检查旧虚拟设备是否已释放。USB 音频回传异常时尝试恢复一次，避免重复创建播放线程。</li>
+            <li>如果重连后声音卡顿，请先导出诊断，再到「系统设置 → 运行与恢复」选择「停止映射并修复虚拟 DualSense」。修复后手动启动映射。</li>
           </ul>
         </section>
         <section className={styles.highlights}>
-          <h3>数据备份与恢复</h3>
+          <h3>长期诊断与驱动清理</h3>
           <ul>
-            <li>迁移保留便携版原文件。安装版已有数据会先备份再替换，不会合并。可在「版本与数据」恢复迁移前的备份。</li>
-            <li>迁移和备份包含游戏配置、历史版本、设置、训练记录和滤波器库。插件程序、驱动和快捷方式保持不变。</li>
+            <li>导出诊断包含最近两小时内的资源、映射和音频统计。历史记录保存在内存中，退出 MS 后清空。</li>
+            <li>手动卸载安装版时可选择清理驱动。正常更新保留驱动。如果便携版或其他软件仍在使用，请取消勾选对应驱动。</li>
           </ul>
         </section>
       </div>

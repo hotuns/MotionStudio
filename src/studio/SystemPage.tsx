@@ -52,6 +52,7 @@ type Props = {
   onOpen: (location: string) => void;
   onComponent: (action: ComponentAction, id?: string, xinput?: boolean) => void;
   onRecover: () => void;
+  onRecoverDualSense: () => void;
   onRestore: () => void;
   onDiagnostics: () => void;
 };
@@ -377,9 +378,13 @@ export function SystemPage(props: Props) {
       <div className={prefs.row}>
         <div className={prefs.actions}>
           <button type="button" className="secondary-btn" disabled={busy} onClick={props.onDiagnostics}>导出诊断</button>
+          <button type="button" className="secondary-btn" disabled={busy||!snapshot?.engine_ready||
+            (snapshot.status.emitting&&snapshot.status.output_gamepad?.target!=='dualsense')}
+            onClick={props.onRecoverDualSense}>停止映射并修复虚拟 DualSense</button>
           <button type="button" className="secondary-btn" disabled={busy} onClick={props.onRestore}>恢复设置备份</button>
         </div>
       </div>
+      <p>诊断包含最近两小时的资源和映射统计。修复只检查本次引擎创建的虚拟连接，完成后请手动启动映射。</p>
       <details><summary>诊断工具</summary>
         <div className={prefs.actions}>
           <CopyAI label="复制 AI 诊断提示词" prompt={diagnosis('Engine',{engine:snapshot?.engine_ready,restarts:snapshot?.restart_count,state:snapshot?.status.state,message:snapshot?.status.message,stats:snapshot?.status.stats})} logs={snapshot?.logs.join('\n')}/>

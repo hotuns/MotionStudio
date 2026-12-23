@@ -246,6 +246,7 @@ impl Worker {
         }
         let result = self.sdl.set_sensors(sensors, gyro);
         if !self.sdl.is_connected() {
+            eprintln!("[ds-life] input_disconnected stage=sensors");
             self.shared.disconnect();
             return Ok(Vec::new());
         }
@@ -258,6 +259,7 @@ impl Worker {
             let removed = events.any(|event| matches!(event, InputEvent::Disconnected { .. }));
             drop(events);
             if removed || !self.sdl.is_connected() {
+                eprintln!("[ds-life] input_disconnected stage=baseline removed_event={removed}");
                 self.shared.disconnect();
                 return Ok(Vec::new());
             }
@@ -293,6 +295,7 @@ impl Worker {
         let (mut excess, captured) = self.sdl.drain_capture_batch()?;
         for event in captured {
             if matches!(event, InputEvent::Disconnected { .. }) {
+                eprintln!("[ds-life] input_disconnected stage=poll removed_event=true");
                 self.interval = None;
                 self.shared.disconnect();
                 return Ok(());
@@ -305,6 +308,7 @@ impl Worker {
             }
         }
         if !self.sdl.is_connected() {
+            eprintln!("[ds-life] input_disconnected stage=poll");
             self.interval = None;
             self.shared.disconnect();
             return Ok(());

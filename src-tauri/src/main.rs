@@ -14,6 +14,7 @@ mod hid_inventory;
 mod import_files;
 mod config_open;
 mod installers;
+mod uninstall;
 mod obs_overlay;
 mod output_probe;
 mod overlay;
@@ -802,11 +803,17 @@ async fn training_view(
 #[tauri::command]
 async fn engine_action(state: State<'_, AppState>, action: String) -> Result<(), String> {
     let state = state.inner().clone();
-    if action == "stop" { state.game_ui.stop(); }
+    if matches!(action.as_str(), "stop" | "recover_dualsense") { state.game_ui.stop(); }
     background(move || {
         let _lock = state.operations.lock().map_err(text)?;
         match action.as_str() {
             "stop" => state.client.request(Command::Stop),
+            "recover_dualsense" => {
+                if state.curve_scan.active() || state.game_calibration.is_open() {
+                    return Err("Studio busy".into());
+                }
+                state.client.request(Command::RecoverDualSense)
+            }
             "pause_observation" => {
                 let snapshot = state.client.snapshot.lock().map_err(text)?;
                 let status = &snapshot.status;
@@ -1178,7 +1185,8 @@ async fn export_diagnostics(state: State<'_, AppState>, path: PathBuf) -> Result
     let state = state.inner().clone();
     background(move || {
         if path.extension().and_then(|s|s.to_str()) != Some("json") { return Err("请保存为 JSON".into()); }
-        let mut report = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"snapshot":state.client.diagnostic_snapshot()});
+        let mut report = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"snapshot":state.client.diagnostic_snapshot(),
+            "long_run":state.client.history.export()});
         if let Some(summary) = state.client.stick_trace.lock().map_err(text)?.summary() {
             report["stick_precision"] = serde_json::to_value(summary).map_err(text)?;
         }
@@ -1186,6 +1194,9 @@ async fn export_diagnostics(state: State<'_, AppState>, path: PathBuf) -> Result
     }).await
 }
 fn main() {
+    if let Some(code) = uninstall::dispatch() {
+        std::process::exit(code);
+    }
     use windows_sys::Win32::{
         Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS},
         System::Threading::CreateMutexW,

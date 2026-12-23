@@ -94,6 +94,7 @@ pub enum Command {
     },
     Stop,
     RecoverVisibility,
+    RecoverDualSense,
     PrepareMaintenance,
     SetBindingCapture {
         active: bool,

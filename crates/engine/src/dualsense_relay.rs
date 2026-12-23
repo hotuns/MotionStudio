@@ -102,6 +102,8 @@ struct Queue {
     bytes: usize,
     chunks: VecDeque<(Instant, Vec<u8>)>,
     error: Option<i32>,
+    recovering: bool,
+    in_call: Option<Instant>,
 }
 impl Queue {
     fn clear(&mut self) {
@@ -117,6 +119,17 @@ struct Speaker {
     worker: Option<JoinHandle<()>>,
 }
 struct Stream(*mut c_void);
+// A stuck driver call cannot safely be killed. Keep its lease until WASAPI
+// actually closes on its owner thread, even if the relay has given up waiting.
+static USB_WORKER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn audio_busy() -> bool { USB_WORKER.load(Ordering::Acquire) }
+struct AudioLease;
+impl Drop for AudioLease {
+    fn drop(&mut self) {
+        USB_WORKER.store(false, Ordering::Release);
+        eprintln!("[ds-life] audio_closed");
+    }
+}
 impl Drop for Stream {
     fn drop(&mut self) {
         unsafe { ms_speaker_close(self.0) }
@@ -124,23 +137,27 @@ impl Drop for Stream {
 }
 // Only queue bookkeeping runs under the mutex. A slow WASAPI call must not
 // delay sensor processing or the virtual USB callback.
-fn render_stream(stream: &Stream, bus: &Bus) {
+fn render_stream(stream: &Stream, bus: &Bus) -> Option<i32> {
     let (lock, wake) = &**bus;
     let mut q = lock.lock().unwrap();
     let mut pending = None;
+    let mut blocked = None;
+    let mut previous_attempt: Option<Instant> = None;
     loop {
         if q.closed {
-            return;
+            return None;
         }
         if q.reset {
+            blocked = None;
             q.reset = false;
             pending = None;
+            q.in_call = Some(Instant::now());
             drop(q);
             let hr = unsafe { ms_speaker_reset(stream.0) };
             q = lock.lock().unwrap();
+            q.in_call = None;
             if hr < 0 {
-                q.error = Some(hr);
-                return;
+                return Some(hr);
             }
             continue;
         }
@@ -159,19 +176,31 @@ fn render_stream(stream: &Stream, bus: &Bus) {
             continue;
         }
         let gain = q.grip_gain;
+        q.in_call = Some(Instant::now());
         drop(q);
         let data = &bytes[offset..];
         let mut used = 0;
         let started=Instant::now();
+        if previous_attempt.replace(started).is_some_and(|last| started.duration_since(last) > Duration::from_millis(100)) {
+            blocked = None;
+        }
         let hr = unsafe {
             ms_speaker_write(stream.0, data.as_ptr(), (data.len() / 8) as u32, gain, &mut used)
         };
         q = lock.lock().unwrap();
+        q.in_call = None;
         if hr < 0 {
-            q.error = Some(hr);
-            return;
+            return Some(hr);
         }
-        if used > 0 {
+        // A driver can return S_OK with a full buffer indefinitely. Only
+        // count continuous retries while live PCM is actually being supplied.
+        if used == 0 {
+            if blocked.get_or_insert(started).elapsed() >= Duration::from_millis(500) {
+                eprintln!("[ds-life] audio_no_progress");
+                return Some(0x800705B4u32 as i32); // HRESULT_FROM_WIN32(ERROR_TIMEOUT)
+            }
+        } else {
+            blocked = None;
             let mut peak = [0f32; 2];
             let mut clipped = 0;
             drop(q);
@@ -215,22 +244,53 @@ impl Speaker {
         let bus = Bus::default();
         let shared = bus.clone();
         let (ready, result) = mpsc::sync_channel(1);
+        ensure!(!USB_WORKER.swap(true, Ordering::AcqRel), "Previous DualSense audio worker is still closing");
+        let lease = AudioLease;
         let worker = thread::Builder::new()
             .name("dualsense-speaker".into())
             .spawn(move || {
-                let mut raw = ptr::null_mut();
-                let hr = unsafe { ms_speaker_open(container.as_ptr(), matches_endpoint, front, grips, &mut raw) };
-                if hr < 0 {
-                    let _ = ready.send(hr);
-                    return;
+                let _lease = lease;
+                for attempt in 0..=1 {
+                    let start = Instant::now();
+                    let mut raw = ptr::null_mut();
+                    let hr = unsafe { ms_speaker_open(container.as_ptr(), matches_endpoint, front, grips, &mut raw) };
+                    eprintln!("[ds-life] audio_open attempt={attempt} hr={hr:#010x} ms={}", start.elapsed().as_millis());
+                    if hr < 0 {
+                        if attempt == 0 { let _ = ready.send(hr); }
+                        shared.0.lock().unwrap().error = Some(hr);
+                        return;
+                    }
+                    let stream = Stream(raw);
+                    if attempt == 0 && ready.send(hr).is_err() { return; }
+                    {
+                        let mut q = shared.0.lock().unwrap();
+                        if q.closed { return; }
+                        q.recovering = false;
+                        q.in_call = None;
+                    }
+                    let Some(hr) = render_stream(&stream, &shared) else { return };
+                    eprintln!("[ds-life] audio_error attempt={attempt} hr={hr:#010x}");
+                    {
+                        let mut q = shared.0.lock().unwrap();
+                        q.clear();
+                        if attempt != 0 || q.closed { q.error = Some(hr); return; }
+                        q.recovering = true;
+                        q.in_call = Some(Instant::now());
+                    }
+                    drop(stream);
+                    let q = shared.0.lock().unwrap();
+                    let (q, _) = shared.1.wait_timeout_while(q, Duration::from_millis(250), |q| !q.closed).unwrap();
+                    if q.closed { return; }
                 }
-                let stream = Stream(raw);
-                if ready.send(hr).is_err() {
-                    return;
-                }
-                render_stream(&stream, &shared);
             })?;
-        let hr = result.recv()?;
+        let hr = result.recv_timeout(Duration::from_millis(1500)).map_err(|error| {
+            // A worker can win the send race immediately after recv_timeout.
+            // Close the queue as well so it cannot end up waiting forever.
+            bus.0.lock().unwrap().closed = true;
+            bus.1.notify_one();
+            eprintln!("[ds-life] audio_start_failed {error}");
+            anyhow!("DualSense audio startup failed: {error}")
+        })?;
         ensure!(hr >= 0, "DualSense USB audio endpoint unavailable ({hr:#010x})");
         Ok(Self {
             bus,
@@ -255,7 +315,7 @@ impl Speaker {
                 drops.fetch_add((pcm.len() / 8) as u64, Ordering::Relaxed);
                 return;
             };
-            if !q.active || q.closed || q.error.is_some() {
+            if !q.active || q.closed || q.recovering || q.error.is_some() {
                 return;
             }
             while q.bytes + pcm.len() > MAX_BYTES {
@@ -271,6 +331,7 @@ impl Speaker {
     }
     fn activate(&self, active: bool, gain: f32) -> Result<()> {
         let mut q = self.bus.0.lock().unwrap();
+        ensure!(!q.in_call.is_some_and(|at| at.elapsed() > Duration::from_secs(2)), "DualSense audio call timed out");
         q.grip_gain = gain;
         if q.active != active {
             q.active = active;
@@ -287,10 +348,24 @@ impl Speaker {
 }
 impl Drop for Speaker {
     fn drop(&mut self) {
-        self.bus.0.lock().unwrap().closed = true;
+        let faulted = {
+            let mut q = self.bus.0.lock().unwrap();
+            q.closed = true;
+            q.clear();
+            q.error.is_some() || q.in_call.is_some_and(|at| at.elapsed() > Duration::from_secs(2))
+        };
         self.bus.1.notify_one();
         if let Some(worker) = self.worker.take() {
+            let start = Instant::now();
+            while !worker.is_finished() {
+                if faulted || start.elapsed() >= Duration::from_millis(250) {
+                    eprintln!("[ds-life] audio_close_pending");
+                    return;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
             let _ = worker.join();
+            eprintln!("[ds-life] audio_join ms={}", start.elapsed().as_millis());
         }
     }
 }
@@ -441,7 +516,7 @@ impl Relay {
         let mut s = q.metrics.clone();
         s.callback_drops = self.speaker.as_ref()?.drops.load(Ordering::Relaxed);
         s.route = "USB PCM".into();
-        s.state = if q.active { "streaming" } else { "paused" }.into();
+        s.state = if q.recovering { "recovering" } else if q.active { "streaming" } else { "paused" }.into();
         s.queued_ms = q.bytes / (48 * 8);
         s.mode_flags = [self.grip[0], self.grip[1]];
         if q.last_write
@@ -457,6 +532,7 @@ impl Relay {
             .or_else(|| self.speaker.as_ref().map(Speaker::sink))
     }
     fn disable_audio(&mut self, reason: String) {
+        eprintln!("[ds-life] audio_disabled {reason}");
         // The virtual device retains a callback. Closing/suspending its queue
         // discards future PCM without detaching the gamepad or replaying it.
         self.speaker.take();

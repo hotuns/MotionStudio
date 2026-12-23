@@ -1119,3 +1119,22 @@ Optional automatic verification uses the same pinned FlexInput response interfac
 FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be` defines `StickResponse` in `crates/engine/src/eval/modules/jsm/pad.rs`, re-exported by `eval::jsm_aim` in `crates/engine/src/eval/modules/jsm/mod.rs`. The curve sampler is `crates/engine/src/eval/curves.rs::sample_curve`. Studio keeps `crates/engine/src/stick_response.rs::RightStickCurve` for validation and response evaluation. The scan produces forward points (virtual travel, relative game speed, exponent 1). Existing compensation handles inversion.
 
 The pinned modules do not measure game-window motion. Studio extends `crates/host/src/runtime/curve_probe.rs` with one timed, uncompensated horizontal deflection per request, reusing the calibration reservation, output, neutral return and interruption paths. `src-tauri/src/curve_scan.rs` coordinates the selected foreground window and engine session. `src-tauri/src/curve_scan/capture.rs` samples timestamped Windows Graphics Capture strips, and `analysis.rs` estimates horizontal displacement, checks opposing speeds and normalizes by full travel. This change leaves vendor files, SDL ownership and the per-sample gyro path unchanged.
+
+## Installer driver cleanup
+
+FlexInput commit c69f53ad3bca4ed34ef5f2d63509addaa7c767be, `crates/hidmaestro/src/deploy.rs` (`ensure_driver_installed`, `uninstall_driver`) and `crates/hidmaestro/src/install.rs` (published INF discovery). Studio records the two published packages only when deployment reports a fresh install. The uninstaller checks that record again under the elevated maintenance lease and reuses the idle-device checks. USB/IP uses the existing Studio receipt and host removal path alongside `crates/usbip/src/vhci.rs` for active imports. The NSIS page collects consent only during standalone interactive removal. No vendored code or input handling changed.
+
+## DualSense reconnect and diagnostics
+
+Pinned FlexInput commit c69f53ad3bca4ed34ef5f2d63509addaa7c767be. The adapter uses
+crates/virtual/src/composite_device.rs (attach_existing and a Windows-only
+take_attachment seam), crates/usbip/src/vhci.rs (imported, detach,
+stop_attach_attempts), crates/usbip/src/lib.rs (serial_for and device drop)
+and crates/devices/src/devnode.rs (ancestors and locate). The original Drop
+logs a failed detach without returning the exact attachment identity. The
+seam hands that responsibility to Studio once, leaving other callers alone.
+Studio records the VHCI port, service and bus ID, checks the loopback host,
+and gates reuse on removal of the matching row and composite device.
+Do not use sweep_stale to recover a single device. The physical WASAPI
+worker retries on the same container only. The desktop diagnostic ring never
+feeds the input FIFO or changes sensor timestamps.
