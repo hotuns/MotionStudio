@@ -1,186 +1,123 @@
 # Motion Studio
 
-**第一次使用？** 打开 [互动教程](https://ms.hotuns.me/docs/)，搜索感兴趣的功能，点击截图放大，试一试短按、长按和摇杆分区。也可以查询[手柄连接模式](https://ms.hotuns.me/controllers/)或下载[图文指南（PDF）](https://ms.hotuns.me/manual.pdf)离线阅读。
+Motion Studio is a **controller mapper and gyro aiming tool for Windows x64**. Use a stick for broad turns and tilt your controller for fine adjustments, map buttons to keyboard shortcuts, or play through a virtual Xbox 360, DualShock 4, or DualSense controller.
 
-Motion Studio 是面向普通玩家的 Windows x64 手柄映射与体感瞄准桌面工具，也是 JSM Studio 的后继项目。以工作台集中入口，日常操作直接可见，详细调校与扩展能力按需展开。输入与体感由 FlexInput 处理，支持将单份配置或整个游戏的配置导出为 `.msconfig` 文件。
+[Download the latest release](https://github.com/hotuns/MotionStudio/releases/latest) · [Quick start in English](https://ms.hotuns.me/docs/english/) · [中文官网与教程](https://ms.hotuns.me/)
 
-Motion Studio is the successor to JSM Studio. It is a Windows controller mapper and gyro-aiming tool with a Studio interface and a FlexInput core. The app supports 简体中文 and English.
+Motion Studio succeeds [JSM Studio](https://github.com/hotuns/JSM_Studio). It runs locally without an account and supports English and Simplified Chinese.
 
-## 下载与迁移
+## Get started
 
-从 [Motion Studio 官网](https://ms.hotuns.me/download/) 优先下载 Windows x64 安装版，也可选择便携版 ZIP。[更新日志](https://ms.hotuns.me/changelog/)可按版本和功能搜索。[GitHub Releases](https://github.com/hotuns/MotionStudio/releases) 提供备用下载和 SHA-256 校验值。
+1. **Install Motion Studio.** Download the file ending in `-x64-setup.exe` from [GitHub Releases](https://github.com/hotuns/MotionStudio/releases/latest). The installer is recommended for everyday use. Each release also includes a portable ZIP and SHA-256 checksums.
+2. **Connect your controller** over USB, a wireless receiver, or Bluetooth. Choose English on first launch. Check the buttons, sticks, and motion sensors in **Devices and input**. You can observe input without installing output drivers.
+3. **Choose a profile.** For a first try, select **Controller and gyro**. Hold the left trigger to aim with the gyro through the virtual right stick.
+4. **Select Start mapping before launching the game.** If a component is missing, follow the installation prompt and start mapping again. Press **F12** to stop mapping and release outputs. You can change this shortcut in **System settings**.
 
-从便携版迁移时，在「系统设置 → 版本与数据」选择「迁移到安装版」。完全退出便携版后启动新版安装版。旧便携版用户也可在安装版中选择「从便携版迁移」。迁移会保留原目录，并备份安装版当前配置。
+If the game responds twice to each button press, it may be reading both the physical and virtual controllers. Check **System settings → Component management** for HidHide, then restart the game with mapping already active. Minimizing Motion Studio to the tray keeps mapping running.
 
-使用便携版时，将 ZIP 完整解压到独立的可写文件夹，运行根目录的 `Motion Studio.exe`。保留 `portable.flag`，移动时先退出托盘程序，再复制整个文件夹。便携版的 `Data` 与安装版数据分开。要切换到安装版，在便携版「系统设置 → 版本与数据」选择「迁移到安装版」，完全退出后再启动新版安装版。旧便携版也可从新版安装版选择原目录迁移。原文件保留，安装版已有数据会先备份再替换。两个版本不能同时运行，驱动仍由 Windows 共享。两种版本都可以在「系统设置」检查更新，详见[软件更新与发布](docs/software-updates.md)。
+## What you can do
 
-从 [JSM Studio](https://github.com/hotuns/JSM_Studio) 迁移时，选择「游戏与配置 → 更多操作 → 导入文本配置」，打开旧版导出的 TXT，核对转换报告，再创建新的 Studio 配置。两款应用各自保存本机数据，试用时请一次只启动一个映射会话。复杂的轻按／长按绑定和部分高级 JSM 命令需要按报告核验或补配。详见 [JSM 导入与兼容范围](docs/jsm-import.md)。
+| Feature | How it works |
+| --- | --- |
+| Game profiles and layers | Give a game separate infantry and vehicle profiles. Add a layer that lowers gyro sensitivity while you hold the aim button. Switch profiles by game, shortcut, or system cursor visibility. |
+| Button mapping | Bind taps, holds, double taps, presses, and releases. Combine up to four controller inputs and assign keyboard shortcuts, mouse actions, or virtual gamepad controls. |
+| Gyro and Flick Stick | Aim through the mouse or virtual right stick. Tune sensitivity, smoothing, acceleration, and coordinate space. Use Flick Stick for quick turns or pass sensor data through to supported games. |
+| Game Stick Scan | Measure horizontal right-stick response from game-window motion. Inspect the dead zone and relative turn speed, preview a compensation curve, and repeat the scan to check the result. |
+| Controller Lab | Inspect stick precision, gyro samples, and accelerometer readings. Compare actual input, processing, and output rates and the variation in their timing. |
+| Overlay & OBS | Display controller input and mapped output on the desktop, in an OBS browser source, or both. |
+| Gyro practice | Compare saved and draft settings using the same recorded movement. Practice in a WebGL 2 range without sending input to the desktop or a game. |
 
-## 配置历史与体感训练场
+Use Game Stick Scan only in a practice area where screen capture and automated input are allowed. Frames are analyzed locally in memory. Review the measured curve before writing it to your **Linearization** draft.
 
-- Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。「配置历史」可预览旧版本并恢复到草稿。每份配置最多保留 20 个归档版本。
+Official plugins ship with the app except **Gyro practice**, which you can install under **System settings → Plugins**. You can also import user plugins and write custom gyro filters in Rhai.
 
-训练场是可选插件。在「系统设置 → 插件」找到「体感训练场」，选择在线安装，或从文件安装 `.msplugin`。可以固定到侧栏、停用或独立更新。卸载默认保留训练记录，详情见[插件管理与发布](docs/plugins.md)。安装后，在「体感训练场」停止游戏映射，选择手柄接口并开启仅观察，关闭手柄界面操作。打开页面直接进入 3D 训练馆，需要 WebGL 2。用右摇杆或体感转动视角，按 RT / R2 确认。也可拖动鼠标并按空格练习。
+## Profiles and sharing
 
-- **输入** 可选仅右摇杆、仅体感或右摇杆 + 体感。没有陀螺仪的手柄自动使用右摇杆。
-- **输出** 可选鼠标或右摇杆。前者使用摇杆指针速度、响应曲线和游戏转角，后者按游戏满杆角速度和摇杆响应曲线换算。训练场只预览视角，不向桌面或游戏发送输入。
-- 输出选「当前完整配置」时，输入和输出均跟随配置，包括启停、动作、切层和快速转向。传感器直通需要在游戏中验证。
+Organize settings by **game → profile → layer**. A profile contains actions, sticks, triggers, touch controls, and gyro settings. Use **Ctrl+Z** to undo and **Ctrl+Y** or **Ctrl+Shift+Z** to redo. Profile history keeps up to 20 archived versions that you can preview and restore to a draft.
 
-A 使用保存值，B 使用基础层草稿。选择「仅体感」输入、「鼠标」输出和 B 草稿后可录制 4 秒，对同一段输入回放 A / B 轨迹。原始样本只在内存处理。定时训练每轮 20 秒，灵敏度盲测临时切换到纯体感输入和鼠标输出，随机比较 75%、100%、125% 三档，每轮 15 秒。推荐值可手动复制到草稿。训练报告在本机保留最近 60 轮。
+- **Share a file.** Export one profile or a whole game as an `.msconfig` file. A game export includes its profiles, layers, default profile, and game-specific switching rules. Exports include unsaved edits without applying them. Drag a file into the main window to preview it before importing. Legacy `.toml` profiles are also supported.
+- **Share a code.** Creating a share code uploads the selected content, including drafts and scripts. Anyone with the code can download it until it expires or you revoke it. The default lifetime is 30 days. Revoking a code leaves previously imported copies intact. Keep `shares-v1.json` private because it contains revocation credentials.
+- **Keep local settings separate.** Profile exports exclude device paths, HidHide rules, sensor offsets, global switching rules, and interface preferences. Imported custom filter scripts start disabled.
 
-「滤波实验室」提供自定义 Rhai 脚本编辑、模拟预览和本机滤波器库。先复制开发提示词，在自己的 AI 工具中描述手感，再导入生成的 .msfilter 文件。已有脚本无需安装插件即可随配置运行，体感页可停用和删除。
+## Portable edition and migration
 
-在「系统设置 → 插件 → 我的插件」安装用户插件。「开发者」提供摇杆轨迹、按键统计和体感姿态仪三个项目模板，包含 SDK 文档、类型定义和 AI 开发指引。详见[插件管理与开发](docs/plugins.md)。
+Extract the entire ZIP into a writable folder and run `Motion Studio.exe` from its root. Keep `portable.flag` in place. To move the portable edition, quit from the system tray and copy the entire folder.
 
-「手柄实验室」是可选插件。在「系统设置 → 插件」中安装后，可从「设备输入」进入实验室，进行手柄体检、摇杆精度诊断、陀螺仪采样或震动反馈分析。日常输入预览和设备校准无需安装插件。
+| Edition | Default data folder |
+| --- | --- |
+| Installed | `%APPDATA%\io.hotuns.motionstudio` |
+| Portable | `Data\Studio` inside the portable folder |
 
-在「系统设置 → 插件」安装「悬浮显示与 OBS」，可以将它固定到左侧导航栏，并在插件中开启游戏内快捷面板。映射运行时按 Ctrl+Alt+M 切换当前动作图，按 Ctrl+Alt+P 用鼠标调参。快捷键仍会传给其他应用。详见[本地测试指南](docs/lab-preview.md)。
+Both editions support in-app updates. They share Windows drivers, keep separate data folders, and cannot run at the same time.
 
-## 功能概览
+### Move to the installed edition
 
-0.18.0 新增虚拟 DualSense 和默认关闭的 APEX 6 Pro 音圈触觉转发（实验性），支持分别调节普通震动与音圈强度并查看音频计数。需要已安装的 `usbip-win2`；首版只转发握把触觉。拔插或切换后音圈检查超时时，需手动重新开始映射。详见[使用说明与限制](docs/peripheral-feedback-and-touch.md#dualsense-音圈音频转发实验性)。
+Save any drafts, then choose **one** of these paths.
 
-「游戏配置」包含动作映射、摇杆、扳机、触控和体感五个页签，同一份配置覆盖这五页。手柄静止与六面校准位于「设备与输入」，游戏内转角校准位于「游戏配置 → 体感」。
+- **From portable v0.36.0 or later**, open **System settings → Version and data → Move to installed edition**. Confirm the transfer, wait for the data to be ready, then quit from the system tray. Launch the installed edition v0.36.0 or later to finish.
+- **From an older portable version**, quit the portable app. In the installed edition v0.36.0 or later, open **System settings → Version and data → Import from portable edition**. Select the folder containing `portable.flag` and `Data`. The app restarts to complete the import.
 
-「游戏与配置」按 **游戏 → 配置 → 层** 组织。例如，「三角洲行动」可以有「步兵」和「载具」两份独立配置，「步兵」里可以再加一个按住肩键才启用的「开镜」层。点击「批量整理」，勾选已有配置，再点「移至游戏」即可批量归类。展开顶栏选择器，左栏浏览游戏，右栏选择要编辑的配置。也可以搜索游戏名或配置名。
+**Your portable files stay intact.** The installed edition backs up its existing data before replacing it. Migration copies profiles, history, settings, training records, and the filter library. It does not merge changes or keep the two editions in sync. You can restore the previous backup under **Version and data**.
 
-分享单份配置时，在顶部「当前配置」旁的更多菜单中选择「导出配置」。分享整个游戏时，在「游戏与配置」选中游戏，点击「导出整组配置」。整组文件包含该游戏的所有配置、配置层、默认配置和游戏专用切换规则。导出包含当前草稿，不会替你保存或应用修改。
+Check your profiles and shortcuts before removing the portable folder. Plugin binaries, Windows shortcuts, and startup entries stay with their original installation.
 
-收到文件后，直接拖入主窗口预览。安装版可在 Windows 中双击打开 `.msconfig` 文件，便携版可以通过「打开方式」选择根目录的 `Motion Studio.exe`。也可以在「当前配置」或「游戏与配置」中选择「导入配置 → 选择配置文件」，预览后确认导入，再用 Motion Studio 编辑。单份配置可以选择所属游戏，整组配置会作为新游戏分组导入。旧版 `.toml` 文件仍可导入。
+### Import from JSM Studio
 
-在「当前配置 → … → 分享配置」或「游戏与配置 → 游戏操作 → 分享整组配置」生成形如 `MS-7K3P-9X2A` 的短码。支持 1、7、30、90 天，默认 30 天。生成时才上传所选内容，包含当前草稿、脚本和整组专用规则。持码人都能下载。上传上限 512 KiB。可复制短码、链接或整段文案，对方在「导入配置」中点击「粘贴并预览」。在「游戏与配置 → 我的分享」可重新复制或撤销，撤销不影响已导入的副本。撤销凭证保存在本机数据目录，请勿分享 `shares-v1.json`。
+Open **Games & profiles → More actions → Import text profile** and select the TXT file exported from JSM Studio. Review the conversion report before creating the profile. Complex tap and hold bindings and dynamic file loading may need manual adjustments. Run only one mapper at a time.
 
-启用滤波实验室后，可在「分享滤波器」中选择库里的 .msfilter。接收时预览源码和参数，确认后仅存入滤波器库。旧版用户或离线使用可继续选择「复制离线码」或导出文件。压缩前整组最多 8 MiB，每份最多 512 KiB。导入的自定义滤波脚本默认关闭。
+## Drivers and compatibility
 
-在「悬浮显示与 OBS」插件中选「仅桌面」和「键鼠输出」，启动映射即可校对按键组合、鼠标点击、滚轮和体感鼠标轨迹。录视频时选「仅 OBS」，复制地址并在 OBS 添加「浏览器」来源，按键信息只出现在录制画面里。「桌面和 OBS」可以同时显示两处，选择「手柄和键鼠」可以对照实体手柄和实际输出。[悬浮显示与录制说明](docs/configuration-overlay.md#悬浮显示与录制)
+| Output or feature | Component |
+| --- | --- |
+| Keyboard, mouse, virtual Xbox 360 and DualShock 4 | HIDMaestro |
+| Virtual DualSense | usbip-win2 |
+| Hide the physical controller from games during mapping | HidHide |
 
-0.11.0 补齐游戏震动／灯光回传，以及原生触摸板鼠标、双指滚动、轻点、拖动与双板组合。新增触摸接触输入，可用于体感启停、动作和按住配置层；旧配置默认关闭触摸板鼠标。设置和原生复用边界见[游戏反馈与触摸板](docs/peripheral-feedback-and-touch.md)。
+The app and input engine run with standard user privileges. Windows may request administrator approval for driver maintenance or first-time virtual device creation. When automatic hiding is enabled, Motion Studio removes the rules it added when mapping stops or the app exits.
 
-在「配置编辑 → 体感」选择输出、启用方式和控制模式。灵敏度、加速曲线和防抖可独立调节。防抖预设只改变平滑，保留死区、加速、方向吸附、刹车和按键扰动抑制设置。
+Automatic reconnection uses the original device path. After changing USB ports, receivers, or controller modes, you may need to select the device again. Cursor-based switching detects the Windows cursor only. Compatibility varies by game, anti-cheat system, and privilege level. Motion Studio does not modify game processes.
 
-在「配置编辑 → 快速转向」选择左／右摇杆与输出方式，切换拨动与转动、仅拨动、仅转动或连续瞄准。推摇杆或在圆盘上拖动，可查看当前方向、推幅、预计拨动角度和耗时。用鼠标试拨不会向游戏发送输入。「跟随手柄」可恢复实时显示。
+## Build from source
 
-面向 Windows 的体感与手柄映射桌面工具。Tauri 2 + React 界面，独立 Rust 输入进程，SDL3 传感器事件输入。
+Use Windows x64 with the Rust MSVC toolchain, Microsoft C++ Build Tools, Node.js 22.12 or later, and the WebView2 Runtime.
 
-界面采用紧凑工具栏、分栏工作区、属性编辑器和配置列表，支持浅色与深色主题。工作台集中提供功能入口，顶部选择配置、启动或停止映射，底部显示运行状态与当前停止键提示；有待保存或待应用的修改时才展开操作条。默认窗口为 1120 × 780，最小为 960 × 640。输入由独立 Rust 引擎处理。
+```powershell
+npm ci
+npm run dev
+```
 
-0.10.0 新增 Rhai 自定义体感处理链：三个接入阶段、独立状态与参数、排序启停、源码编辑／导入、真实运行时合成预览、故障旁路和运行诊断。详见[脚本接口与使用说明](docs/custom-motion-filters.md)。配置层位于游戏配置页头，详细体感参数与自定义滤波位于体感进阶模式；配置文件和旧版 JSM 配置均可从「游戏与配置」导入。语言、主题、搜索和帮助位于顶栏「更多工具」，切换语言保留未保存编辑。
+The frontend dev server listens on port 1435. Use the Tauri desktop window for controller input and mapping. Set `MOTION_STUDIO_DATA_DIR` to use an isolated data folder.
 
-「自动切换」可添加多条键盘或手柄快捷键，每条单独选择目标配置，并设置再次触发时是否返回。手柄支持单键和最多四键的组合。录入暂停输出并等待松开，保持连接与隐藏会话，详见[配置快捷键](docs/controller-shortcuts.md)。摇杆输入完整经过 FlexInput 原生校准、左右死区、防回弹与数字扳机处理，Flick／配套瞄准、普通鼠标和虚拟摇杆共用结果，详见[摇杆输入与死区](docs/stick-aim-deadzones.md)。
+| Command | Output |
+| --- | --- |
+| `npm run build` | Portable folder, ZIP, and standalone practice plugin under `artifacts/` |
+| `npm run build:installer` | NSIS installer under `target/release/bundle/nsis/` |
 
-键盘、鼠标、Xbox 360 与 DualShock 4 统一使用 HIDMaestro。虚拟 DualSense 使用 USB/IP。选择游戏配置中的输出方式后，软件会自动匹配驱动。「检查虚拟手柄」会显示实际连接状态。详见[原生输入与输出](docs/native-input-output.md)。
+<details>
+<summary>Development checks</summary>
 
-0.9.1 在动作名旁用小标签显示触发方式及连发，并补齐键盘输出：共用 115 键清单覆盖 Caps Lock、Esc、标点、导航键、左右修饰键、数字小键盘和扩展功能键（F12 不作为模拟输出）。Esc 在选键区第一排；录入时可点「映射 Esc」，直接按 Esc 仍取消。HID 使用 FlexInput 原始键码查询，前后端选择、录入、保存校验及兼容输出共用清单。详见[键鼠映射](docs/bindings.md)与 [0.9.1 验证记录](docs/verification-0.9.1.md)。
+```powershell
+npm test
+npm run test:ipc
+npm run verify:resources
+npm run verify:i18n
+npm run test:plugins
+cargo clippy -p motion-core -p motion-engine -p motion-studio --no-deps -- -D warnings
+```
 
-0.9.0 将光标状态确认时间开放为 0–5000 ms，默认保留 250 ms；配置层选择移到顶部当前配置右侧，在各个调校页面共用。动作编辑器改为双栏工作台，支持直接选择手柄输入、六种触发方式、键盘布局、鼠标与滚轮分类，以及可逐项移除的组合键。完整选项和运行中录入继续保留。详见 [0.9.0 验证记录](docs/verification-0.9.0.md)。
+</details>
 
-0.8.2 修复自动隐藏将实体 USB 手柄的 ACPI 电脑根节点误判为虚拟设备的问题，同时从硬件 ID 和兼容 ID 识别 HID 功能。复合手柄优先隐藏具体 XUSB 功能及游戏 HID，保留共享的键鼠兄弟接口；真正的虚拟设备仍禁止作为目标。详见 [0.8.2 验证记录](docs/verification-0.8.2.md)。
+## Architecture and credits
 
-0.8.1 修复手柄可视化的按键标识不一致：设备输入、游戏配置预览和工作台统一使用运行态按键名称。ABXY、肩键、方向键、功能键、摇杆按下和已报告扩展键可正常显示按下／松开，预览点击可定位绑定动作；扳机高亮和摇杆区域绑定指示同时补齐。详见 [0.8.1 验证记录](docs/verification-0.8.1.md)。
+The Tauri 2 and React interface manages profiles and device sessions. A separate Rust process handles input, motion processing, and output. Motion Studio uses [FlexInput](vendor/flexinput/) pinned to `c69f53ad3bca4ed34ef5f2d63509addaa7c767be` under the MIT license, a shared [SDL3 runtime](vendor/sdl3/README.md), and GamepadMotionHelpers for gravity estimation.
 
-项目定位为 **Studio 交互层 + FlexInput 内核**：底层已有能力优先复用，Studio 维护配置转换和生命周期适配。0.8.0 新增按住配置层、六种动作触发、摇杆内外圈、防回弹、运行中无断连录入、映射隐藏生命周期、配置切换浮层与中英文界面。触发状态机、区域判断、防回弹和原生 HidHide 控制均复用固定 FlexInput 源码。连续鼠标沿用独立发送节奏，并直接复用高精度计时器和原始曲线／滤波模块。详见[复用边界](docs/flexinput-reuse.md)。已安装的 HIDMaestro 驱动不需要重新安装。
+See the [project license](LICENSE), [third-party notices](THIRD_PARTY_NOTICES.md), and [vendored source manifest](vendor/flexinput/manifest.json).
 
-## 已实现
+### Further reading
 
-- 游戏配置：统一管理动作映射、摇杆、扳机、触控和体感。手柄按键、扳机和摇杆方向可以组成最多四个输入的组合，映射到键盘、键鼠组合、鼠标五键或四向滚轮；支持实体录入、自定义动作、配置重命名。
-- 体感瞄准与快速转向使用 JSM 响应。玩家空间和世界空间各有转动、侧倾两种方式，重力估计采用独立 JoyShockMapper 使用的 GamepadMotionHelpers。
-- JSM 导入转换为可编辑的 Studio 配置，支持所选关联文件和逐行转换报告。左右扳机的轻拉、全拉和快拉模式复用 FlexInput JSM 状态机。
-- 「游戏与配置」支持通过短码、链接、文件或离线配置码分享单份或整组配置。
-- 手柄界面操作：方向与左摇杆移动焦点、A 确认、B 返回、LB／RB 切区域、右摇杆滚动、Y 保存，包含选项窗口、数值调整、屏幕键盘和应用内文件选择器。
-- 组合输出支持 Ctrl／Alt／Shift、多个普通按键与鼠标操作；滚轮每次触发滚动一格，也可开启按住连续滚动并设置间隔。组合动作生效时优先于其包含的单键动作。
-- 动作支持按住、短按、长按、双击、按下时触发与松开时触发，并可设置连发。左右摇杆内外圈可映射动作，并可启用防回弹。
-- 配置层可以混用手柄输入和基础层游戏动作，选择任意满足或全部满足。管理窗口列出每层的修改，支持对照基础值和恢复继承。切层保留采样时钟和共同按住键，虚拟手柄保持连接。
-- 映射运行中录入只暂停输出，保留输入、虚拟设备和隐藏会话；完成后等待手柄回中并松开，再自动恢复。
-- 体感瞄准可输出鼠标位移或虚拟右摇杆。支持常开、按住开启、按一下切换，以及按住暂停。可调灵敏度、纵向比例、反转、时间平滑、静止抑制和快速转动倍率。
-- 体感高级控制：本地俯仰／偏航或横滚、玩家／世界坐标、握持补偿、姿态摇杆与归零、边缘持续转向、体感旋转摇杆与接管、Flick Stick、定角转身和 Trackball 惯性体感。
-- 体感加速支持按转速编辑贝塞尔曲线。横轴为手柄角速度（°/s），纵轴为灵敏度倍率。游戏摇杆响应、摇杆鼠标和体感动作也支持拖动锚点与手柄，以及按段输入 `cubic-bezier(x1,y1,x2,y2)`。
-- 曲线编辑器中，悬停可查看输入和对应的输出。按住 `Ctrl` 滚动滚轮可围绕光标缩放，也可以用图表上方的 `−` 和 `+` 调整到 1–32 倍。放大后拖动空白处平移，点「还原视图」回到全图。缩放和平移不会改变曲线。
-- 在「配置编辑 → 线性补偿」填入或校准游戏曲线。「应用到体感」补偿输出到虚拟右摇杆的体感瞄准和快速转向。「应用到右摇杆」在个人手感曲线之后补偿实体摇杆输入。两项可独立开关，关掉后保留曲线。鼠标输出和传感器直通不受影响。
-- 稳态处理包括 EMA、速度衰减平滑、One Euro、角度吸附、减速刹车、低速截止与恢复，以及实测噪声抑制。
-- 体感动作：角速度、倾斜与去重力加速度绑定键鼠或虚拟手柄，支持保持、切换、连发和动作曲线。设备静止噪声测量、加速度六面校准、安装方向修正与游戏转角测量。
-- 摇杆鼠标：持续按住摇杆即可持续移动；速度、死区和响应指数可调。
-- 虚拟 Xbox 360、DualShock 4（PS4）和 DualSense（PS5）输出。可逐项绑定按钮、方向键、摇杆和扳机，或在动作映射中填入可编辑的标准布局。DualSense 使用 USB/IP，可开启实验性 APEX 6 Pro 握把音圈触觉转发。
-- 在游戏配置页选择「虚拟 DualSense（PS5）」，打开「体感 → 体感输出 → DualSense 传感器直通」并启用体感。支持 DualSense 体感的游戏或 Steam 输入可以读取三轴角速度和三轴加速度。开启键、暂停键和可选直通滤波均可使用。此模式使用已有的 usbip-win2 虚拟 USB 主控制器。
-- 六种配置起点涵盖键鼠与体感、仅体感、虚拟手柄、手柄与体感、光标操作和空白。
-- 配置热更新：界面保存后应用，外部编辑当前 TOML 也会重新验证并加载。无效修改不会替换正在运行的配置。
-- 配置切换：手动启用。光标显示、隐藏可分别选择目标或恢复切换前配置，状态确认时间为 0–5000 ms，默认 250 ms。可配置多条全局快捷键，键盘支持 Ctrl／Alt／Shift 组合。
-- 配置切换提示：系统原生浮层，支持四角位置、显示时长和预览，不抢焦点或拦截鼠标。适用于窗口／无边框全屏，真正独占全屏下的显示由游戏和系统决定。
-- 自动重连：固定设备接口路径，断开释放输出，重新接入相同接口后重开。不会因名称相似改用另一个手柄或 XInput 接口。实验性音圈输出先报告身份检查超时时会进入故障停止，需手动重新开始映射。
-- 组件管理支持一键安装缺少的驱动、重新检测、修复和卸载。旧版 ViGEmBus 只在已安装时提供清理入口，其他应用仍在使用时可以保留。
-- 异常恢复：快捷键停止（默认 F12）、独立按键释放保护进程、引擎崩溃/无响应恢复待机、有效配置备份、诊断导出。
-- 简体中文与 English 界面可即时切换，保留未保存编辑；手柄导航、搜索、无障碍标签与原生切换提示随语言变化，用户配置名和按键标识保持原值。
+Most detailed guides are in Simplified Chinese.
 
-## 开发运行
-
-环境：Windows x64、MSVC Rust 工具链、Node.js 22.12+、Microsoft C++ Build Tools、WebView2 Runtime。
-
-在本项目目录运行：
-
-    npm ci
-    npm run dev
-
-网页开发端口为 1435。必须通过 Tauri 桌面程序使用输入设备；单独打开网页不会启动映射。
-
-    npm test
-    npm run test:ipc
-    npm run verify:resources
-    npm run verify:i18n
-    npm run test:plugins
-    cargo clippy -p motion-core -p motion-engine -p motion-studio --no-deps -- -D warnings
-    npm run build
-
-默认构建在 `artifacts/` 生成便携目录、ZIP 和独立的训练场插件。`npm run build:installer` 另行生成 `target/release/bundle/nsis` 安装包。两个版本都包含输入引擎、共享 SDL3、HIDMaestro、HidHide 原版安装程序，以及 usbip-win2 的签名虚拟主控制器和音频时序驱动。主界面和输入引擎使用普通权限，维护驱动和首次创建虚拟 HID 设备会请求管理员授权。
-
-## 第一次使用
-
-首次启动时先选择「简体中文」或「English」，连接向导和主界面随即使用所选语言。之后可在「更多 → Language」里切换。已有设置的用户升级时沿用之前的语言。
-
-在左下角「更多 → 快速上手」可重新打开首次启动向导。点左上角手柄卡片可随时进入「连接助手」。
-
-1. 选择 USB 有线、无线接收器或蓝牙，按品牌或型号查找连接步骤。内置资料可离线使用，国产型号与[官网手柄库](docs/chinese-controller-guide.md)共用资料。Windows 显示 Xbox 时，仍请按手柄实际型号查找。切换模式后若出现「等待重连」，先取消等待，再重新检测并选择新接口。
-2. 选中手柄，在观察模式下按键、推动摇杆、扣动扳机或转动手柄。点「测试背键」后单独按下并松开一个背键。如果只收到普通按键，请检查板载映射和连接模式。测试可跳过，观察输入无需安装输出组件。选好用途后，按向导安装所需组件。虚拟输出驱动包括 HIDMaestro 和 usbip-win2，自动隐藏还需要 HidHide。可在「系统设置 → 组件管理」重新检测。
-3. 从顶栏「更多工具 → 新建配置」选择模板，也可在配置选择器或「游戏与配置」中新建。「手柄与体感」使用虚拟手柄，按住左扳机就能用体感控制右摇杆。
-4. 在「游戏配置」页头选择键鼠、Xbox 360、DualShock 4 或 DualSense 输出。「动作映射 → 添加动作」可选或录入手柄输入，再选择触发方式和键鼠输出。选择虚拟手柄后，可以在动作映射中点击「填入标准布局」或「添加手柄映射」。体感动作与定角转身也从动作列表编辑。在「摇杆」调死区和响应曲线，在「快速转向」调拨动与转动，在「扳机」调轻拉、全拉和行程，在「触控」调触摸板手势，在「体感」调灵敏度、方向和防抖。姿态／摇杆旋转模式需要虚拟手柄，玩家／世界坐标及倾斜动作需要加速度计。
-5. 点击顶栏的「启动映射」开始输出。若当前配置明确缺少必要组件，会先打开安装指引；组件准备完成后再次点击启动。点击「停止映射」或按停止快捷键会释放输出。在「系统设置 → 快捷键 → 映射控制」可更换默认的 F12 或选择「未绑定」。关闭应用会停止输出，最小化时可继续运行。
-6. 在「自动切换 → 游戏识别」关联游戏程序并开启自动切换，详见[根据前台游戏自动切换配置](docs/game-detection.md)。
-7. 要在菜单使用手柄布局，可创建“虚拟手柄”配置，然后设置光标显示时切过去、隐藏时恢复。没有系统光标变化的游戏可在「自动切换 → 快捷键切换」添加规则，选择键盘或手柄输入与目标配置。录入时按 Esc 取消。切换键不能与已绑定的启动或停止键重复。
-
-**从旧版升级** 可以直接更新。Motion Studio 会迁移旧版输出设置，保留游戏配置和按键映射，并复用已就绪的驱动，包括旧版安装的完整 USB/IP 客户端。只装过 HIDMaestro 的用户可以继续使用键鼠、Xbox 360 和 DualShock 4，需要 DualSense 时再点「补齐安装」。原来使用 SendInput 或 ViGEmBus 的用户如缺少 HIDMaestro，请安装「虚拟输出驱动」。ViGEmBus 可保留给其他软件。遇到版本不匹配或安装不完整时，进入「组件管理 → 虚拟输出驱动 → 驱动详情」处理对应驱动。
-
-HidHide 用于解决实体和映射输出同时被游戏读取的问题。安装组件后，开始映射默认自动隐藏所选实体手柄，保留虚拟输出可见；断线等待保留会话，停止映射或退出恢复本次新增规则。仅观察和手柄操作界面不会新增隐藏。可以在「组件管理 → 手柄隐藏」关闭自动隐藏并自行管理规则。详见[隐藏生命周期](docs/hidhide-lifecycle.md)和[游戏转角校准](docs/game-angle-calibration.md)。
-
-选择「游戏与配置 → 更多操作 → 导入文本配置」，先查看报告再创建。顶栏「更多工具 → 手柄操作界面」暂停映射并进入界面导航，Menu 可继续游戏，前台 View + Menu 可切回界面。详见 [JSM 导入](docs/jsm-import.md)和[手柄操作](docs/gamepad-ui.md)。
-
-按住 LB 使用不同灵敏度：在基础层把 LB 映射到鼠标右键，添加以 LB 启用的配置层，在该层编辑体感灵敏度。更多操作见[配置层、触发方式与运行中录入](docs/action-layers-and-triggers.md)，示例见 [hold-layer.toml](examples/hold-layer.toml)。在左下角选择界面语言，旁边按钮切换主题；在「自动切换」设置并预览[配置切换提示](docs/configuration-overlay.md)。
-
-顶栏当前配置右侧的「编辑层」在各页面共用，齿轮按钮打开「管理配置层」。选择编辑层只决定修改写入哪一层，实际运行由各层的触发条件和启用方式决定。光标切换延迟在「自动切换 → 光标切换 → 状态确认时间」设置，输入后回车或移开焦点保存。设为 0 取消额外确认等待；约 50 ms 检查周期和配置加载仍会影响响应，详见[光标自动切换](docs/cursor-switching.md)。
-
-## 配置与数据
-
-一份配置包含配置名、动作、体感、摇杆、配置层和虚拟手柄设置，可以直接导出分享。设备路径、HidHide 规则、静止零偏、全局切换规则、界面语言和浮层偏好属于本机，不混入分享文件。0.8.0 配置层和触发方式需要对应版本读取；旧配置缺失新字段时使用原行为的默认值。
-
-便携版配置位于程序目录下的 `Data/Studio`，安装版使用当前用户的 `AppData/Roaming/io.hotuns.motionstudio`。可在「系统设置」打开配置目录。测试可用 MOTION_STUDIO_DATA_DIR 指定隔离目录。保存采用临时文件、刷新、原子替换，并保留上一份有效文件的 .bak。配置 ID 不随名字改变。
-
-示例见 examples/。格式版本为 `schema_version = 1`。旧配置中的 `virtual_gamepad = true` 对应 `"xbox_360"`，`false` 对应 `"none"`。保存或导出时写入目标名称，DualShock 4 使用 `"dualshock_4"`。新版本自动补齐新增设置的默认值，旧单键动作可直接读取；组合键、滚轮、侧键及连续滚动配置需要 0.4.0 或后续版本。未知字段和版本会被明确拒绝。动作说明见 [docs/bindings.md](docs/bindings.md)，完整体感说明见 [docs/motion.md](docs/motion.md)。
-
-## 当前边界
-
-- 支持 Windows x64。玩家／世界坐标、倾斜与去重力加速度已接入；轴向、长期握持与游戏手感需要用户在真实设备上验收。当前使用单个设备的 IMU，不包含多传感器融合。
-- 虚拟 DualShock 4 支持手柄按键、触摸板点按和六轴传感器直通。需要完整触点、自适应扳机、触觉音频或扬声器时请选择虚拟 DualSense。
-- 光标切换读取 Windows 系统光标可见性，不能识别游戏自己绘制的光标或判断是否进入战斗。
-- 自动重连要求原设备路径一致。换 USB 口、接收器或连接模式后需要重新选择接口。只报告 XInput 槽位的设备断开后也需要重新选择。
-- 引擎崩溃后恢复待机，不自动重新发送按键。连续一分钟内三次故障后停止自动重试。
-- JSM 关联文件在预览时展开。复杂手柄重排和动态载入规则需查看转换报告并手动调整。
-- 不保证跨权限等级输入或任意游戏/反作弊兼容性；软件不修改游戏进程。
-
-仅观察和手柄操作界面不会创建输出设备。首次安装及设备创建需要在 Windows 中授权。详见 [HIDMaestro 使用说明](docs/hidmaestro-output.md) 和 [游戏兼容性边界](docs/output-compatibility.md)。
-
-## 来源
-
-FlexInput 源码固定在 c69f53ad3bca4ed34ef5f2d63509addaa7c767be，保留 MIT 许可。Motion Studio 直接复用核心数据和求值器、SDL 输入、物理源预处理、JSM Config 双段扳机、节点描述、HIDMaestro 和 USB/IP 复合手柄设备。Studio 管理配置、设备、输出生命周期和界面。
-
-SDL3 使用官方主线的 3.5.0 Windows x64 开发构建和配套导入库。Apex 6 Pro 固件修复轴向问题后，已撤掉原 Flydigi device 150 陀螺仪换轴补丁。来源、固定哈希及补丁退役记录见 [vendor/sdl3/](vendor/sdl3/README.md)。引擎使用标准 SDL 到 FlexInput 的坐标转换。
-
-高级用户可以完全退出 Motion Studio，备份并替换安装或解包目录里的 `resources/SDL3.dll`，然后重新启动。替换的 DLL 需要是 Windows x64 的 SDL3，并提供引擎使用的接口。运行时接受兼容 DLL，官方打包时校验随包提供的文件。软件更新后，如需继续使用自选 DLL，请在新版目录再次替换。
-
-依赖来源、移植改动和架构详见 docs/architecture.md、THIRD_PARTY_NOTICES.md 和 vendor/flexinput/manifest.json。
+- [Interactive tutorials](https://ms.hotuns.me/docs/) · [Controller connection guide](https://ms.hotuns.me/controllers/) · [PDF manual](https://ms.hotuns.me/manual.pdf)
+- [Bindings](docs/bindings.md) · [Layers and triggers](docs/action-layers-and-triggers.md) · [Gyro controls](docs/motion.md) · [Game calibration](docs/game-angle-calibration.md)
+- [JSM import](docs/jsm-import.md) · [HidHide behavior](docs/hidhide-lifecycle.md) · [Output compatibility](docs/output-compatibility.md)
+- [Plugin development](docs/plugins.md) · [Custom motion filters](docs/custom-motion-filters.md) · [Architecture](docs/architecture.md) · [FlexInput integration](docs/flexinput-reuse.md)
