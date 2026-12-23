@@ -70,8 +70,10 @@ Open **Games & profiles → More actions → Import text profile** and select th
 | Output or feature | Component |
 | --- | --- |
 | Keyboard, mouse, virtual Xbox 360 and DualShock 4 | HIDMaestro |
-| Virtual DualSense | usbip-win2 |
+| Virtual DualSense | Bundled usbip-win2 virtual USB host driver |
 | Hide the physical controller from games during mapping | HidHide |
+
+Motion Studio includes the driver components required for virtual DualSense output. You can install them from **System settings → Component management**. You do not need to install a separate USB/IP client.
 
 The app and input engine run with standard user privileges. Windows may request administrator approval for driver maintenance or first-time virtual device creation. When automatic hiding is enabled, Motion Studio removes the rules it added when mapping stops or the app exits.
 
