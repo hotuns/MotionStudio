@@ -129,7 +129,7 @@ export async function main(args = process.argv.slice(2)) {
   const client = createSealosClient(credentials);
   try {
     const manifest = await stageSealosRelease(client, config, files);
-    await publishRelease({ api, config, files, commit, mirrorUrl: sealosDownload(config, config.portable) });
+    await publishRelease({ api, config, files, commit, mirrorUrl: sealosDownload(config, config.setup) });
     await publishSealosManifest(client, config, manifest);
   } finally {
     client.destroy();

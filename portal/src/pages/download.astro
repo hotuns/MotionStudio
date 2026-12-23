@@ -22,16 +22,16 @@ const latest = github + '/releases/latest';
     <div class="downloads">
       {[
         [
+          MonitorDown,
+          '安装版',
+          'EXE',
+          '适合长期使用。运行安装程序后，可在系统设置中更新版本或迁移便携版配置。',
+        ],
+        [
           FileArchive,
           '便携版',
           'ZIP',
           '完整解压到可写目录，保留 portable.flag，运行 Motion Studio.exe。配置保存在同目录的 Data 中。',
-        ],
-        [
-          MonitorDown,
-          '安装版',
-          'EXE',
-          '运行安装程序，按提示完成安装。已有安装版的用户可以在系统设置里直接检查更新。',
         ],
       ].map(([Icon, title, type, text], i) => (
         <div class="box">
@@ -41,7 +41,7 @@ const latest = github + '/releases/latest';
             {!i && <small>推荐</small>}
           </div>
           <p>{text}</p>
-          <a class:list={['btn', { secondary: i === 1 }]} data-file={i === 0 ? 'zip' : 'exe'} href={latest}>
+          <a class:list={['btn', { secondary: i === 1 }]} data-file={i === 0 ? 'exe' : 'zip'} href={latest}>
             <Download size={18} />
             下载{title} · {type}
           </a>
@@ -56,8 +56,7 @@ const latest = github + '/releases/latest';
     <section>
       <h2>第一次使用</h2>
       <p>
-        两版配置分别保存。若从安装版换到便携版，请在系统设置中主动导入配置。切换前先退出托盘程序，两版不能同时运行，驱动由
-        Windows 共享。
+        从便携版切换时，先保存配置并从托盘退出。在安装版的「系统设置 → 版本与数据」选择「从便携版迁移」，选中原便携版根目录。原文件会保留，安装版已有配置会先备份再替换。两版不能同时运行，驱动由 Windows 共享。
       </p>
       <p>
         从 JSM Studio 迁移时，选择「游戏与配置 → 更多操作 → 导入文本配置」，打开旧版导出的

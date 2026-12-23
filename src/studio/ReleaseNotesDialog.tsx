@@ -1,7 +1,7 @@
 import {Dialog} from './Controls';
 import styles from './ReleaseNotesDialog.module.css';
 
-export const RELEASE_NOTES_VERSION = '0.35.0';
+export const RELEASE_NOTES_VERSION = '0.36.0';
 const RELEASE_NOTES_STORAGE_KEY = 'motion-studio-seen-release-notes';
 
 export function hasSeenReleaseNotes(): boolean {
@@ -35,26 +35,18 @@ export function ReleaseNotesDialog({onClose}: {onClose: () => void}) {
     >
       <div className={styles.content}>
         <section className={styles.highlights}>
-          <h3>游戏摇杆测量与补偿复测</h3>
+          <h3>从便携版迁移到安装版</h3>
           <ul>
-            <li>在允许录屏和自动输入的训练场，先启动映射再打开游戏。选择游戏窗口，自动测量右摇杆水平响应、死区和半杆转速。</li>
-            <li>勾选「补偿后自动复测」可对比两轮实测曲线和平均线性误差。确认后再写入线性补偿草稿。画面只在本机内存中分析。</li>
+            <li>推荐日常使用安装版。便携版继续提供下载和更新，是否迁移由你决定。</li>
+            <li>保存配置后，在便携版「系统设置 → 版本与数据」选择「迁移到安装版」。从托盘完全退出后，启动 v0.36.0 或更高版本的安装版。</li>
+            <li>使用旧便携版时，也可先退出，再在安装版选择「从便携版迁移」，选中原便携版文件夹。</li>
           </ul>
         </section>
         <section className={styles.highlights}>
-          <h3>手柄实验室与高频输出</h3>
+          <h3>数据备份与恢复</h3>
           <ul>
-            <li>新增 IMU 三轴统计、静置重力和六面检测。可估算 ±1 g 附近的比例偏差和零偏，支持复制分析报告。</li>
-            <li>在「频率与抖动」对比输入轮询、映射计算和输出提交的实测频率与间隔。支持冻结读数和查看最近 30 秒的趋势。</li>
-            <li>输入轮询和固定输出上限提高到 8000 Hz，默认值不变。高频会增加处理器占用，实际硬件回报和游戏读取频率可能不同。</li>
-          </ul>
-        </section>
-        <section className={styles.highlights}>
-          <h3>曲线、插件与手柄兼容性</h3>
-          <ul>
-            <li>贝塞尔、加速和摇杆响应等曲线支持复制、粘贴、从文件导入和导入预览。</li>
-            <li>除体感训练场外，官方插件随 MS 安装和更新。卸载后可离线重装，后续升级保留卸载选择。旧版已停用的插件可选择恢复使用。</li>
-            <li>按当前实体手柄选择飞智和 DualSense 专属反馈。换用其他手柄时保留配置，跳过不匹配的专属功能。</li>
+            <li>迁移保留便携版原文件。安装版已有数据会先备份再替换，不会合并。可在「版本与数据」恢复迁移前的备份。</li>
+            <li>迁移和备份包含游戏配置、历史版本、设置、训练记录和滤波器库。插件程序、驱动和快捷方式保持不变。</li>
           </ul>
         </section>
       </div>

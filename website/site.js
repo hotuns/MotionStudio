@@ -20,15 +20,15 @@ fetch(new URL('latest.json', releases), {signal:AbortSignal.timeout(6000)})
     if(release.platforms?.['windows-x86_64-nsis']?.url !== url.href) return;
     const zip = new URL(`v${version}/MotionStudio-${version}-windows-x64.zip`, releases);
     const portable = release.platforms?.['windows-x86_64-portable']?.url === zip.href;
-    const installer = homepage.querySelector('[data-installer]');
-    if (installer) { installer.href = url.href; installer.hidden = !portable; }
+    const archive = homepage.querySelector('[data-portable]');
+    if (archive) { archive.href = zip.href; archive.hidden = !portable; }
     for (const link of homepage.querySelectorAll('[data-download], #download-link')) {
-      link.href = portable ? zip.href : url.href;
-      link.textContent = portable ? '下载 Windows 便携版' : '下载 Windows 安装包';
+      link.href = url.href;
+      link.textContent = '下载 Windows 安装版';
     }
     const releaseNotes = homepage.querySelector('#release-notes');
     if (releaseNotes) releaseNotes.href = `https://github.com/hotuns/MotionStudio/releases/tag/v${version}`;
-    homepage.querySelector('#release-info').textContent = `v${version} · Windows x64 · ${portable ? "便携版 ZIP" : "安装版"} · Sealos 下载`;
+    homepage.querySelector('#release-info').textContent = `v${version} · Windows x64 · 推荐安装版 · Sealos 下载`;
   }).catch(() => {});
 
 // The hosted guide lives in an inert template. Navigating to it must never

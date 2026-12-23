@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tauri::{Manager, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 use windows::{
     core::{Interface, HSTRING},
     Win32::{
@@ -103,6 +104,24 @@ fn run(
     let l = app.state::<Layout>();
     let root = &state.store.root;
     let source = app.path().app_data_dir()?;
+    let installed = !l.portable && !l.development && l.data.is_none();
+    let target = backups::Archive::installed(&source);
+    let archive = if l.managed() {
+        Some(backups::Archive::portable(&l)?)
+    } else if installed {
+        Some(backups::Archive::installed(root))
+    } else {
+        None
+    };
+    let selected = if action == "from_portable" {
+        ensure!(installed, "Installed edition required");
+        let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+            return Ok(Value::Null);
+        };
+        Some(backups::portable_source(&folder.into_path()?)?)
+    } else {
+        None
+    };
     let file = root.join("integration.json");
     let mut links: Links = if file.try_exists()? {
         serde_json::from_slice(&fs::read(&file)?)?
@@ -123,17 +142,25 @@ fn run(
         "status" => {}
         "folder" => open::that(l.root())?,
         "data" => open::that(root)?,
-        "backup" => {
-            backups::save(&l)?;
+        "installer" if l.managed() => open::that("https://ms.hotuns.me/download/")?,
+        "migrate" if l.managed() => {
+            ensure!(!state.curve_scan.active(), "Studio busy");
+            target.migrate(root)?;
         }
-        "restore" | "import" | "rollback" => {
-            ensure!(l.managed(), "Portable mode required");
+        "backup" if archive.is_some() => {
+            archive.as_ref().unwrap().save()?;
+        }
+        "restore" | "import" | "rollback" | "from_portable" => {
+            let Some(archive) = archive else { anyhow::bail!("Default data path required") };
+            ensure!(l.managed() || matches!(action, "restore" | "from_portable"), "Portable mode required");
+            ensure!(!state.curve_scan.active(), "Studio busy");
             updates::stop_mapping_for_update(state).map_err(anyhow::Error::msg)?;
             match action {
-                "restore" => backups::restore(&l, kind)?,
-                "import" => backups::prepare(&l, &source)?,
+                "restore" => archive.restore(kind)?,
+                "from_portable" => archive.migrate(selected.as_deref().unwrap())?,
+                "import" => archive.import(&source)?,
                 _ => {
-                    backups::save(&l)?;
+                    archive.save()?;
                     l.rollback()?;
                 }
             }
@@ -201,7 +228,10 @@ fn run(
         json!({"mode":if l.development{"development"}else if l.portable{"portable"}else{"installed"},
         "entry":l.entry,"data":root,"managed":l.managed(),"custom":l.data.is_some()&&!l.managed(),
         "links":items,"tray":links.get("startup").is_some_and(|v|v.tray),
-        "previous":l.previous()?,"backups":backups::list(&l)?,"canImport":l.managed()&&source.join("profiles").is_dir(),
+        "previous":l.previous()?,"backups":archive.as_ref().map(backups::Archive::list).transpose()?.unwrap_or_default(),
+        "canImport":l.managed()&&source.join("profiles").is_dir(),"installedData":source,
+        "migrationPending":l.managed()&&target.has_pending().unwrap_or(false),
+        "supportsMigration":archive.is_some(),
         "version":env!("CARGO_PKG_VERSION")}),
     )
 }

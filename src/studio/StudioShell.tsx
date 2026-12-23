@@ -202,7 +202,14 @@ export function StudioShell(props: Props) {
   const openSearch = () => { setQuery(''); setSearchOpen(true); };
   const openSettingsSection = (id:string) => {
     props.onNavigate('settings');
-    requestAnimationFrame(()=>document.getElementById(id)?.scrollIntoView({block:'start'}));
+    // The integration panel is populated by an async native status request.
+    const deadline=performance.now()+1500;
+    const reveal=()=>{
+      const section=document.getElementById(id);
+      if(section)section.scrollIntoView({block:'start'});
+      else if(id==='system-data'&&performance.now()<deadline)requestAnimationFrame(reveal);
+    };
+    requestAnimationFrame(reveal);
   };
   const openUpdates = () => openSettingsSection('system-update');
   const openSettings = () => {
@@ -264,8 +271,11 @@ export function StudioShell(props: Props) {
       run:()=>openSettingsSection('system-mapping')},
     {label:'软件通知',icon:'settings',context:sidebar.system.label,keywords:t('低电量提醒'),
       run:()=>openSettingsSection('system-notifications')},
+    {label:'版本与数据',icon:'profiles',context:sidebar.system.label,
+      keywords:[t('迁移到安装版'),t('从便携版迁移'),t('创建备份'),t('恢复备份并重启')].join(' '),
+      run:()=>openSettingsSection('system-data')},
     {label:'系统集成',icon:'folder',context:sidebar.system.label,
-      keywords:[t('快捷方式、开机启动和数据备份'),t('版本与数据'),t('配置目录'),t('关闭窗口时最小化到托盘'),t('开机自动启动'),t('自动启动时最小化到托盘')].join(' '),
+      keywords:[t('快捷方式、开机启动和数据备份'),t('配置目录'),t('关闭窗口时最小化到托盘'),t('开机自动启动'),t('自动启动时最小化到托盘')].join(' '),
       run:()=>openSettingsSection('system-integration')},
     ...(Object.keys(systemSections) as SystemTab[]).filter(page=>page!=='settings').map(page=>{
       const item=systemSections[page];

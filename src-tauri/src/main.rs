@@ -1252,6 +1252,12 @@ fn main() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let root = runtime::runtime_dir(&handle).map_err(anyhow::Error::msg)?;
+            {
+                let layout = handle.state::<distribution::Layout>();
+                if !layout.portable && !layout.development && layout.data.is_none() {
+                    backups::Archive::installed(&root).finish()?;
+                }
+            }
             let store = Store::open(root)?;
             let mut warnings = vec![];
             if let Err(error) = store.recover_game_import() {

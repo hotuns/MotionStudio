@@ -7,9 +7,17 @@ import s from './PreferenceGroup.module.css';
 
 const labels={desktop:'桌面快捷方式',menu:'开始菜单快捷方式'};
 const names={portable:'独立便携版',installed:'安装版',development:'开发版'};
-const actions={restore:'恢复备份并重启',import:'导入安装版配置并重启',rollback:'回退版本并重启'};
+const actions={restore:'恢复备份并重启',import:'导入安装版配置并重启',rollback:'回退版本并重启',migrate:'迁移到安装版',from_portable:'从便携版迁移'};
+const descriptions={
+  rollback:'映射将停止。切换程序版本不会恢复旧配置。',
+  import:'映射将停止，当前配置会被备份并替换。安装版数据不会被修改。',
+  restore:'映射将停止。重启时会先备份当前数据，再恢复所选备份。',
+  migrate:'将已保存的数据复制到下方目录。下次启动支持迁移的安装版时，会先备份再替换安装版数据，不合并。便携版原文件保留。',
+  from_portable:'请选择包含 portable.flag 和 Data 的便携版根目录。选择后将停止映射并重启，先备份再替换安装版数据，不合并。便携版原文件保留。',
+};
 type Action=keyof typeof actions;
 type Info={mode:keyof typeof names;entry:string;data:string;version:string;managed:boolean;custom:boolean;canImport:boolean;
+  supportsMigration:boolean;migrationPending:boolean;installedData:string;
   previous?:string;tray:boolean;links:Record<keyof typeof labels|'startup','on'|'off'|'moved'|'conflict'|'unavailable'>;backups:{id:string;time:number}[]};
 
 export function SystemIntegration({blocked,dataDir,onOpenData,settings,saving,onChange,children}:{
@@ -73,7 +81,7 @@ export function SystemIntegration({blocked,dataDir,onOpenData,settings,saving,on
       <p>{settings.stop_on_disconnect?'断开时结束映射，重新连接后按上方开关决定是否启动。':'断开时释放输出，等待原手柄重新连接后恢复映射。'}</p>
     </PreferenceGroup>
     {children}
-    {info&&<PreferenceGroup title="程序与配置目录" icon="folder" aside={<p>{names[info.mode]} · v{info.version}</p>}>
+    {info&&<PreferenceGroup id={info.supportsMigration?undefined:"system-data"} title="程序与配置目录" icon="folder" aside={<p>{names[info.mode]} · v{info.version}</p>}>
       {info.managed&&<p>配置与插件保存在 Data 目录。移动时请先退出程序，整体移动文件夹，再修复快捷方式。</p>}
       {(['entry','data'] as const).map(key=><div className={s.row} key={key}>
         <div><strong>{key==='entry'?'启动程序':'配置目录'}</strong>
@@ -98,11 +106,18 @@ export function SystemIntegration({blocked,dataDir,onOpenData,settings,saving,on
             </div>
           })}
       </PreferenceGroup>}
-      {info.managed&&<PreferenceGroup title="版本与数据" icon="profiles">
-        <p>备份包含已保存的配置、训练记录和设置。恢复或导入前会保留当前数据，驱动和快捷方式不变。</p>
+      {info.supportsMigration&&<PreferenceGroup id="system-data" title="版本与数据" icon="profiles">
+        {info.migrationPending?<p role="status">安装版有待接收的数据。请从托盘完全退出便携版，再启动支持迁移的安装版。之后在便携版的改动不会同步。</p>:
+          <p>{info.managed?'推荐日常使用安装版。迁移后仍可独立使用便携版。':'已有便携版？选择原文件夹即可迁移，无需先升级便携版。'}</p>}
+        <div className={s.actions}>
+          {!info.migrationPending&&<button className="primary-btn" disabled={busy||saving||!!blocked}
+            onClick={()=>ask(info.managed?'migrate':'from_portable')}>{info.managed?actions.migrate:actions.from_portable}</button>}
+          {info.managed&&<button className="secondary-btn" disabled={busy} onClick={()=>void run('installer')}>下载安装版</button>}
+        </div>
+        <p>迁移和备份包含游戏配置、历史版本、设置、训练记录和滤波器库。插件程序、驱动和快捷方式保持不变。</p>
         <div className={s.actions}>
           <button className="secondary-btn" disabled={busy||!!blocked} onClick={()=>void run('backup')}>创建备份</button>
-          {info.canImport&&<button className="secondary-btn" disabled={busy||!!blocked} onClick={()=>ask('import')}>{actions.import}</button>}
+          {info.canImport&&!info.migrationPending&&<button className="secondary-btn" disabled={busy||!!blocked} onClick={()=>ask('import')}>{actions.import}</button>}
           {info.previous&&<button className="secondary-btn" disabled={busy||!!blocked} onClick={()=>ask('rollback')}>{actions.rollback} · v{info.previous}</button>}
         </div>
         {backup&&<div className={s.row}><label className={s.field}>选择备份<select value={backup.id} onChange={e=>select(e.target.value)}>
@@ -111,11 +126,11 @@ export function SystemIntegration({blocked,dataDir,onOpenData,settings,saving,on
         {blocked&&<p>{blocked}</p>}
       </PreferenceGroup>}
     </>}
-    {confirm&&<Dialog title={actions[confirm]} onClose={()=>ask(undefined)} description={confirm==='rollback'?'映射将停止。切换程序版本不会恢复旧配置。':'映射将停止，当前配置会被备份并替换。安装版数据不会被修改。'}
-      onSubmit={()=>{if(!blocked){void run(confirm,backup?.id);ask(undefined)}}}
+    {confirm&&<Dialog title={actions[confirm]} onClose={()=>ask(undefined)} description={descriptions[confirm]}
+      onSubmit={()=>{if(!blocked&&!saving&&!busy){void run(confirm,confirm==='restore'?backup?.id:'');ask(undefined)}}}
       actions={<><button type="button" className="secondary-btn" onClick={()=>ask(undefined)}>取消</button>
-        <button type="submit" className="primary-btn" disabled={!!blocked||busy}>{actions[confirm]}</button></>}>
-      <p>{confirm==='restore'&&backup?new Date(backup.time).toLocaleString():confirm==='rollback'?'v'+info?.previous:info?.data}</p>
+        <button type="submit" className="primary-btn" disabled={!!blocked||busy||saving}>{confirm==='from_portable'?'选择便携版目录':actions[confirm]}</button></>}>
+      <p translate="no">{confirm==='restore'&&backup?new Date(backup.time).toLocaleString():confirm==='rollback'?'v'+info?.previous:confirm==='migrate'?info?.installedData:info?.data}</p>
     </Dialog>}
   </>
 }

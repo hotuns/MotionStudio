@@ -7,7 +7,7 @@ import Crosshair from '@lucide/astro/icons/crosshair';
 import Gamepad from '@lucide/astro/icons/gamepad-2';
 import Layers from '@lucide/astro/icons/layers';
 import Rotate from '@lucide/astro/icons/rotate-3d';
-import Book from '@lucide/astro/icons/book-open';
+import Archive from '@lucide/astro/icons/archive';
 const tabs = [
   [Crosshair, '体感瞄准', '右摇杆负责大幅转向，轻转手腕完成最后一点微调。', 'motion', 'gyro'],
   [Gamepad, '自由映射', '同一颗按键，轻点跳跃，按住交互。试试两种触发方式。', 'bind', 'mapping'],
@@ -29,20 +29,20 @@ const tabs = [
         </h1>
         <p>用体感微调准星，用摇杆快速转身。在 Windows 上自由映射按键，为每款游戏保存一套配置。</p>
         <div class="row">
-          <a class="btn" data-file="zip" href={github + '/releases/latest'}>
+          <a class="btn" data-file="exe" href={github + '/releases/latest'}>
             <Download size={19} />
-            下载便携版
+            下载安装版
           </a>
-          <a class="btn secondary" href="/docs/start/">
-            <Book size={18} />
-            快速开始
+          <a class="btn secondary" href="/download/">
+            <Archive size={18} />
+            便携版与其他下载
           </a>
         </div>
         <div class="platform">
           <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor">
             <path d="M0 0H6.5V6.5H0ZM7.5 0H14V6.5H7.5ZM0 7.5H6.5V14H0ZM7.5 7.5H14V14H7.5Z" />
           </svg>
-          Windows x64 <span>·</span> 免费开源 <span>·</span> <a href="/download/">更多下载选项 ↗</a>
+          Windows x64 <span>·</span> 免费开源 <span>·</span> <a href="/docs/start/">快速开始 ↗</a>
         </div>
       </div>
       <div class="stage">

@@ -8,9 +8,11 @@ Motion Studio is the successor to JSM Studio. It is a Windows controller mapper 
 
 ## 下载与迁移
 
-从 [Motion Studio 官网](https://ms.hotuns.me/download/) 优先下载 Windows x64 便携版 ZIP，也可选择安装版。[更新日志](https://ms.hotuns.me/changelog/)可按版本和功能搜索。[GitHub Releases](https://github.com/hotuns/MotionStudio/releases) 提供备用下载和 SHA-256 校验值。
+从 [Motion Studio 官网](https://ms.hotuns.me/download/) 优先下载 Windows x64 安装版，也可选择便携版 ZIP。[更新日志](https://ms.hotuns.me/changelog/)可按版本和功能搜索。[GitHub Releases](https://github.com/hotuns/MotionStudio/releases) 提供备用下载和 SHA-256 校验值。
 
-将 ZIP 完整解压到独立的可写文件夹，运行根目录的 `Motion Studio.exe`。保留 `portable.flag`，移动时先退出托盘程序，再复制整个文件夹。便携版的 `Data` 与安装版数据分开。要沿用安装版配置，请在「系统设置」主动导入。两个版本不能同时运行，驱动仍由 Windows 共享。两种版本都可以在「系统设置」检查更新，详见[软件更新与发布](docs/software-updates.md)。
+从便携版迁移时，在「系统设置 → 版本与数据」选择「迁移到安装版」。完全退出便携版后启动新版安装版。旧便携版用户也可在安装版中选择「从便携版迁移」。迁移会保留原目录，并备份安装版当前配置。
+
+使用便携版时，将 ZIP 完整解压到独立的可写文件夹，运行根目录的 `Motion Studio.exe`。保留 `portable.flag`，移动时先退出托盘程序，再复制整个文件夹。便携版的 `Data` 与安装版数据分开。要切换到安装版，在便携版「系统设置 → 版本与数据」选择「迁移到安装版」，完全退出后再启动新版安装版。旧便携版也可从新版安装版选择原目录迁移。原文件保留，安装版已有数据会先备份再替换。两个版本不能同时运行，驱动仍由 Windows 共享。两种版本都可以在「系统设置」检查更新，详见[软件更新与发布](docs/software-updates.md)。
 
 从 [JSM Studio](https://github.com/hotuns/JSM_Studio) 迁移时，选择「游戏与配置 → 更多操作 → 导入文本配置」，打开旧版导出的 TXT，核对转换报告，再创建新的 Studio 配置。两款应用各自保存本机数据，试用时请一次只启动一个映射会话。复杂的轻按／长按绑定和部分高级 JSM 命令需要按报告核验或补配。详见 [JSM 导入与兼容范围](docs/jsm-import.md)。
 

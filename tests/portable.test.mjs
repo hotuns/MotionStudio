@@ -20,20 +20,20 @@ test('portable archives exclude user data and are never overwritten',t=>{
   assert.throws(()=>zipPortable(dir,join(root,'other.zip')),/Unexpected/);
 });
 
-test('website recommends portable ZIP and safely handles legacy releases',async()=>{
+test('website recommends the installer and offers only a verified portable ZIP',async()=>{
   const base=readFileSync('src-tauri/sealos-release-url.txt','utf8').trim()+'/v1.2.3/';
   const zip=base+'MotionStudio-1.2.3-windows-x64.zip';
   const exe=base+'MotionStudio-1.2.3-x64-setup.exe';
   for(const url of [zip,undefined,'https://example.org/different.zip']){
-    const button={},installer={};
-    const body={querySelector:s=>s==='[data-installer]'?installer:{},querySelectorAll:s=>s==='[data-download], #download-link'?[button]:[]};
+    const button={},archive={};
+    const body={querySelector:s=>s==='[data-portable]'?archive:{},querySelectorAll:s=>s==='[data-download], #download-link'?[button]:[]};
     const doc={body,querySelector:()=>null};
     const release={version:'1.2.3',platforms:{'windows-x86_64-nsis':{url:exe},'windows-x86_64-portable':{url}}};
     await runInNewContext(readFileSync('website/site.js','utf8'),{document:doc,URL,AbortSignal,
       fetch:async()=>({ok:true,json:async()=>release})});
     await new Promise(resolve=>setImmediate(resolve));
-    assert.equal(button.href,url===zip?zip:exe);
-    assert.equal(installer.href,exe);
-    assert.equal(installer.hidden,url!==zip);
+    assert.equal(button.href,exe);
+    assert.equal(archive.href,zip);
+    assert.equal(archive.hidden,url!==zip);
   }
 });
