@@ -65,7 +65,7 @@ export function Workspace({manager,open,developer,controls}:{manager:UserManager
       const {id,name,version,author,permissions,description}=item.manifest;
       return <PreferenceGroup key={id} title={<span translate="no">{name}</span>} icon="code" aside={
         <div className={p.meta}>
-          <span className={prefs.status} data-ready={item.enabled}>{item.enabled?'已启用':'已停用'}</span>
+          <span className={prefs.status} data-ready={item.enabled}>{item.enabled?'已安装':'已停用'}</span>
           <span>{item.directory?'开发目录':'用户插件'}</span><span translate="no">{author} · v{version}</span>
         </div>
       }>
@@ -82,7 +82,7 @@ export function Workspace({manager,open,developer,controls}:{manager:UserManager
         </div>
         <div className={p.actions}>
           {(item.enabled||item.pinned)&&action(item.pinned?'unpin':'pin',item.pinned?'取消固定':'固定到侧栏',id)}
-          {action(item.enabled?'disable':'enable',item.enabled?'停用':'启用',id)}
+          {!item.enabled&&action('enable','恢复使用',id)}
           {(!item.directory||manager.developer)&&action('pack','打包插件',id)}
           <button type="button" className="ghost-btn" disabled={busy} onClick={()=>remove(item)}>卸载插件</button>
           {item.enabled&&<button type="button" className={'primary-btn '+p.primary} onClick={()=>open(id)} disabled={busy}>打开插件</button>}

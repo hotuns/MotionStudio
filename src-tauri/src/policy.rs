@@ -89,7 +89,7 @@ pub fn start(state: AppState, app: tauri::AppHandle) {
                 worker == serial.0 && last < serial.1
             }) && snapshot.engine_ready && !status.binding_capture && !status.ui_navigation
                 && !status.haptic_probe.as_ref().is_some_and(|s| s.running)
-                && !state.game_calibration.is_open() && status.motion.measuring.is_none()
+                && !state.game_calibration.is_open() && !state.curve_scan.active() && status.motion.measuring.is_none()
                 && !state.shortcut_capture_until.lock().unwrap().is_some_and(|until| Instant::now() < until);
             if pad_edge && !status.mapping_shortcut_start && status.emitting && ui.stop_pad.is_some() {
                 use tauri::Emitter;
@@ -180,6 +180,7 @@ pub fn start(state: AppState, app: tauri::AppHandle) {
                 && !snapshot.status.binding_capture
                 && !snapshot.status.haptic_probe.as_ref().is_some_and(|s| s.running)
                 && !state.game_calibration.is_open()
+                && !state.curve_scan.active()
                 && snapshot.status.motion.measuring.is_none();
             let capture = state
                 .shortcut_capture_until
@@ -336,6 +337,7 @@ pub fn start(state: AppState, app: tauri::AppHandle) {
                 || latest_status.haptic_probe.as_ref().is_some_and(|s| s.running)
                 || latest_status.ui_navigation
                 || state.game_calibration.is_open()
+                || state.curve_scan.active()
                 || latest_status.motion.measuring.is_some()
             {
                 continue;

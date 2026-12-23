@@ -7,6 +7,7 @@ import {entireCurve,gapMidpoint} from './curve-viewport';
 import type {ResponsePoint} from '../types';
 import {CurvePlot, plotNumber} from './CurvePlot';
 import {CurvePointField} from './CurvePointField';
+import {CurvePointActions} from './CurvePointActions';
 import {useCurveHandles} from './useCurveHandles';
 import {useCurvePreview} from './useCurvePreview';
 import styles from './MotionControls.module.css';
@@ -141,6 +142,8 @@ export function BezierCurveEditor({domain,points,onChange,virtualStick,title:cus
           onClick={addInView}>＋ 添加锚点</button>
         <button type="button" className="ghost-btn" disabled={dragging || !removable(selected,visible)} onClick={()=>plot.remove(selected)}>删除选中点</button>
         <button type="button" className="ghost-btn" disabled={dragging} onClick={resetLinear}>重置直线</button>
+        <CurvePointActions spec={{model:'bezier',domain:virtualStick?'pad':domain}} points={points} xLabel={xLabel} yLabel={yLabel}
+          disabled={dragging||pending} apply={next=>{onChange(next);plot.setView(entireCurve);plot.selectAndFocus(0,next)}}/>
         {!normalized && <button type="button" className="ghost-btn" disabled={dragging} onClick={()=>{plot.setView(entireCurve);setFull(!full);}}>{full?'适应当前曲线':'显示全范围'}</button>}
         <span className={styles.selectedPointReadout} aria-live="polite">{pointName(selected)} · {coordinate(selected)}</span>
       </div>

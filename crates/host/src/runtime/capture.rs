@@ -22,9 +22,9 @@ use std::{
 };
 
 // FlexInput's own raw FIFO holds 4096 events. Also bound empty timer polls
-// (at 4 kHz the stale-input guard fires before 512 polls can accumulate).
+// beyond the stale-input window (800 polls at 8 kHz in 100 ms).
 const MAX_EVENTS: usize = 4096;
-const MAX_POLLS: usize = 512;
+const MAX_POLLS: usize = 1024;
 // Only discovery and explicit setup wait for a device reply.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
 // Device callbacks and delayed hotplug checks still need SDL updates while
@@ -407,6 +407,8 @@ impl Worker {
 
     fn run(&mut self, jobs: mpsc::Receiver<Job>) -> Result<()> {
         let waiter = HrWaiter::new();
+        #[cfg(windows)]
+        let mut precise = motion_core::timing::display_clock::PreciseWait::default();
         let mut served = 0;
         while !self.shared.stopping.load(Ordering::Acquire) {
             if self.interval.is_none() {
@@ -446,6 +448,13 @@ impl Worker {
                 self.feedback()?;
             }
             let wake = self.schedule.finish(pass, Instant::now(), None);
+            // During observation no output worker drives the input clock. Use
+            // the same calibrated wait for sub-250 µs polling periods.
+            #[cfg(windows)]
+            if interval < Duration::from_micros(250) {
+                precise.until(wake, |d| waiter.wait(d));
+                continue;
+            }
             waiter.wait(wake.saturating_duration_since(Instant::now()));
         }
         Ok(())
@@ -888,6 +897,19 @@ mod tests {
         ));
         assert_eq!(queue.pop().unwrap().watermark, 201);
         assert_eq!(queue.events, 0);
+        assert!(queue.pop().is_none());
+    }
+
+    #[test]
+    fn empty_polls_at_8khz_cover_the_stale_input_window_in_order() {
+        let mut queue = Queue::default();
+        let stamps = (0..=MAX_EVENT_AGE_NS).step_by(125_000);
+        for stamp in stamps.clone() {
+            assert!(queue.publish(batch(stamp, Samples::new()), 0));
+        }
+        for stamp in stamps {
+            assert_eq!(queue.pop().unwrap().watermark, stamp);
+        }
         assert!(queue.pop().is_none());
     }
 

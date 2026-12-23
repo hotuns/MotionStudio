@@ -417,6 +417,7 @@ impl Monitor {
         if stop_down
             || !available(snapshot)
             || state.game_calibration.is_open()
+            || state.curve_scan.active()
             || state
                 .shortcut_capture_until
                 .lock()
@@ -596,6 +597,7 @@ impl Monitor {
                 || state.game_ui.device.lock().unwrap().as_deref() != Some(selected)
                 || state.game_ui.stops.load(Ordering::Acquire) != self.stops
                 || state.game_calibration.is_open()
+                || state.curve_scan.active()
                 || state.client.stopping.load(Ordering::Acquire)
                 || state
                     .shortcut_capture_until

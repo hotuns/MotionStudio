@@ -157,7 +157,26 @@ export type GyroQuality = {
   window:number; elapsed_us:number; received:number; invalid:number; repeated:number; linear:number;
   moving:number; shared_host:number; sensor_advanced:number; integrated:number; ns_batch_integrated:number;
 };
+export type ImuWindow = {
+  latest:number[];mean:number[];stddev:number[];min:number[];max:number[];
+  norm_mean:number;norm_stddev:number;count:number;duration_ms:number;age_ms:number;serial:number;
+};
+export type StageTiming = {
+  target_hz:number;
+  hz:number;
+  samples:number;
+  intervals:{count:number;mean_us:number;jitter_us:number;min_us:number;max_us:number}|null;
+};
+export type PipelineWindow = {
+  duration_ms:number;
+  input:StageTiming;
+  mapping:StageTiming|null;
+  output:StageTiming|null;
+  dropped_output_records:number;
+};
 export type SignalPreview = {
+  accel?:ImuWindow;
+  angular?:ImuWindow;
   time_ms:number;
   gyro:[number,number,number,number,number,number][];
   rumble:[number,number,number][];
@@ -181,7 +200,7 @@ export type Status = {
   output_preview?: OutputPreviewStatus | null;
   pad_inner_capture?: {serial: number; chord: string[]};
   pad_outer_capture?: {serial: number; chord: string[]};
-  state:string;message:string;profile_id:string|null;profile_name:string|null;device:Device|null;emitting:boolean;binding_capture?:boolean;active_layers?:string[];visibility?:{requested:boolean;active:boolean;hidden_paths:string[];error:string|null};output_backend?:OutputBackend|null;output_gamepad?:GamepadStatus|null;haptic_probe?:HapticProbe|null;feedback?:{active:boolean;awaiting_new_command:boolean;dualsense_warning?:{grips:boolean;speaker:boolean;reason:string};rumble:number[];lightbar:number[]|null;forwarded:number;haptics?:HapticStatus|null};touches?:TouchContact[][];revision:number;reconnects:number;reload_error:string|null;buttons:boolean[];axes:number[];processed_axes?:number[];gyro:number[];calibration_progress:number;motion:MotionTelemetry;input_serial:number;stick_regions?:StickRegion[];pad_region_capture?:{serial:number;chord:string[]};pad_shortcuts?:{input:string;target:string}[];pad_shortcut_events?:{serial:number;index:number}[];pad_shortcut_serial?:number;pad_shortcut_baseline?:number;last_input:string|null;input_chord?:string[];ui_navigation?:boolean;navigation_serial?:number;navigation_events?:{serial:number;command:NavCommand}[];navigation_held?:NavCommand[];stats:{performance_window?:{elapsed_ms:number;poll_hz:number;events_hz:number;output_hz:number};sdl_polls?:number;input_events?:number;recovery?:RecoveryStats;gyro_quality?:GyroQuality;gyro_events:number;gyro_hz:number;stale_events:number;invalid_timestamps:number;gaps:number;process_p99_us:number;queue_p99_us:number;queue_max_us?:number;gyro_host_gap_max_us?:number;sdl_poll_max_us?:number;capture?:CaptureStats;feedback_tick_max_us?:number;input_full_batches?:number;input_budget_yields?:number;output_intervals?:number;output_long_intervals?:number;output_interval_max_us?:number;output_flush_max_us?:number;output_overrun_p99_us?:number;mouse_counts:number[];output?:{hid_ack?:[HidAckStats,HidAckStats];paced_motion?:number;trimmed_motion?:number;interruptions?:number;pad_submit_max_us?:number;pad_reports?:number;usb_queue?:{depth:number;peak_depth:number;peak_wait_us:number};queued:number;coalesced_motion:number;mouse_reports:number;keyboard_reports:number;wait_total_us:number;wait_max_us:number;queue_max_us:number}};
+  state:string;message:string;profile_id:string|null;profile_name:string|null;device:Device|null;emitting:boolean;binding_capture?:boolean;active_layers?:string[];visibility?:{requested:boolean;active:boolean;hidden_paths:string[];error:string|null};output_backend?:OutputBackend|null;output_gamepad?:GamepadStatus|null;haptic_probe?:HapticProbe|null;feedback?:{active:boolean;awaiting_new_command:boolean;dualsense_warning?:{grips:boolean;speaker:boolean;reason:string};rumble:number[];lightbar:number[]|null;forwarded:number;haptics?:HapticStatus|null};touches?:TouchContact[][];revision:number;reconnects:number;reload_error:string|null;buttons:boolean[];axes:number[];processed_axes?:number[];gyro:number[];calibration_progress:number;motion:MotionTelemetry;input_serial:number;stick_regions?:StickRegion[];pad_region_capture?:{serial:number;chord:string[]};pad_shortcuts?:{input:string;target:string}[];pad_shortcut_events?:{serial:number;index:number}[];pad_shortcut_serial?:number;pad_shortcut_baseline?:number;last_input:string|null;input_chord?:string[];ui_navigation?:boolean;navigation_serial?:number;navigation_events?:{serial:number;command:NavCommand}[];navigation_held?:NavCommand[];stats:{performance_window?:{pipeline?:PipelineWindow;elapsed_ms:number;poll_hz:number;events_hz:number;output_hz:number};sdl_polls?:number;input_events?:number;recovery?:RecoveryStats;gyro_quality?:GyroQuality;gyro_events:number;gyro_hz:number;stale_events:number;invalid_timestamps:number;gaps:number;process_p99_us:number;queue_p99_us:number;queue_max_us?:number;gyro_host_gap_max_us?:number;sdl_poll_max_us?:number;capture?:CaptureStats;feedback_tick_max_us?:number;input_full_batches?:number;input_budget_yields?:number;output_intervals?:number;output_long_intervals?:number;output_interval_max_us?:number;output_flush_max_us?:number;output_overrun_p99_us?:number;mouse_counts:number[];output?:{hid_ack?:[HidAckStats,HidAckStats];paced_motion?:number;trimmed_motion?:number;interruptions?:number;pad_submit_max_us?:number;pad_reports?:number;usb_queue?:{depth:number;peak_depth:number;peak_wait_us:number};queued:number;coalesced_motion:number;mouse_reports:number;keyboard_reports:number;wait_total_us:number;wait_max_us:number;queue_max_us:number}};
 };
 export type JsmReport={profile:Profile;lines:{file:string;line:number;source:string;status:'converted'|'approximate'|'skipped'|'ignored'|'overridden'|'included';message:string}[];warnings:string[];converted:number;approximate:number;skipped:number};
 export type Snapshot = {detected_game?:{id:string;foreground:boolean};game_selection?:[number,string];game_start_blocked?:boolean;devices_ready?:boolean;status:Status;devices:Device[];restart_count:number;engine_ready:boolean;policy_error:string|null;logs:string[]};

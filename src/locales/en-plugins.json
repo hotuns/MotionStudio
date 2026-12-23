@@ -1,4 +1,9 @@
 {
+  "恢复使用": "Resume use",
+  "随 Motion Studio 更新": "Updates with Motion Studio",
+  "已有脚本仍可运行。安装滤波实验室后可编辑和预览。": "Existing scripts still run. Install Filter Lab to edit and preview them.",
+  "请先安装滤波实验室。": "Install Filter Lab first.",
+  "离开此页后悬浮窗和 OBS 源可继续运行。卸载插件会关闭显示和快捷面板，重新安装后恢复原设置。": "The overlay and OBS source keep running when you leave this page. Uninstalling the plugin closes the displays and quick panels. Reinstalling restores your settings.",
   "体感训练场新增 20 秒和 60 秒计分挑战，实时显示得分，结束后可对比相同条件下的历史成绩。": "Choose a 20- or 60-second challenge in the training range. See your score live and compare it with past rounds under matching conditions.",
   "按键和组合键可以输出 LT / RT 或 L2 / R2，左右扳机的输出力度可分别设置为 1% 到 100%。": "Map buttons and chords to LT / RT or L2 / R2. Set each trigger independently from 1% to 100%.",
   "保留实体扳机直通时，多个输入同时生效取最大力度，松开按键后恢复其余输入的力度。": "With trigger passthrough enabled, the strongest active input wins. Release a button to return to the remaining inputs.",

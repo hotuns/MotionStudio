@@ -1,13 +1,14 @@
 import {invoke} from '@tauri-apps/api/core';
-import {useEffect, useId, useRef, useState} from 'react';
+import {useId, useState} from 'react';
+import {encodeCurve,parseCurve} from '../curve-transfer';
 import type {StickResponsePoint} from '../types';
 import {samplePiecewiseCurve} from '../response-curve';
 import {entireCurve,gapMidpoint} from './curve-viewport';
-import {curveRows, insertCurvePoint, linearStickResponse, maxStickResponsePoints, moveCurvePoint, parseCurveRows, parseCurveText} from '../stick-response';
+import {curveRows, insertCurvePoint, linearStickResponse, maxStickResponsePoints, moveCurvePoint, parseCurveRows} from '../stick-response';
 import {CurvePointField} from './CurvePointField';
 import {useCurveHandles} from './useCurveHandles';
 import {useCurvePreview} from './useCurvePreview';
-import {Dialog} from './Controls';
+import {CurveDataActions} from './CurveDataActions';
 import {SettingField} from './SettingLayout';
 import {ResponseCurve} from './StabilityCurves';
 import {percent, StickResponsePlot, type NativePreview} from './StickResponsePlot';
@@ -21,30 +22,18 @@ function usePreview(points: StickResponsePoint[] | undefined, target: number) {
   return reply?.key===key ? reply : undefined;
 }
 
-function PasteCurve({points, onSave, onClose}: {
-  points: StickResponsePoint[]; onSave: (points: StickResponsePoint[])=>void; onClose: ()=>void;
-}) {
-  const [text, setText] = useState(()=>curveRows(points).map(row=>row.slice(0,row[2]?3:2).join(', ')).join('\n'));
-  const textarea = useRef<HTMLTextAreaElement>(null);
-  const parsed = parseCurveText(text);
-  const preview = usePreview(parsed.points, 20);
-  useEffect(()=>{ textarea.current?.focus(); textarea.current?.select(); }, []);
-  return <Dialog title="粘贴曲线数据" onClose={onClose} onSubmit={()=>{if (parsed.points) onSave(parsed.points);}}
-    error={parsed.error} className={styles.stickCurveDialog}
-    actions={<><button type="button" className="secondary-btn" onClick={onClose}>取消</button>
-      <button type="submit" className="primary-btn" disabled={!parsed.points}>使用这条曲线</button></>}>
-    <p className={styles.hint}>每行填「推杆量, 游戏转速」，可选第三列填到下一点的指数。支持逗号、空格或制表符，直接粘贴 0–100 或 0–1 的表格都行。</p>
-    <textarea ref={textarea} aria-label="曲线数据" className={styles.stickCurveText} spellCheck={false}
-      value={text} onChange={e=>setText(e.currentTarget.value)}/>
-    {parsed.points && <ResponseCurve title="游戏摇杆曲线" points={preview?.data?.[0]} xLabel="右摇杆推杆量（%）" yLabel="游戏转速（%）" units={['%','%']}/>}
+const gamePoints={model:'points',domain:'game'} as const;
+function ImportPreview({points}:{points:StickResponsePoint[]}) {
+  const preview=usePreview(points,20);
+  return <>
+    <ResponseCurve title="游戏摇杆曲线" points={preview?.data?.[0]} xLabel="右摇杆推杆量（%）" yLabel="游戏转速（%）" units={['%','%']}/>
     {preview && !preview.data && <p className={styles.hint} role="status">曲线暂未更新，请检查当前参数。</p>}
-  </Dialog>;
+  </>;
 }
 
 export function StickResponseEditor({points = linearStickResponse, onChange}: {
   points?: StickResponsePoint[]; onChange: (points: StickResponsePoint[])=>void;
 }) {
-  const [paste, setPaste] = useState(false);
   const [target, setTarget] = useState(20);
   const targetId = useId();
   const isEndpoint = (i: number, items: StickResponsePoint[]) => i === 0 || i === items.length-1;
@@ -80,7 +69,11 @@ export function StickResponseEditor({points = linearStickResponse, onChange}: {
   return <SettingField label="游戏曲线点">
     <div className={styles.stickCurveActions}>
       <button type="button" className="secondary-btn" disabled={dragging || visible.length>=maxStickResponsePoints} onClick={addPoint}>添加控制点</button>
-      <button type="button" className="ghost-btn" disabled={dragging} onClick={()=>setPaste(true)}>粘贴曲线数据</button>
+      <CurveDataActions<StickResponsePoint[]> serialized={encodeCurve(gamePoints,points)} disabled={dragging}
+        hint="每行填「推杆量, 游戏转速」，可选第三列填到下一点的指数。支持逗号、空格或制表符，直接粘贴 0–100 或 0–1 的表格都行。"
+        parse={text=>{const result=parseCurve(gamePoints,text);return result.points?{value:result.points}:{error:result.error}}}
+        preview={next=><ImportPreview points={next}/>}
+        apply={next=>{onChange(next);plot.setView(entireCurve);selectAndFocus(next.length>2?1:0,next)}}/>
     </div>
     <div className={styles.stickEditor}>
       <StickResponsePlot plot={plot}/>
@@ -100,8 +93,5 @@ export function StickResponseEditor({points = linearStickResponse, onChange}: {
         </div>
       </div>
     </div>
-    {paste && <PasteCurve points={points} onClose={()=>setPaste(false)} onSave={next=>{
-      onChange(next); setPaste(false); plot.setView(entireCurve); selectAndFocus(next.length>2 ? 1 : 0,next);
-    }}/>}
   </SettingField>;
 }

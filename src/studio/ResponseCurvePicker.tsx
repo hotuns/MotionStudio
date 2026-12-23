@@ -5,6 +5,7 @@ import {plotNumber} from './CurvePlot';
 import {t} from '../i18n';
 import type {ResponsePoint} from '../types';
 import {BezierCurveEditor} from './BezierCurveEditor';
+import {CurvePointActions} from './CurvePointActions';
 import {Range} from './Controls';
 import {SettingField, SettingLabel} from './SettingLayout';
 import styles from './MotionControls.module.css';
@@ -188,7 +189,13 @@ export function ResponseCurvePicker({
               points={ioBezier}
               onChange={onChangeBezier}
             />
-          : <IoCurvePreview ioBezier={ioBezier} xLabel={xLabel} yLabel={yLabel} compact={compact}/>
+          : <>
+              {active!=='legacy'&&<div className={styles.stickCurveActions}>
+                <CurvePointActions spec={{model:'bezier',domain:virtualStick?'pad':'stick_mouse'}} points={ioBezier}
+                  xLabel={xLabel} yLabel={yLabel} disabled={disabled} apply={onChangeBezier}/>
+              </div>}
+              <IoCurvePreview ioBezier={ioBezier} xLabel={xLabel} yLabel={yLabel} compact={compact}/>
+            </>
       )}
     </div>
   );

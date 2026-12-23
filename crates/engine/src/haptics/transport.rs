@@ -59,6 +59,11 @@ pub(crate) fn physical_enabled() -> bool {
         && std::env::var_os("MOTION_STUDIO_DISABLE_PHYSICAL").is_none()
 }
 
+pub fn supports_interface(vendor: u16, product: u16) -> bool {
+    (vendor == 0x37d7 && matches!(product, 0x2000..=0x2fff))
+        || (vendor, product) == (0x04b4, 0x2412)
+}
+
 pub fn factory(
     library: &'static Library,
     path: &str,
@@ -70,7 +75,7 @@ pub fn factory(
         "Physical haptic backend is disabled"
     );
     ensure!(
-        (vendor == 0x37d7 && matches!(product, 0x2000..=0x2fff)) || (vendor,product)==(0x04b4,0x2412),
+        supports_interface(vendor, product),
         "Flydigi feedback requires a supported USB/receiver interface"
     );
     ensure!(

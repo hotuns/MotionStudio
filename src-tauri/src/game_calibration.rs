@@ -134,6 +134,7 @@ impl Session {
         state.client.request(Command::SetCalibrationControls {
             session_id: self.id, expected_revision: revision, active,
             curve: self.curve.is_some() && self.saved.is_none(),
+            scan: false,
         })
     }
 
@@ -286,7 +287,7 @@ pub async fn open_calibration_window(
     }
     let (id, language) = background(move || {
         let _lock = owner.operations.lock().map_err(text)?;
-        if owner.game_calibration.is_open() {
+        if owner.game_calibration.is_open() || owner.curve_scan.active() {
             return Err("校准悬浮窗正在打开或关闭，请稍后再试。".into());
         }
         let entry = owner.store.load(&profile_id).map_err(text)?;

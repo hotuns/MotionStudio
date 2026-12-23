@@ -5,6 +5,7 @@ import {entireCurve,gapMidpoint} from './curve-viewport';
 import type {ResponsePoint} from '../types';
 import {CurvePlot, plotNumber} from './CurvePlot';
 import {CurvePointField} from './CurvePointField';
+import {CurvePointActions} from './CurvePointActions';
 import {useCurveHandles} from './useCurveHandles';
 import styles from './MotionControls.module.css';
 
@@ -87,6 +88,8 @@ export function CurveEditor({points, onChange, kind, sampled}: {
     <div className={styles.stickCurveActions}>
       <button type="button" className="secondary-btn" onClick={add} disabled={dragging || points.length>=limit}>添加控制点</button>
       <button type="button" className="ghost-btn" disabled={dragging || !removable(selected,visible)} onClick={()=>plot.remove(selected)}>删除选中点</button>
+      <CurvePointActions spec={{model:'points',domain:kind==='stick'?'stick_mouse':kind}} points={points} xLabel={xLabel} yLabel={yLabel}
+        disabled={dragging} apply={next=>{onChange(next);plot.setView(entireCurve);plot.selectAndFocus(next.length>2?1:0,next)}}/>
       {!normalized && <button type="button" className="ghost-btn" disabled={dragging} onClick={()=>{plot.setView(entireCurve);setFull(!full);}}>{full?'适应当前曲线':'显示全范围'}</button>}
     </div>
     <CurvePlot plot={plot} title={kind==='pad'?'摇杆响应曲线':kind==='stick'?'摇杆鼠标响应曲线':normalized?'动作响应曲线':'自定义加速曲线'} xLabel={xLabel} yLabel={yLabel}

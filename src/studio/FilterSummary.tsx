@@ -17,7 +17,7 @@ export function FilterSummary({profile,update,running,statuses,onReset,onFilters
         <button type="button" className="ghost-btn" disabled={!running} onClick={onReset}>重置脚本状态</button>
       </>}
     </div>
-    {!available&&<p className={styles.hint}>已有脚本仍可运行。安装并启用滤波实验室后可编辑和预览。</p>}
+    {!available&&<p className={styles.hint}>已有脚本仍可运行。安装滤波实验室后可编辑和预览。</p>}
     {filters.map((f,index)=>{
       const live=running&&statuses?.find(s=>s.id===f.id);
       return <div key={f.id} className={styles.card}>

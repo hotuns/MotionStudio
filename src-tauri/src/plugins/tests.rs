@@ -1,19 +1,35 @@
 use super::*;
 #[test]
-#[ignore = "requires the built flydigi preview"]
-fn flydigi_is_optional_and_uses_the_verified_catalog() {
+#[ignore = "requires the built previews; run npm run test:plugins"]
+fn all_but_training_ship_with_studio_and_respect_uninstall() {
     let root = tempfile::tempdir().unwrap();
-    provision_center(root.path()).unwrap();
-    assert!(!enabled(root.path(), "flydigi"));
-    let plugin = Plugin::new(root.path(), "flydigi").unwrap();
-    assert!(plugin.install(DEFAULT_CENTER, None).is_err());
-    plugin.install(FLYDIGI_CENTER, None).unwrap();
-    plugin.change(Action::Pin).unwrap();
-    assert!(enabled(root.path(), "flydigi") && plugin.prefs().unwrap().pinned);
-    plugin.change(Action::Disable).unwrap();
-    assert!(!enabled(root.path(), "flydigi"));
-    plugin.change(Action::Remove).unwrap();
-    assert!(!plugin.file().exists());
+    provision_bundled(root.path()).unwrap();
+    assert!(bundle("training").is_none());
+    assert!(!enabled(root.path(), "training"));
+    for id in REGISTRY.keys().filter(|id| id.as_str() != "training") {
+        let plugin = Plugin::new(root.path(), id).unwrap();
+        let bytes = bundle(id).unwrap();
+        assert!(enabled(root.path(), id));
+        assert_eq!(fs::read(plugin.file()).unwrap(), bytes);
+        plugin.change(Action::Pin).unwrap();
+        provision_bundled(root.path()).unwrap();
+        assert!(plugin.prefs().unwrap().pinned);
+        plugin.change(Action::Remove).unwrap();
+        provision_bundled(root.path()).unwrap();
+        assert!(!plugin.file().exists());
+        assert!(!plugin.prefs().unwrap().pinned);
+        plugin.install(bytes, None).unwrap();
+        assert!(!plugin.file().with_extension("removed").exists());
+        assert!(enabled(root.path(), id));
+    }
+    let flydigi = Plugin::new(root.path(), "flydigi").unwrap();
+    assert!(flydigi.install(bundle("dualsense").unwrap(), None).is_err());
+}
+
+fn legacy_disable(plugin: &Plugin<'_>) {
+    let mut prefs = plugin.prefs().unwrap();
+    prefs.disabled = true;
+    atomic_write(&plugin.file().with_extension("state.json"), &serde_json::to_vec(&prefs).unwrap()).unwrap();
 }
 
 #[test]
@@ -34,20 +50,20 @@ fn traversal_and_unregistered_plugins_are_rejected() {
 fn dualsense_install_pin_disable_remove() {
     let root = tempfile::tempdir().unwrap();
     let p = Plugin::new(root.path(), "dualsense").unwrap();
-    provision_center(root.path()).unwrap();
+    provision_bundled(root.path()).unwrap();
     assert!(enabled(root.path(), "dualsense"));
     assert!(!enabled(root.path(), "training"));
     p.change(Action::Pin).unwrap();
     assert!(enabled(root.path(), "dualsense"));
-    p.change(Action::Disable).unwrap();
-    provision_center(root.path()).unwrap();
+    legacy_disable(&p);
+    provision_bundled(root.path()).unwrap();
     assert!(p.prefs().unwrap().pinned);
     assert!(!enabled(root.path(), "dualsense"));
     p.change(Action::Enable).unwrap();
     p.change(Action::Remove).unwrap();
-    provision_center(root.path()).unwrap();
+    provision_bundled(root.path()).unwrap();
     assert!(!enabled(root.path(), "dualsense"));
-    p.install(DEFAULT_CENTER, None).unwrap();
+    p.install(bundle("dualsense").unwrap(), None).unwrap();
     assert!(enabled(root.path(), "dualsense"));
     assert!(!p.prefs().unwrap().pinned);
 }
@@ -69,7 +85,7 @@ fn training_lifecycle_preserves_user_choices_and_rejects_tampering() {
         .is_err());
     assert!(p.active().is_ok());
     p.change(Action::Pin).unwrap();
-    p.change(Action::Disable).unwrap();
+    legacy_disable(&p);
     assert!(p.active().is_err());
     assert!(p.change(Action::Pin).is_err());
     p.install(&bytes, None).unwrap();
@@ -101,6 +117,9 @@ fn lab_and_training_have_independent_packages_and_preferences() {
     let training = Plugin::new(root.path(), "training").unwrap();
     let lab = Plugin::new(root.path(), "lab").unwrap();
     let bytes = fs::read(dir.join("lab.msplugin")).unwrap();
+    assert_eq!(bytes, bundle("lab").unwrap());
+    provision_bundled(root.path()).unwrap();
+    assert!(lab.file().exists());
     assert!(training.install(&bytes, None).is_err());
     assert!(package::parse("lab", &bytes, true).is_err());
     training
@@ -110,7 +129,8 @@ fn lab_and_training_have_independent_packages_and_preferences() {
     lab.install(&bytes, None).unwrap();
     assert!(!lab.prefs().unwrap().pinned);
     lab.change(Action::Pin).unwrap();
-    lab.change(Action::Disable).unwrap();
+    legacy_disable(&lab);
+    provision_bundled(root.path()).unwrap();
     assert!(!enabled(root.path(), "lab"));
     assert!(enabled(root.path(), "training"));
     lab.change(Action::Enable).unwrap();
@@ -162,7 +182,7 @@ fn overlay_module_is_available_only_when_verified_and_enabled() {
     assert_eq!(hash, BUNDLED["overlay"].sha256);
     assert!(script.starts_with(b"window.MSOverlay="));
     overlay.change(Action::Pin).unwrap();
-    overlay.change(Action::Disable).unwrap();
+    legacy_disable(&overlay);
     assert!(overlay_module(root.path()).is_none());
     overlay.change(Action::Enable).unwrap();
     assert!(overlay.prefs().unwrap().pinned);

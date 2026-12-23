@@ -1,0 +1,55 @@
+.shell {width:100%;max-width:var(--page-max-width);margin:0 auto;display:grid;align-content:start;gap:16px;min-width:0;color:var(--text-strong);container-type:inline-size;font-size:13px;line-height:1.6}
+.panel {min-width:0;border:1px solid var(--panel-border);background:var(--bg-2);border-radius:var(--panel-radius);box-shadow:var(--panel-shadow);overflow:hidden}
+.head,.actions,.legend,.tip,.progress>div {display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.head {padding:14px 22px;border-bottom:1px solid var(--panel-border);background:color-mix(in srgb,var(--bg-1) 48%,var(--bg-2));color:var(--text-mid);font-size:12px;overflow-wrap:anywhere}
+.head h2,.head h3 {margin:0;font-size:16px;font-weight:650;color:var(--text-strong)}
+.head h3 {font-size:14px}
+.badge {display:flex;gap:6px;align-items:center;font-weight:600}
+.badge:before {content:'';width:7px;height:7px;background:currentColor;border-radius:50%}
+.badge[data-ready=true],.progress>div {color:var(--accent)}
+.body,.summary {display:grid;gap:12px;min-width:0;align-content:center}
+.body,.preview {padding:18px 22px}
+.shell p {margin:0;color:var(--text-mid)}
+.body small,.axis {font-size:12px;color:var(--text-muted)}
+.actions {justify-content:flex-start;gap:8px}
+.actions select {flex:1 1 220px;min-width:0;max-width:100%;text-overflow:ellipsis;background:var(--bg-1);color:var(--text-strong);border:1px solid var(--panel-border);border-radius:8px;padding:8px 10px;font:inherit}
+.tip {padding:8px 12px;border-radius:8px;color:var(--warn-text,var(--text-strong));background:color-mix(in srgb,currentColor 7%,transparent)}
+.progress progress {width:100%;height:7px;accent-color:var(--accent)}
+.legend {gap:16px}
+.verify,.verify label {display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.verify label {gap:7px;font-weight:600}
+.verify input {accent-color:var(--accent);margin:0}
+.errors {display:grid;gap:3px;padding:10px 12px;border-radius:8px;background:var(--bg-1);font-size:12px}
+.errors strong {font-size:20px;color:var(--accent);font-variant-numeric:tabular-nums}
+.errors .warn {color:var(--warn-text)}
+.legend .after,.after {color:color-mix(in srgb,#dd7322 75%,var(--text-strong))}
+.after .line {stroke:currentColor}
+.after rect {fill:currentColor;stroke:var(--bg-2);stroke-width:1}
+.legend b {color:var(--accent);font-weight:600}
+.legend span:before,.legend b:before {content:'';display:inline-block;vertical-align:middle;width:18px;border-top:2px dashed currentColor;margin-right:6px}
+.legend b:before {border-top-style:solid}
+.preview {display:grid;grid-template-columns:minmax(0,1.85fr) minmax(215px,1fr);gap:24px;align-items:center}
+.axis:last-child {text-align:center}
+.chart {display:block;width:100%;max-height:310px;overflow:visible;fill:var(--text-mid);font-size:13px;font-variant-numeric:tabular-nums}
+.grid {stroke:var(--panel-border);stroke-width:1;fill:none}
+.linear {stroke:var(--text-muted);stroke-width:1.3;stroke-dasharray:6 6;fill:none}
+.line {stroke:var(--accent);fill:none;stroke-width:3;stroke-linejoin:round}
+.chart circle {stroke:var(--bg-2);stroke-width:1.5;fill:var(--accent)}
+.summary dl {margin:0}
+.summary dl div {display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--panel-border);color:var(--text-mid)}
+.summary dd {margin:0;color:var(--text-strong);font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
+.summary p {font-size:12px}
+.data {border-top:1px solid var(--panel-border);padding:0 22px;color:var(--text-mid);overflow-x:auto}
+.data p {margin-bottom:8px}
+.data th {white-space:nowrap}
+.data summary {padding:12px 0;cursor:pointer}
+.data table {width:100%;margin-bottom:16px;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums}
+.data th,.data td {padding:5px;border-top:1px solid var(--panel-border)}
+.data th:first-child,.data td:first-child {text-align:left}
+@container(max-width:640px){
+  .preview {grid-template-columns:1fr;gap:10px}
+  .head,.body,.preview {padding:14px}
+  .actions select {flex-basis:100%}
+  .summary dl {display:flex;justify-content:space-around;gap:6px}
+  .summary dl div {flex-direction:column;text-align:center;border:0}
+}

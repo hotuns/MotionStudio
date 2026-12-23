@@ -8,6 +8,7 @@ import lab from './Lab.module.css';
 import s from './SettingsPage.module.css';
 
 type Modules={
+  curvescan:typeof import('./CurveScan').CurveScan;
   training:typeof import('./Training').Training;
   filters:typeof import('./FilterLab').FilterLab;
   flydigi:typeof import('./FlydigiCenter').FlydigiCenter;

@@ -143,6 +143,11 @@ impl RightStickCurve {
         sample_curve(&[[0., y0], [1., y1]], t, &[])
     }
 
+    /// Use the same normalized inverse as the live mixer for a validated scan curve.
+    pub fn compensation_travel(&self, speed: f32) -> f32 {
+        self.travel_at(speed)
+    }
+
     /// Include every knot, even when a short segment lies between two grid samples.
     pub fn preview(&self, target_percent: f32) -> Result<(Vec<[f32; 3]>, f32)> {
         self.validate()?;

@@ -14,14 +14,24 @@
     }
   },
   "lab": {
-    "version": "1.0.1",
+    "version": "1.2.0",
     "api": 1,
-    "minHost": "0.20.7",
+    "minHost": "0.34.0",
     "maxHost": "1.0.0",
     "entry": "src/studio/ControllerLab.tsx",
     "global": "MSControllerLab",
     "component": "ControllerLab",
-    "notes": "支持手柄体检、摇杆精度诊断、陀螺仪采样和震动反馈分析。"
+    "notes": "新增频率与抖动分析，分别查看输入轮询、映射计算和输出提交的实际频率与间隔。"
+  },
+  "curvescan": {
+    "version": "1.1.0",
+    "api": 1,
+    "minHost": "0.34.0",
+    "maxHost": "1.0.0",
+    "entry": "src/studio/CurveScan.tsx",
+    "global": "MSCurveScan",
+    "component": "CurveScan",
+    "notes": "新增补偿后自动复测，对比两轮实测曲线和平均线性误差。"
   },
   "filters": {
     "version": "1.0.1",
@@ -54,7 +64,7 @@
     "notes": "支持八爪鱼 4、5 自适应扳机和八爪鱼 6 Pro 四音圈反馈。"
   },
   "overlay": {
-    "version": "1.0.3",
+    "version": "1.0.4",
     "api": 1,
     "minHost": "0.20.7",
     "maxHost": "1.0.0",

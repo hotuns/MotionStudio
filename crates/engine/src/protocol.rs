@@ -9,7 +9,9 @@ use std::{
 // v53 adds typed Flydigi hardware feedback and preview.
 // v55 adds per-interface input preferences and native APEX diagnostics.
 // v56 carries the physical speaker level on the first native feedback frame.
-pub const PROTOCOL_VERSION: u32 = 56;
+// v57 adds an exclusive capture mode and single, timed raw stick samples.
+// v58 prevents older engines from silently ignoring compensated travel in a scan.
+pub const PROTOCOL_VERSION: u32 = 58;
 pub const MAX_MESSAGE: usize = 512 * 1024;
 
 pub fn default_speaker_volume() -> u8 { 25 }
@@ -102,6 +104,8 @@ pub enum Command {
         active: bool,
         #[serde(default)]
         curve: bool,
+        #[serde(default)]
+        scan: bool,
     },
     StartCurveProbe {
         session_id: CalibrationSessionId,
@@ -117,6 +121,19 @@ pub enum Command {
         expected_revision: u64,
         push: u64,
         test: LinearityTest,
+    },
+    StartCurveSample {
+        session_id: CalibrationSessionId,
+        expected_revision: u64,
+        push: u64,
+        percent: u8,
+        /// For verification, percent labels the target speed and travel is its inverse.
+        #[serde(default)]
+        travel: Option<f32>,
+        reverse: bool,
+        target_hwnd: u64,
+        target_pid: u32,
+        expires_ms: u64,
     },
     CancelCurveProbe { session_id: CalibrationSessionId },
     SetStopOnDisconnect { enabled: bool },
@@ -208,10 +225,33 @@ pub struct GyroQuality {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SignalPreview {
     pub time_ms: u64,
+    /// Before Studio calibration, with gravity included. Acceleration in g.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accel: Option<ImuWindow>,
+    /// Before Studio bias correction. Angular velocity in degrees per second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angular: Option<ImuWindow>,
     // XYZ in millidegrees/s, host and sensor intervals in µs (-1 unavailable), class.
     pub gyro: Vec<[i32; 6]>,
     // Time in ms, strong and weak intensity in permille.
     pub rumble: Vec<[u32; 3]>,
+}
+
+/// Unweighted statistics of the latest continuous raw FIFO samples. The norm
+/// statistics describe the distribution of individual vector lengths.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ImuWindow {
+    pub latest: [f32; 3],
+    pub mean: [f32; 3],
+    pub stddev: [f32; 3],
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub norm_mean: f32,
+    pub norm_stddev: f32,
+    pub count: u32,
+    pub duration_ms: u32,
+    pub age_ms: u32,
+    pub serial: u64,
 }
 
 /// Work between the starts of two consecutive scheduled flushes.
@@ -294,11 +334,39 @@ pub struct RecoveryEvent {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct IntervalStats {
+    pub count: u64,
+    pub mean_us: f64,
+    pub jitter_us: f64,
+    pub min_us: f64,
+    pub max_us: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct StageTiming {
+    pub target_hz: u32,
+    pub hz: f64,
+    pub samples: u64,
+    pub intervals: Option<IntervalStats>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PipelineWindow {
+    pub duration_ms: u64,
+    pub input: StageTiming,
+    pub mapping: Option<StageTiming>,
+    pub output: Option<StageTiming>,
+    pub dropped_output_records: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PerformanceWindow {
     pub elapsed_ms: u64,
     pub poll_hz: f64,
     pub events_hz: f64,
     pub output_hz: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipeline: Option<PipelineWindow>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -554,6 +622,8 @@ pub struct PadRegionCapture {
 pub type CalibrationSessionId = uuid::Uuid;
 
 pub const CURVE_TARGETS: [u8; 6] = [10, 25, 50, 75, 90, 100];
+pub const CURVE_SCAN_LEVELS: [u8; 11] = [5, 10, 15, 20, 30, 40, 50, 60, 75, 90, 100];
+pub const CURVE_SAMPLE_MS: u64 = 1050;
 
 pub fn curve_turn_seconds(full_dps: f32, percent: u8, laps: u8) -> f64 {
     360. * f64::from(laps) * 100. / (f64::from(full_dps) * f64::from(percent))

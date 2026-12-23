@@ -52,6 +52,7 @@ import {modifierOutputs} from './keyboard';
 import {listenForBindingInput} from './output-capture';
 import {ImportJsm} from './studio/ImportJsm';
 import {GamepadNavigation} from './studio/GamepadNavigation';
+import {sameSource,scanSource,withScan} from './studio/curve-scan';
 import {PadInputCaptureContext, type PadPickerRequest} from './studio/PadInputPicker';
 import {actionUsers,editingProfile,updateLayer,restoreLayerSetting} from './layers';
 import type {SettingRequest} from './studio/settings-catalog';
@@ -259,7 +260,7 @@ export default function App() {
   useEffect(()=>{
     const source=studioUpdate.source;
     if(!source||!checkPlugins||pluginManager.operation||pluginManager.checked||
-      checkedPluginSource.current===source||!pluginManager.items.some(p=>p.installed))return;
+      checkedPluginSource.current===source||!pluginManager.items.some(p=>p.installed&&!p.bundled))return;
     const timer=window.setTimeout(()=>{
       checkedPluginSource.current=source;
       void pluginManager.run('check');
@@ -2076,6 +2077,18 @@ export default function App() {
           {draft&&profile&&<CenterFeedback center canProbe={canMeasure} profileId={draft.id} profile={profile}
             device={device} status={status} update={update} layerMode={!!editingLayer}/>}
         </Center>}
+      </PluginRuntime>}
+      {page==='curvescan'&&plugin&&<PluginRuntime key={plugin.sha256} id="curvescan" hash={plugin.sha256} manage={()=>navigate('plugins')}>
+        {Scan=>draft?<Scan key={draft.id} draft={draft} snapshot={snapshot} dirty={dirty} pending={pending}
+          busy={locked||captureActive||measuring||!!batch||!!bindingWindowId||devicesOpen}
+          startMapping={()=>void run(()=>startMapping(true))} settings={()=>navigate('games','compensation')}
+          apply={(source,points)=>{
+            const current=draftRef.current;
+            if(!current||dirtyRef.current||measuringRef.current||pending||locked||!sameSource(source,scanSource(current,snapshot)))return;
+            setDraft(withScan(current,points));
+            setEditingLayer('');
+            navigate('games','compensation');
+          }}/>:<p>请先选择游戏配置。</p>}
       </PluginRuntime>}
       {page==='lab'&&plugin&&<PluginRuntime key={plugin.sha256} id="lab" hash={plugin.sha256} manage={()=>navigate('plugins')}>
         {ControllerLab=><ControllerLab snapshot={snapshot} device={device} active={active} busy={busy} canObserve={canObserve}

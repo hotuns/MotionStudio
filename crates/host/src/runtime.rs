@@ -9,6 +9,7 @@ use preparation::{Candidate, Prepared, Ready};
 use output_worker::Output;
 mod curve_probe;
 mod signals;
+mod pipeline;
 mod training;
 mod stick_precision;
 use capture::Capture;
@@ -49,6 +50,23 @@ use std::{
 const PAD_SHORTCUT_EVENT_LIMIT: usize = 64;
 const IMU_REQUIRES_SENSORS: &str = "传感器直通需要同时支持陀螺仪和加速度计的手柄接口";
 const DEVICE_SCAN_INTERVAL: Duration = Duration::from_secs(2);
+
+// A shared profile describes the requested writer. Only the selected input
+// can authorize a native feedback transport, regardless of virtual output.
+fn feedback_route(profile: &Profile, device: Option<&Device>) -> HardwareRoute {
+    let Some(device) = device.filter(|d| d.origin != InputOrigin::Virtual) else {
+        return HardwareRoute::Sdl;
+    };
+    let requested = profile.feedback.hardware_route(profile.virtual_gamepad);
+    match requested {
+        HardwareRoute::Flydigi { .. }
+            if motion_core::haptics::transport::supports_interface(device.vendor, device.product)
+                && device.path.starts_with(r"\\?\") => requested,
+        HardwareRoute::DualSense { .. }
+            if motion_core::dualsense_relay::supports_triggers(device) => requested,
+        _ => HardwareRoute::Sdl,
+    }
+}
 
 fn usable_input(device: &Device) -> bool {
     device.gamepad
@@ -234,6 +252,7 @@ pub struct Runtime {
     mapping_clock: TickClock,
     last_stats: Instant,
     rate_baseline: [u64; 3],
+    pipeline: pipeline::Pipeline,
     last_samples: u64,
     last_gyro_host_ns: Option<u64>,
     signals: signals::Signals,
@@ -330,7 +349,7 @@ impl Runtime {
         status.mouse_display_sync = self.io_clock.status();
         status.feedback = self.feedback.status.clone();
         if self.engine.is_some() && status.device.is_some() {
-            status.signal_preview = self.signals.preview();
+            status.signal_preview = self.sdl.as_ref().and_then(|sdl| self.signals.preview(sdl.now_ns()));
         }
         if let Some(scan)=&self.grip_playback {status.haptic_probe=Some(scan.report.clone());}
         if let Some(relay) = &self.sony_relay {
@@ -402,6 +421,7 @@ impl Runtime {
             mapping_clock: TickClock::default(),
             last_stats: Instant::now(),
             rate_baseline: [0; 3],
+            pipeline: Default::default(),
             last_samples: 0,
             last_gyro_host_ns: None,
             signals: Default::default(),
@@ -463,7 +483,7 @@ impl Runtime {
         Ok(())
     }
     fn hardware_route(&self) -> HardwareRoute {
-        self.engine.as_ref().map_or(HardwareRoute::Sdl, |e| e.profile.feedback.hardware_route(e.profile.virtual_gamepad))
+        self.engine.as_ref().map_or(HardwareRoute::Sdl, |e| feedback_route(&e.profile, self.status.device.as_ref()))
     }
     fn reset_feedback(&mut self) -> Result<()> {
         self.set_indicators(Default::default(), None);
@@ -971,6 +991,8 @@ impl Runtime {
         result
     }
     fn finish_session(&mut self, message: &str, keep_input: bool) -> Result<()> {
+        self.pipeline = Default::default();
+        self.status.stats.performance_window = None;
         self.training = None;
         self.input_watermark = None;
         self.deferred_event = None;
@@ -1239,7 +1261,7 @@ impl Runtime {
                     "正在准备输出；HIDMaestro 首次启用可能请求 Windows 管理员授权".into();
                 self.publish_status();
                 let target = config.profile.virtual_gamepad;
-                let route = config.profile.feedback.hardware_route(target);
+                let route = feedback_route(&config.profile, self.status.device.as_ref());
                 if let HardwareRoute::Flydigi { config: flydigi, grips, .. } = route {
                     let device = self
                         .status
@@ -1279,8 +1301,7 @@ impl Runtime {
                             } else { game }
                         })
                     } else {
-                        if self.status.device.as_ref().is_some_and(|d| d.gamepad && d.origin != InputOrigin::Virtual
-                            && d.vendor == 0x054c && matches!(d.product, 0x0ce6 | 0x0df2)) {
+                        if self.status.device.as_ref().is_some_and(motion_core::dualsense_relay::supports_triggers) {
                             let grip = motion_core::dualsense::GripRumble::default();
                             let sink = grip.pcm_sink(None);
                             self.grip_rumble = Some(grip);
@@ -1380,6 +1401,8 @@ impl Runtime {
             self.dispatch(engine.frame.clone())?;
         }
         self.last_advance = Instant::now();
+        self.pipeline.reset(self.last_advance);
+        self.status.stats.performance_window = None;
         self.mapping_clock = TickClock::default();
         if let (Some(output), Some(sdl)) = (&mut self.output, &self.sdl) {
             output.configure(config.io_rates, config.mouse_display_sync, sdl.driver())?;
@@ -1594,8 +1617,8 @@ impl Runtime {
         // The attached device may outlive a keyboard/mouse-only profile. Reuse
         // the neutral device when returning to its type within this session.
         let recreate = (config.emit
-            && config.profile.feedback.hardware_route(config.profile.virtual_gamepad)
-                != profile.feedback.hardware_route(profile.virtual_gamepad))
+            && feedback_route(&config.profile, self.status.device.as_ref())
+                != feedback_route(&profile, self.status.device.as_ref()))
             || if config.emit {
                 match self.output.as_ref().and_then(Output::gamepad_status) {
                     Some(pad) => {
@@ -1754,7 +1777,10 @@ impl Runtime {
                     | Command::StartStickPrecision { .. } | Command::EndStickPrecision { .. });
                 let shutdown = matches!(request.command, Command::Shutdown);
                 let shortcut_update = matches!(&request.command, Command::SetPadShortcuts { .. } | Command::SetUiBindings { .. });
+                let curve_request = matches!(request.command,
+                    Command::StartCurveProbe { .. } | Command::StartLinearityTest { .. } | Command::StartCurveSample { .. });
                 let status_before_reply = shortcut_update
+                    || curve_request
                     || matches!(
                         &request.command,
                         Command::Start { .. }
@@ -1765,7 +1791,6 @@ impl Runtime {
                             | Command::RecoverVisibility
                             | Command::TrialTurn { .. }
                             | Command::HapticProbe { .. }
-                            | Command::StartCurveProbe { .. } | Command::StartLinearityTest { .. }
                             | Command::SetCalibrationControls { .. }
                             | Command::CancelCurveProbe { .. }
                             | Command::BeginMeasure { .. }
@@ -1778,18 +1803,15 @@ impl Runtime {
                         | Command::SetSensorCalibration { .. } | Command::BeginMeasure { .. }
                         | Command::TrialTurn { .. } | Command::EndMeasure { .. } | Command::ResetPose
                     );
-                    if self.flydigi.is_some() && (changes_input || matches!(request.command, Command::Train{..} | Command::Apply{..} | Command::ApplyCursor{..} | Command::SetBindingCapture{active:true} | Command::StartCurveProbe{..} | Command::StartLinearityTest{..} | Command::HapticProbe{..} | Command::TriggerPreview{..} | Command::BluetoothAudio{..})) { self.end_flydigi()?; }
-                    if self.bt_audio.is_some() && (changes_input || matches!(request.command,
-                        Command::StartCurveProbe { .. } | Command::StartLinearityTest { .. } | Command::SetBindingCapture { active:true }
-                        | Command::Train { .. } | Command::HapticProbe { .. } | Command::TriggerPreview { .. }
+                    let interrupts_preview = changes_input || curve_request || matches!(request.command, Command::SetBindingCapture { active:true });
+                    if self.flydigi.is_some() && (interrupts_preview || matches!(request.command, Command::Train{..} | Command::Apply{..} | Command::ApplyCursor{..} | Command::HapticProbe{..} | Command::TriggerPreview{..} | Command::BluetoothAudio{..})) { self.end_flydigi()?; }
+                    if self.bt_audio.is_some() && (interrupts_preview || matches!(request.command,
+                        Command::Train { .. } | Command::HapticProbe { .. } | Command::TriggerPreview { .. }
                     )) { self.bt_audio.take(); }
-                    if self.trigger_preview.is_some() && (changes_input || matches!(request.command,
-                        Command::StartCurveProbe { .. } | Command::StartLinearityTest { .. } | Command::SetBindingCapture { active:true }
-                        | Command::Train { .. } | Command::Apply { .. } | Command::ApplyCursor { .. }
+                    if self.trigger_preview.is_some() && (interrupts_preview || matches!(request.command,
+                        Command::Train { .. } | Command::Apply { .. } | Command::ApplyCursor { .. }
                     )) { self.end_trigger_preview(); }
-                    if self.grip_playback.is_some() && (changes_input || matches!(request.command,
-                        Command::StartCurveProbe { .. } | Command::StartLinearityTest { .. } | Command::SetBindingCapture { active:true }
-                    )) { bail!("请先停止震动体验。"); }
+                    if self.grip_playback.is_some() && interrupts_preview { bail!("请先停止震动体验。"); }
                     if self.curve_probe.is_some() && changes_input {
                         bail!("请先结束当前曲线校准。");
                     }
@@ -1886,12 +1908,16 @@ impl Runtime {
                             expected_revision,
                             active,
                             curve,
-                        } => self.set_calibration_controls(session_id, expected_revision, active, curve),
+                            scan,
+                        } => self.set_calibration_controls(session_id, expected_revision, active, curve, scan),
                         Command::StartCurveProbe { session_id, expected_revision, push, percent, travel, laps, align } => {
                             self.start_curve_probe(session_id, expected_revision, push, percent, travel, laps, align)
                         }
                         Command::StartLinearityTest { session_id, expected_revision, push, test } =>
                             self.start_linearity_test(session_id, expected_revision, push, test),
+                        Command::StartCurveSample { session_id, expected_revision, push, percent, travel, reverse, target_hwnd, target_pid, expires_ms } =>
+                            self.start_curve_sample(session_id, expected_revision, push, percent, travel, reverse,
+                                curve_probe::ScanTarget { hwnd: target_hwnd, pid: target_pid, expires_ms }),
                         Command::CancelCurveProbe { session_id } => self.cancel_curve_probe(session_id),
                         Command::SetStopOnDisconnect { enabled } => {
                             self.stop_on_disconnect = enabled;
@@ -2168,6 +2194,8 @@ impl Runtime {
         Ok(true)
     }
     fn lost_device(&mut self) -> Result<()> {
+        self.pipeline = Default::default();
+        self.status.stats.performance_window = None;
         self.finish_precision(true);
         self.input_watermark = None;
         self.deferred_event = None;
@@ -2236,10 +2264,12 @@ impl Runtime {
         expected_revision: u64,
         active: bool,
         curve: bool,
+        scan: bool,
     ) -> Result<()> {
         if active {
             anyhow::ensure!(
-                self.status.revision == expected_revision
+                (!scan || curve)
+                    && self.status.revision == expected_revision
                     && self.status.emitting
                     && self.status.state == "running"
                     && !self.output_paused()
@@ -2250,7 +2280,7 @@ impl Runtime {
                 anyhow::ensure!(controls.session_id == session_id, "请先关闭另一份配置的校准悬浮窗。");
             } else {
                 if curve {
-                    self.reserve_curve(session_id)?;
+                    self.reserve_curve(session_id, scan)?;
                 }
                 self.calibration_controls = Some(CalibrationControls {
                     session_id,
@@ -2317,7 +2347,7 @@ impl Runtime {
             self.consumed_calibration_buttons.insert(index);
             if !from_snapshot && time.host_ns >= controls.armed_ns {
                 let session_id = controls.session_id;
-                if self.curve_probe.is_some_and(|p| p.deadline.is_some()) {
+                if self.curve_probe.is_some_and(|p| p.deadline.is_some() || p.scan) {
                     if button == CalibrationButton::Back {
                         self.cancel_curve_probe(session_id)?;
                         self.publish_status();
@@ -2544,9 +2574,11 @@ impl Runtime {
             }
             return Ok(());
         }
-        if self.curve_probe.is_some() {
-            if let InputEvent::Axis { time, index: 2 | 3, .. } = event {
-                self.curve_axis(time.host_ns, from_snapshot)?;
+        if let Some(probe) = self.curve_probe {
+            if let InputEvent::Axis { time, index, .. } = event {
+                if matches!(index, 2 | 3) || (probe.scan && index < 2) {
+                    self.curve_axis(time.host_ns, from_snapshot)?;
+                }
             }
             return Ok(());
         }
@@ -2867,6 +2899,7 @@ impl Runtime {
         Ok(())
     }
     fn record_flush(&mut self, start: Instant, duration: Duration, target: Duration) {
+        self.pipeline.output.record(start);
         let mut work = std::mem::take(&mut self.interval_work);
         let flush_us = duration.as_micros() as u64;
         self.interval_work.previous_flush_us = flush_us;
@@ -2935,6 +2968,7 @@ impl Runtime {
             // their hardware clocks. Only continuous motion uses fixed dt.
             for _ in 0..ticks {
                 self.engine.as_mut().unwrap().advance_output(dt, now_ns);
+                self.pipeline.mapping.record(Instant::now());
                 self.dispatch_current(true)?;
             }
         }
@@ -3008,6 +3042,9 @@ impl Runtime {
         };
         let now_ns = self.sdl.as_ref().map_or(0, Capture::now_ns);
         engine.advance_output(dt, now_ns);
+        if self.status.emitting {
+            self.pipeline.mapping.record(Instant::now());
+        }
         if let Some(session) = &mut self.training {
             session.output(dt, now_ns);
         }
@@ -3035,6 +3072,7 @@ impl Runtime {
         Ok(())
     }
     fn begin_input_resync(&mut self) -> Result<()> {
+        self.signals.clear_imu();
         // A preview cannot preserve the original FIFO or a recording across lost input.
         self.training = None;
         self.interrupt_curve_probe();
@@ -3110,6 +3148,7 @@ impl Runtime {
                 stats.capture.xinput_fallbacks += u64::from(batch.native.fallback);
                 stats.capture.xinput_read_max_us = stats.capture.xinput_read_max_us.max(batch.native.us);
                 stats.sdl_polls += 1;
+                self.pipeline.input.record(batch.completed);
                 stats.sdl_poll_total_us += us;
                 if us >= stats.sdl_poll_max_us {
                     stats.sdl_poll_max_us = us;
@@ -3216,6 +3255,9 @@ impl Runtime {
                 self.status.stats.stale_events += u64::from(tracking);
                 self.record_health("stale_event", format!("输入事件等待 {} ms", age / 1_000_000), true);
                 return self.begin_input_resync();
+            }
+            if let InputEvent::Accel { time, value } = event {
+                self.signals.accel(time, value);
             }
             if self.measurement_input_interrupted
                 && matches!(event, InputEvent::Gyro { .. } | InputEvent::Accel { .. })
@@ -3504,6 +3546,15 @@ impl Runtime {
                 self.remember_ack();
             }
             let elapsed = self.last_stats.elapsed();
+            let active = (self.status.emitting && !self.output_paused())
+                .then(|| (self.io_clock.mapping_hz(), self.io_clock.output_hz()));
+            let dropped = match &self.output {
+                Some(Output::Live(writer)) => writer.take_dropped_flushes(),
+                _ => 0,
+            };
+            let pipeline = self.status.stats.io_rates.and_then(|rates| {
+                self.pipeline.finish(Instant::now(), rates.polling_hz, active, dropped)
+            });
             let stats = &mut self.status.stats;
             let out = &stats.output;
             let totals = [stats.sdl_polls, stats.input_events, out.mouse_reports + out.keyboard_reports + out.pad_reports];
@@ -3515,6 +3566,7 @@ impl Runtime {
                 poll_hz: rate(0),
                 events_hz: rate(1),
                 output_hz: rate(2),
+                pipeline,
             });
             self.last_stats = Instant::now();
             self.processing = Histogram::default();
@@ -5006,9 +5058,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn curve_probe_round_trip_cancel_and_release_with_simulated_input() {
-        use motion_core::protocol::{CurveProbePhase, LinearityTest};
+    const SCAN_TARGET: curve_probe::ScanTarget = curve_probe::ScanTarget { hwnd: 1, pid: 42, expires_ms: 1200 };
+
+    fn curve_fixture() -> (Runtime, Rc<RefCell<Vec<PadState>>>, mpsc::Receiver<Event>) {
         struct PadLog(Rc<RefCell<Vec<PadState>>>);
         impl Sink for PadLog {
             fn gamepad_status(&self) -> Option<GamepadStatus> { Some(mock_xbox_status()) }
@@ -5035,9 +5087,17 @@ mod tests {
         r.engine = Some(Engine::new(config.profile.clone()).unwrap());
         r.status.state = "running".into();
         r.status.emitting = true;
+        (r, pads, _rx)
+    }
+
+    #[test]
+    fn curve_probe_round_trip_cancel_and_release_with_simulated_input() {
+        use motion_core::protocol::{CurveProbePhase, LinearityTest};
+        let (mut r, pads, _rx) = curve_fixture();
         let rev = r.status.revision;
         let id = CalibrationSessionId::nil();
-        r.set_calibration_controls(id, rev, true, true).unwrap();
+        r.set_calibration_controls(id, rev, true, true, false).unwrap();
+        assert!(r.start_curve_sample(id, rev, 1, 100, None, false, SCAN_TARGET).is_err());
         let test = LinearityTest { speeds: [60, 30], repeats: 1, compensated: false, reverse: false };
         r.status.axes[0] = 0.6;
         r.start_linearity_test(id, rev, 1, test).unwrap();
@@ -5057,10 +5117,158 @@ mod tests {
         assert_eq!(pads.borrow().last().unwrap().right_x, 0);
         assert_eq!(r.curve_probe.unwrap().status.phase, CurveProbePhase::Interrupted);
         r.start_linearity_test(id, rev, 3, test).unwrap();
-        r.set_calibration_controls(id, rev, false, true).unwrap();
+        r.set_calibration_controls(id, rev, false, true, false).unwrap();
         assert!(r.curve_probe.is_none() && r.calibration_controls.is_none());
         assert_eq!(pads.borrow().last().unwrap().left_x, 0);
         assert_eq!(pads.borrow().last().unwrap().right_x, 0);
+    }
+
+    #[test]
+    fn curve_scan_enforces_raw_single_leg_deadlines_and_session_ownership() {
+        use motion_core::protocol::{CurveProbePhase as Phase, LinearityTest, CURVE_SAMPLE_MS, CURVE_SCAN_LEVELS};
+        let (mut r, pads, _rx) = curve_fixture();
+        let rev = r.status.revision;
+        let id = CalibrationSessionId::nil();
+        for axis in 0..4 {
+            r.status.axes[axis] = -0.5;
+            assert!(r.set_calibration_controls(id, rev, true, true, true).is_err());
+            assert!(r.curve_probe.is_none() && r.calibration_controls.is_none());
+            r.status.axes[axis] = 0.;
+        }
+        r.status.axes[0] = -0.05; // Real stick drift must never move the player.
+        r.set_calibration_controls(id, rev, true, true, true).unwrap();
+        assert_eq!(r.curve_probe.unwrap().status.phase, Phase::Ready);
+        let test = LinearityTest { speeds: [60, 30], repeats: 1, compensated: false, reverse: false };
+        assert!(r.start_linearity_test(id, rev, 1, test).is_err());
+        assert!(r.start_curve_sample(id, rev, 1, 99, None, false, SCAN_TARGET).is_err());
+        assert!(r.start_curve_sample(id, rev + 1, 1, 100, None, false, SCAN_TARGET).is_err());
+        assert!(r.start_curve_sample(CalibrationSessionId::from_u128(1), rev, 1, 100, None, false, SCAN_TARGET).is_err());
+        let mut push = 0;
+        for percent in CURVE_SCAN_LEVELS {
+            for reverse in [false, true] {
+                push += 1;
+                let before = Instant::now();
+                r.start_curve_sample(id, rev, push, percent, None, reverse, SCAN_TARGET).unwrap();
+                let probe = r.curve_probe.unwrap();
+                assert_eq!(probe.status.phase, Phase::Turning);
+                let duration = Duration::from_millis(CURVE_SAMPLE_MS);
+                assert!((before + duration..=Instant::now() + duration).contains(&probe.deadline.unwrap()));
+                assert!(r.start_curve_sample(id, rev, push + 1, percent, None, reverse, SCAN_TARGET).is_err());
+                assert_eq!(r.curve_probe.unwrap().deadline, probe.deadline);
+                r.curve_axis(1, false).unwrap();
+                r.curve_output_pass().unwrap();
+                let travel = f32::from(percent) / if reverse { -100. } else { 100. };
+                let right_x = motion_core::engine::axis_to_i16(travel);
+                assert_eq!(*pads.borrow().last().unwrap(), PadState { right_x, ..PadState::default() });
+                r.curve_probe.as_mut().unwrap().deadline = Some(Instant::now());
+                r.expire_curve_probe().unwrap();
+                let probe = r.curve_probe.unwrap();
+                assert_eq!(probe.status.phase, Phase::Finished);
+                assert!(probe.deadline.is_none());
+                assert_eq!(*pads.borrow().last().unwrap(), PadState::default());
+                assert!(r.start_curve_sample(id, rev, push, percent, None, reverse, SCAN_TARGET).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn curve_scan_verification_uses_precise_inverse_travel_once() {
+        use motion_core::stick_response::{ResponsePoint, RightStickCurve};
+        let (mut r, pads, _rx) = curve_fixture();
+        let rev = r.status.revision;
+        let id = CalibrationSessionId::nil();
+        r.set_calibration_controls(id, rev, true, true, true).unwrap();
+        let count = pads.borrow().len();
+        for invalid in [f32::NAN, f32::INFINITY, -0.01, 1.01] {
+            assert!(r.start_curve_sample(id, rev, 1, 50, Some(invalid), false, SCAN_TARGET).is_err());
+            assert_eq!(r.curve_probe.unwrap().status.push, 0);
+        }
+        assert_eq!(pads.borrow().len(), count);
+        let curve = RightStickCurve {
+            enabled: true,
+            points: vec![ResponsePoint(0., 0., 1.), ResponsePoint(0.5, 0.2, 1.), ResponsePoint(1., 1., 1.)],
+            ..Default::default()
+        };
+        curve.validate().unwrap();
+        let travel = curve.compensation_travel(0.5);
+        assert!((travel - 0.6875).abs() < 1e-6);
+        for (push, reverse) in [(1, false), (2, true)] {
+            r.start_curve_sample(id, rev, push, 50, Some(travel), reverse, SCAN_TARGET).unwrap();
+            r.curve_output_pass().unwrap();
+            let right_x = motion_core::engine::axis_to_i16(if reverse { -0.6875 } else { 0.6875 });
+            assert_eq!(*pads.borrow().last().unwrap(), PadState { right_x, ..PadState::default() });
+            r.curve_probe.as_mut().unwrap().deadline = Some(Instant::now());
+            r.expire_curve_probe().unwrap();
+            assert_eq!(*pads.borrow().last().unwrap(), PadState::default());
+        }
+    }
+
+    #[test]
+    fn curve_scan_rejects_stale_foreground_and_stops_when_focus_changes() {
+        use curve_probe::ScanTarget;
+        use motion_core::protocol::CurveProbePhase as Phase;
+        let (mut r, pads, _rx) = curve_fixture();
+        let rev = r.status.revision;
+        let id = CalibrationSessionId::nil();
+        r.set_calibration_controls(id, rev, true, true, true).unwrap();
+        for invalid in [
+            ScanTarget { expires_ms: 1000, ..SCAN_TARGET },
+            ScanTarget { expires_ms: 1201, ..SCAN_TARGET },
+            ScanTarget { pid: 17, ..SCAN_TARGET },
+            ScanTarget { hwnd: 17, ..SCAN_TARGET },
+        ] {
+            assert!(r.start_curve_sample(id, rev, 1, 100, None, false, invalid).is_err());
+            assert_eq!(r.curve_probe.unwrap().status.phase, Phase::Ready);
+        }
+        r.start_curve_sample(id, rev, 1, 100, None, false, SCAN_TARGET).unwrap();
+        let (target, last) = r.curve_probe.as_mut().unwrap().focus_check.as_mut().unwrap();
+        target.hwnd = 17;
+        *last = Instant::now() - Duration::from_millis(16);
+        r.expire_curve_probe().unwrap();
+        assert_eq!(r.curve_probe.unwrap().status.phase, Phase::Interrupted);
+        assert_eq!(*pads.borrow().last().unwrap(), PadState::default());
+        assert!(r.start_curve_sample(id, rev, 2, 100, None, true, SCAN_TARGET).is_err());
+    }
+
+    #[test]
+    fn curve_scan_interrupt_is_terminal_even_between_samples() {
+        use motion_core::protocol::CurveProbePhase as Phase;
+        for turning in [true, false] {
+            for action in ["back", "left", "right", "resync", "release"] {
+                let (mut r, pads, _rx) = curve_fixture();
+                let rev = r.status.revision;
+                let id = CalibrationSessionId::nil();
+                r.set_calibration_controls(id, rev, true, true, true).unwrap();
+                r.start_curve_sample(id, rev, 1, 100, None, false, SCAN_TARGET).unwrap();
+                if !turning {
+                    r.curve_probe.as_mut().unwrap().deadline = Some(Instant::now());
+                    r.expire_curve_probe().unwrap();
+                }
+                let time = SampleTime { host_ns: r.calibration_controls.as_ref().unwrap().armed_ns + 1, sensor_ns: 0 };
+                match action {
+                    "back" => r.input(InputEvent::Button { index: 1, down: true, time }, false).unwrap(),
+                    "left" | "right" => {
+                        let index = if action == "left" { 0 } else { 3 };
+                        r.input(InputEvent::Axis { index, value: -15000, time }, false).unwrap();
+                    }
+                    "resync" => r.begin_input_resync().unwrap(),
+                    _ => r.set_calibration_controls(id, rev, false, true, true).unwrap(),
+                }
+                assert_eq!(*pads.borrow().last().unwrap(), PadState::default());
+                if action != "release" {
+                    assert_eq!(r.curve_probe.unwrap().status.phase, Phase::Interrupted);
+                    assert!(r.curve_probe.unwrap().deadline.is_none());
+                    assert!(r.start_curve_sample(id, rev, 2, 50, None, true, SCAN_TARGET).is_err());
+                    r.set_calibration_controls(id, rev, false, true, true).unwrap();
+                    if matches!(action, "left" | "right") {
+                        assert_eq!(r.curve_probe.unwrap().status.phase, Phase::Returning);
+                        r.status.axes.fill(0.);
+                        r.expire_curve_probe().unwrap();
+                    }
+                }
+                assert!(r.curve_probe.is_none() && r.calibration_controls.is_none());
+            }
+        }
     }
 
     #[test]

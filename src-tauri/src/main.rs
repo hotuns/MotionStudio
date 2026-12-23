@@ -5,6 +5,7 @@ mod component_removal;
 mod components;
 mod controller_overlay;
 mod game_calibration;
+mod curve_scan;
 mod game_library;
 mod game_policy;
 mod game_windows;
@@ -62,6 +63,7 @@ pub struct AppState {
     pub dualsense_plugin: Arc<std::sync::atomic::AtomicBool>,
     pub overlay_plugin: controller_overlay::PluginRuntime,
     pub game_calibration: game_calibration::CalibrationWindow,
+    pub curve_scan: curve_scan::Scanner,
 }
 fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
@@ -1272,8 +1274,8 @@ fn main() {
                 warnings.push(format!("Motion Studio reopen: {error}"));
             }
             config_open::listen(handle.clone());
-            if let Err(error) = plugins::provision_center(&store.root) {
-                warnings.push(format!("DualSense: {error}"));
+            if let Err(error) = plugins::provision_bundled(&store.root) {
+                warnings.push(format!("Plugins: {error}"));
             }
             let client = Client::new(handle);
             let state = AppState {
@@ -1284,6 +1286,7 @@ fn main() {
                 overlay: overlay::Overlay::start(),
                 overlay_plugin: Default::default(),
                 game_calibration: game_calibration::CalibrationWindow::default(),
+                curve_scan: curve_scan::Scanner::default(),
                 history: Arc::new(Mutex::new(SwitchHistory::default())),
                 operations: Arc::new(Mutex::new(())),
                 shortcut_capture_until: Arc::new(Mutex::new(None)),
@@ -1313,6 +1316,7 @@ fn main() {
             if window.label() != "main" { return; }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
+                state.curve_scan.cancel();
                 let (to_tray, language) = state.settings.lock()
                     .map(|s| (s.close_to_tray, s.language))
                     .unwrap_or_default();
@@ -1335,6 +1339,7 @@ fn main() {
                 }
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<AppState>().curve_scan.cancel();
                 for label in [binding_window::LABEL, game_calibration::LABEL, controller_overlay::LABEL,quick::MAP,quick::TUNE] {
                     if let Some(floating) = window.get_window(label) {
                         let _ = floating.destroy();
@@ -1356,6 +1361,9 @@ fn main() {
             binding_window::show_binding_window,
             binding_window::batch_capture,
             game_calibration::open_calibration_window,
+            curve_scan::start_curve_scan,
+            curve_scan::curve_scan_status,
+            curve_scan::cancel_curve_scan,
             integration::system_integration,
             plugins::plugin_manager,
             plugins::dualsense_audio,

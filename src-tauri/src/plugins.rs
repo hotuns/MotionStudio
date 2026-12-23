@@ -36,38 +36,29 @@ pub enum Action {
     Online,
     Restore,
     Enable,
-    Disable,
     Pin,
     Unpin,
     Remove,
     RemoveData,
 }
-const FLYDIGI_CENTER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/flydigi.msplugin"));
-const DEFAULT_CENTER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dualsense.msplugin"));
+const BUILT_INS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundled-plugins.rs"));
 
-pub fn provision_center(root: &Path) -> Result<()> {
-    // Upgrade existing bundled copies only. Never provision an optional plugin on first run.
-    if !FLYDIGI_CENTER.is_empty() {
-        let flydigi = Plugin::new(root, "flydigi")?;
-        if let (Ok(current), Some(next)) = (flydigi.installed(), BUNDLED.get("flydigi")) {
-            if !current.signed && current.meta.version < next.version {
-                flydigi.install(FLYDIGI_CENTER, None)?;
-            }
+fn bundle(id: &str) -> Option<&'static [u8]> {
+    BUILT_INS.iter().find(|(name, _)| *name == id)
+        .map(|(_, bytes)| *bytes).filter(|bytes| !bytes.is_empty())
+}
+
+pub fn provision_bundled(root: &Path) -> Result<()> {
+    let mut failures = Vec::new();
+    for &(id, bytes) in BUILT_INS {
+        if bytes.is_empty() { continue; }
+        let result = Plugin::new(root, id).and_then(|plugin| plugin.provision(bytes));
+        if let Err(error) = result {
+            failures.push(format!("{id}: {error:#}"));
         }
     }
-    if DEFAULT_CENTER.is_empty() { return Ok(()); }
-    let plugin = Plugin::new(root, "dualsense")?;
-    if plugin.file().with_extension("removed").try_exists()? { return Ok(()); }
-    if plugin.file().try_exists()? {
-        if let Ok(current) = plugin.installed() {
-            let bundled = BUNDLED.get("dualsense").context(INVALID)?;
-            // Upgrade older signed copies too, preserving enablement and pinning.
-            if current.meta == *bundled || (current.signed && current.meta.version >= bundled.version) {
-                return Ok(());
-            }
-        }
-    }
-    plugin.install(DEFAULT_CENTER, None)
+    ensure!(failures.is_empty(), "{}", failures.join(", "));
+    Ok(())
 }
 
 struct Plugin<'a> {
@@ -100,6 +91,21 @@ impl<'a> Plugin<'a> {
         ensure!(plugin.meta.compatible(), INCOMPATIBLE);
         Ok(plugin)
     }
+    fn provision(&self, bytes: &[u8]) -> Result<()> {
+        let file = self.file();
+        if file.with_extension("removed").try_exists()? { return Ok(()); }
+        if file.try_exists()? {
+            let current = read(&file, LIMIT)?;
+            if current == bytes { return Ok(()); }
+            if let Ok(existing) = package::parse(self.id, &current, false) {
+                let next = BUNDLED.get(self.id).context(INVALID)?;
+                if existing.signed && existing.meta.compatible() && existing.meta.version >= next.version {
+                    return Ok(());
+                }
+            }
+        }
+        self.install(bytes, None)
+    }
     fn install(&self, bytes: &[u8], offer: Option<&Manifest>) -> Result<()> {
         let next = package::parse(self.id, bytes, offer.is_some())
             .map_err(|_| anyhow::anyhow!(INVALID))?;
@@ -118,7 +124,7 @@ impl<'a> Plugin<'a> {
             );
         }
         atomic_write(&self.file(), bytes)?;
-        if self.id == "dualsense" { remove(&self.file().with_extension("removed"))?; }
+        remove(&self.file().with_extension("removed"))?;
         Ok(())
     }
     fn change(&self, action: Action) -> Result<()> {
@@ -133,7 +139,7 @@ impl<'a> Plugin<'a> {
                     }
                 }
             }
-            if self.id == "dualsense" {
+            if bundle(self.id).is_some() {
                 atomic_write(&file.with_extension("removed"), b"opt-out")?;
             }
             remove(&file)?;
@@ -146,7 +152,6 @@ impl<'a> Plugin<'a> {
                 ensure!(self.installed()?.meta.compatible(), INCOMPATIBLE);
                 settings.disabled = false;
             }
-            Action::Disable => settings.disabled = true,
             Action::Pin => {
                 self.active()?;
                 settings.pinned = true;
@@ -161,7 +166,8 @@ impl<'a> Plugin<'a> {
         let data = self.installed().ok();
         let current = data.as_ref().map(|p| &p.meta);
         let prefs = self.prefs()?;
-        let available = offer.map(|o| &o.meta);
+        let bundled = bundle(self.id).and_then(|_| BUNDLED.get(self.id));
+        let available = offer.filter(|_| bundled.is_none()).map(|o| &o.meta);
         let compatible = current.is_some_and(Manifest::compatible);
         let update = exists
             && available.is_some_and(|v| {
@@ -169,7 +175,7 @@ impl<'a> Plugin<'a> {
             });
         Ok(
             json!({"id":self.id,"installed":exists,"current":current,"available":available,
-            "bundled":BUNDLED.get(self.id),"enabled":exists&&!prefs.disabled&&compatible,
+            "bundled":bundled,"enabled":exists&&!prefs.disabled&&compatible,
             "pinned":exists&&prefs.pinned,"compatible":compatible,"update":update,
             "signed":data.is_some_and(|p|p.signed),"availableCompatible":available.is_none_or(Manifest::compatible)}),
         )
@@ -262,13 +268,7 @@ fn apply(
                 && (action != Action::Local || bytes.is_some());
             match action {
                 Action::Restore => {
-                    let bundled = match id {
-                        "dualsense" => DEFAULT_CENTER,
-                        "flydigi" => FLYDIGI_CENTER,
-                        _ => anyhow::bail!(INVALID),
-                    };
-                    ensure!(!bundled.is_empty(), INVALID);
-                    plugin.install(bundled, None)?;
+                    plugin.install(bundle(id).context(INVALID)?, None)?;
                 }
                 Action::Local => {
                     if let Some(data) = bytes {
@@ -290,6 +290,9 @@ fn apply(
             if refresh {
                 crate::controller_overlay::refresh_plugin(app, state);
             }
+        }
+        if state.curve_scan.active() && !enabled(root, "curvescan") {
+            state.curve_scan.cancel();
         }
     }
     if id == "dualsense" || matches!(action, Action::Status | Action::Check) {

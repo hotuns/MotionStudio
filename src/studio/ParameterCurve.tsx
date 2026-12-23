@@ -2,6 +2,8 @@ import {t} from '../i18n';
 import {samplePiecewiseCurve} from '../response-curve';
 import type {ResponsePoint} from '../types';
 import {CurvePlot, plotNumber} from './CurvePlot';
+import {CurveDataActions} from './CurveDataActions';
+import {encodeParameters,parseParameters,type ParameterChanges} from '../curve-parameters';
 import {useCurveHandles, type PlotRange} from './useCurveHandles';
 import {useCurvePreview} from './useCurvePreview';
 import styles from './MotionControls.module.css';
@@ -26,9 +28,9 @@ export type CurveParameter<K extends string> = {
   offset?: number; factor?: number; guideHeight?: number;
 };
 
-export function ParameterCurve<K extends string>({title, xLabel, yLabel, units, samples, controls, minimum=[1,1], onChange, preview}: {
+export function ParameterCurve<K extends string>({domain,title, xLabel, yLabel, units, samples, controls, minimum=[1,1], onChange, preview}: {
   title: string; xLabel: string; yLabel: string; units: CurveUnits; samples?: CurveSample[]; controls: CurveParameter<K>[];
-  minimum?: PlotRange; onChange: (key: K, value: number) => void; preview: (key: K, value: number) => Promise<CurveSample[]>;
+  domain: string; minimum?: PlotRange; onChange: (changes: ParameterChanges<K>) => void; preview: (key: K, value: number) => Promise<CurveSample[]>;
 }) {
   const axisValue = (p: CurveParameter<K>) => (p.offset??0) + (p.factor??1)*p.value;
   const extent = (axis: 'x' | 'y', base: number) => {
@@ -62,7 +64,7 @@ export function ParameterCurve<K extends string>({title, xLabel, yLabel, units, 
     },
     onChange:next=>{
       const i = next.findIndex((p,j)=>p[0]!==points[j][0] || p[1]!==points[j][1]);
-      if (i>=0) onChange(controls[i].key,valueAt(next[i],i));
+      if (i>=0) onChange([[controls[i].key,valueAt(next[i],i)]]);
     },
   });
   const {visible, selected, range:[maxX,maxY]} = plot;
@@ -76,6 +78,14 @@ export function ParameterCurve<K extends string>({title, xLabel, yLabel, units, 
   const line = (axis: 1 | 2) => displayed?.map(p=>[p[0]/maxX*100,(1-p[axis]/maxY)*100].join(',')).join(' ');
   const label = (i: number) => t(controls[i].label)+' '+plotNumber(valueAt(visible[i],i))+controls[i].unit;
   return <div className={styles.parameterChart}>
+    <div className={styles.stickCurveActions}>
+      <CurveDataActions disabled={plot.dragging} serialized={encodeParameters(domain,controls)}
+        hint="粘贴从相同类型和模式的曲线复制的数据。仅替换图中可拖动的参数。"
+        parse={text=>parseParameters(domain,controls,text)} apply={onChange}
+        preview={changes=><div>{changes.map(([key,v],i)=><div key={key}>
+          {controls[i].label} · {controls[i].value}{controls[i].unit} → {v}{controls[i].unit}
+        </div>)}</div>}/>
+    </div>
     <CurvePlot plot={plot} parameters title={title} xLabel={xLabel} yLabel={yLabel}
       {...previewValues(displayed,units)}
       label={label} valueText={label} hint="拖动图上的标记调整参数，选中后可用方向键微调。">

@@ -432,7 +432,10 @@ export function AccelerationSettings({profile, update}: Props) {
           </SettingField>
         ) : (
           <div className={styles.accelerationLayout}>
-            <div><AccelerationCurve acceleration={a} jsm={jsm} onChange={setAccelField}/></div>
+            <div><AccelerationCurve acceleration={a} jsm={jsm} onChange={changes=>update(p=>{
+              p.gyro.acceleration.editor_mode='accel';
+              for(const [key,value] of changes)p.gyro.acceleration[key]=value;
+            })}/></div>
             <div>
               <Range
                 label="加速起点"
@@ -641,8 +644,8 @@ export function StabilitySettings({profile,update,onOpenDevice,deviceNoise}:Prop
   const set = (key: string, value: unknown) => mutate(update, key, value);
   const {curves, failed} = useStabilityPreview(previewGyro, deviceNoise);
   const chartColumns = settingStyles.columns;
-  const graph = {gyro, curves, deviceNoise, onChange:(key:Parameters<typeof withStabilityValue>[1], value:number)=>
-    update(p=>{p.gyro=withStabilityValue(p.gyro,key,value);})};
+  const graph = {gyro, curves, deviceNoise, onChange:(changes:[Parameters<typeof withStabilityValue>[1],number][])=>
+    update(p=>{for(const [key,value] of changes)p.gyro=withStabilityValue(p.gyro,key,value);})};
   return <div className={styles.stabilityGrid}>
     <div className={styles.curveIntro}>
       <p className="studio-muted">用模拟手腕动作实时预览效果，调参数时曲线会跟着变。</p>

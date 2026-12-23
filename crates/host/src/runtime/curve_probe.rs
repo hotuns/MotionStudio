@@ -4,13 +4,56 @@ use motion_core::{
     engine::{axis_to_i16, Frame, PadState},
     protocol::{
         curve_turn_seconds, CalibrationButton, CalibrationSessionId, CurveProbePhase as Phase,
-        CurveProbeStatus, LinearityTest, CURVE_TARGETS,
+        CurveProbeStatus, LinearityTest, CURVE_SAMPLE_MS, CURVE_SCAN_LEVELS, CURVE_TARGETS,
     },
 };
 use std::time::{Duration, Instant};
 
 const START: f32 = 0.25;
 const RELEASE: f32 = 0.12;
+
+#[derive(Clone, Copy)]
+pub(super) struct ScanTarget {
+    pub(super) hwnd: u64,
+    pub(super) pid: u32,
+    pub(super) expires_ms: u64,
+}
+
+impl ScanTarget {
+    #[cfg(all(windows, not(test)))]
+    fn focused(self) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible,
+        };
+        let mut pid = 0;
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            !hwnd.is_null()
+                && hwnd as u64 == self.hwnd
+                && IsWindowVisible(hwnd) != 0
+                && GetWindowThreadProcessId(hwnd, &mut pid) != 0
+                && pid == self.pid
+        }
+    }
+
+    #[cfg(all(not(windows), not(test)))]
+    fn focused(self) -> bool {
+        false
+    }
+
+    #[cfg(test)]
+    fn focused(self) -> bool {
+        self.hwnd == 1 && self.pid == 42
+    }
+
+    fn ready(self) -> bool {
+        #[cfg(all(windows, not(test)))]
+        let now = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
+        #[cfg(any(not(windows), test))]
+        let now = 1000;
+        (1..=200).contains(&self.expires_ms.saturating_sub(now)) && self.focused()
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Sweep {
@@ -68,6 +111,9 @@ impl Sweep {
 #[derive(Clone, Copy)]
 pub(super) struct CurveProbe {
     pub(super) status: CurveProbeStatus,
+    // Automatic scans own both sticks, including the neutral time between samples.
+    pub(super) scan: bool,
+    pub(super) focus_check: Option<(ScanTarget, Instant)>,
     // An edge owns the stick until neutral, even after the automatic stop.
     pending: Option<(u64, i16)>,
     armed: bool,
@@ -101,6 +147,10 @@ impl CurveProbe {
         x.hypot(y) <= RELEASE
     }
 
+    fn sticks_centered(axes: &[f32; 6], scan: bool) -> bool {
+        Self::centered(axes[2], axes[3]) && (!scan || Self::centered(axes[0], axes[1]))
+    }
+
     fn edge(&mut self, x: f32, y: f32, time: u64, snapshot: bool) -> Option<CalibrationButton> {
         let neutral = Self::centered(x, y);
         self.status.centered = neutral;
@@ -122,7 +172,11 @@ impl CurveProbe {
 }
 
 impl Runtime {
-    pub(super) fn reserve_curve(&mut self, session_id: CalibrationSessionId) -> Result<()> {
+    pub(super) fn reserve_curve(
+        &mut self,
+        session_id: CalibrationSessionId,
+        scan: bool,
+    ) -> Result<()> {
         ensure!(
             self.gamepad_output_configured()
                 && self.active_layers.is_empty()
@@ -135,6 +189,8 @@ impl Runtime {
         );
         let engine = self.engine.as_ref().context("引擎未运行")?;
         ensure!(!engine.is_measuring(), "请先结束或取消当前转角测量");
+        let centered = CurveProbe::sticks_centered(&self.status.axes, scan);
+        ensure!(!scan || centered, "请先松开当前输入并让摇杆回中。");
         let mut seeds = [i16::MAX; CURVE_TARGETS.len()];
         for (i, &target) in CURVE_TARGETS.iter().enumerate().filter(|(_, p)| **p < 100) {
             let travel = engine
@@ -144,8 +200,9 @@ impl Runtime {
             seeds[i] = axis_to_i16(travel).clamp(1, i16::MAX - 1);
         }
         self.clear_outputs_or_fault()?;
-        let centered = CurveProbe::centered(self.status.axes[2], self.status.axes[3]);
         self.curve_probe = Some(CurveProbe {
+            scan,
+            focus_check: None,
             status: CurveProbeStatus {
                 session_id,
                 seeds,
@@ -170,6 +227,13 @@ impl Runtime {
             return Ok(());
         };
         if probe.status.phase == Phase::Returning {
+            return Ok(());
+        }
+        if probe.scan {
+            probe.status.centered = CurveProbe::sticks_centered(&self.status.axes, true);
+            if !probe.status.centered && probe.status.phase != Phase::Interrupted {
+                self.finish_curve_probe(false)?;
+            }
             return Ok(());
         }
         let snapshot = snapshot
@@ -251,6 +315,7 @@ impl Runtime {
             .as_mut()
             .filter(|p| {
                 p.status.session_id == session_id
+                    && !p.scan
                     && p.deadline.is_none()
                     && p.status.phase != Phase::Returning
                     && p.status.centered
@@ -265,6 +330,46 @@ impl Runtime {
         self.advance_curve_probe()
     }
 
+    pub(super) fn start_curve_sample(
+        &mut self,
+        session_id: CalibrationSessionId,
+        revision: u64,
+        push: u64,
+        percent: u8,
+        travel: Option<f32>,
+        reverse: bool,
+        target: ScanTarget,
+    ) -> Result<()> {
+        self.check_curve_session(session_id, revision)?;
+        let travel = travel.unwrap_or_else(|| f32::from(percent) / 100.);
+        ensure!(
+            CURVE_SCAN_LEVELS.contains(&percent) && (0.0..=1.0).contains(&travel),
+            "请检查试转档位和推杆量。"
+        );
+        let probe = self
+            .curve_probe
+            .as_mut()
+            .filter(|p| {
+                p.scan
+                    && p.status.session_id == session_id
+                    && push > p.status.push
+                    && matches!(p.status.phase, Phase::Ready | Phase::Finished)
+                    && p.status.centered
+            })
+            .context("校准所用的映射已改变，请重新打开校准悬浮窗。")?;
+        ensure!(
+            target.ready(),
+            "校准所用的映射已改变，请重新打开校准悬浮窗。"
+        );
+        probe.focus_check = Some((target, Instant::now()));
+        probe.status.push = push;
+        probe.status.phase = Phase::Turning;
+        // The capture worker cannot extend or queue a turn. The normal engine
+        // deadline finishes this raw deflection even if frame capture stalls.
+        let x = axis_to_i16(if reverse { -travel } else { travel });
+        self.emit_curve_leg(x, Duration::from_millis(CURVE_SAMPLE_MS), 1)
+    }
+
     fn advance_curve_probe(&mut self) -> Result<()> {
         let Some((x, duration, round)) = self
             .curve_probe
@@ -274,6 +379,10 @@ impl Runtime {
         else {
             return self.finish_curve_probe(true);
         };
+        self.emit_curve_leg(x, duration, round)
+    }
+
+    fn emit_curve_leg(&mut self, x: i16, duration: Duration, round: u8) -> Result<()> {
         if let Err(error) = self.emit_curve_frame(x) {
             self.fault(format!("输出已暂停：{error:#}"));
             return Err(error);
@@ -300,7 +409,7 @@ impl Runtime {
         let probe = self
             .curve_probe
             .as_mut()
-            .filter(|p| p.status.session_id == session_id && p.deadline.is_none())
+            .filter(|p| !p.scan && p.status.session_id == session_id && p.deadline.is_none())
             .context("请先结束当前曲线校准。")?;
         // A short tap, a stale window command or a second request must never restart a trial.
         let Some((_, sign)) = probe.pending.filter(|(id, _)| *id == push) else {
@@ -336,17 +445,18 @@ impl Runtime {
     }
 
     fn emit_curve_frame(&mut self, right_x: i16) -> Result<()> {
-        let phase = self
-            .curve_probe
-            .context("Missing curve probe")?
-            .status
-            .phase;
+        let probe = self.curve_probe.context("Missing curve probe")?;
         let live = self.status.emitting
             && self.status.state == "running"
             && !self.resync_input
             && !self.status.binding_capture
             && self.connected_input().is_some();
-        let frame = CurveProbe::frame(phase, &self.status.axes, right_x, live);
+        let axes = if probe.scan {
+            &[0.; 6]
+        } else {
+            &self.status.axes
+        };
+        let frame = CurveProbe::frame(probe.status.phase, axes, right_x, live);
         let output = self.output.as_mut().context("引擎未运行")?;
         output.apply(&frame)?;
         output.flush_output()
@@ -359,14 +469,26 @@ impl Runtime {
         if probe.deadline.is_some_and(|end| Instant::now() >= end) {
             return self.advance_curve_probe();
         }
-        // Keep the left stick live between turns. Only the probe owns right X.
+        // Keep the left stick live during manual calibration only.
         self.emit_curve_frame(probe.deadline.map_or(0, |_| probe.right_x))
     }
 
     pub(super) fn expire_curve_probe(&mut self) -> Result<()> {
+        if let Some((target, last)) = self
+            .curve_probe
+            .as_mut()
+            .and_then(|p| p.focus_check.as_mut())
+        {
+            if last.elapsed() >= Duration::from_millis(15) {
+                if !target.focused() {
+                    return self.finish_curve_probe(false);
+                }
+                *last = Instant::now();
+            }
+        }
         if let Some(probe) = self.curve_probe {
             if probe.status.phase == Phase::Returning
-                && CurveProbe::centered(self.status.axes[2], self.status.axes[3])
+                && CurveProbe::sticks_centered(&self.status.axes, probe.scan)
             {
                 self.curve_probe = None;
                 self.begin_input_resync()?;
@@ -385,7 +507,7 @@ impl Runtime {
             .filter(|p| p.status.session_id == session_id)
         {
             probe.pending = None;
-            if probe.deadline.is_some() {
+            if probe.deadline.is_some() || (probe.scan && probe.status.phase != Phase::Returning) {
                 self.finish_curve_probe(false)?;
             }
         }
@@ -415,8 +537,11 @@ impl Runtime {
             probe.pending = None;
             probe.armed = false;
             probe.sweep = None;
+            probe.focus_check = None;
             probe.status.centered = false;
-            if probe.deadline.take().is_some() {
+            if probe.deadline.take().is_some()
+                || (probe.scan && probe.status.phase != Phase::Returning)
+            {
                 probe.status.phase = Phase::Interrupted;
             }
         }
@@ -427,6 +552,7 @@ impl Runtime {
             return Ok(());
         };
         probe.deadline = None;
+        probe.focus_check = None;
         probe.sweep = None;
         probe.status.phase = if finished && !probe.aligning {
             Phase::Finished
@@ -551,6 +677,8 @@ mod tests {
     #[test]
     fn stick_requires_a_fresh_horizontal_push_and_neutral_before_repeating() {
         let mut probe = CurveProbe {
+            scan: false,
+            focus_check: None,
             status: CurveProbeStatus {
                 session_id: CalibrationSessionId::nil(),
                 seeds: [0; CURVE_TARGETS.len()],

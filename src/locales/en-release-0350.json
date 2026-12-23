@@ -1,0 +1,13 @@
+{
+  "游戏摇杆测量与补偿复测": "Measure stick response and verify compensation",
+  "在允许录屏和自动输入的训练场，先启动映射再打开游戏。选择游戏窗口，自动测量右摇杆水平响应、死区和半杆转速。": "Start mapping before launching the game. In a practice area that allows screen capture and automated input, select the game window to measure horizontal right-stick response, dead zone and half-stick speed.",
+  "勾选「补偿后自动复测」可对比两轮实测曲线和平均线性误差。确认后再写入线性补偿草稿。画面只在本机内存中分析。": "Select automatic retesting to compare two measured curves and their mean linearity errors. Review the result before adding it to the compensation draft. Frames are processed in memory on your PC.",
+  "手柄实验室与高频输出": "Controller Lab and high-frequency output",
+  "新增 IMU 三轴统计、静置重力和六面检测。可估算 ±1 g 附近的比例偏差和零偏，支持复制分析报告。": "Inspect three-axis IMU statistics, gravity at rest and six orientations. Estimate scale error and bias near ±1 g and copy the report.",
+  "在「频率与抖动」对比输入轮询、映射计算和输出提交的实测频率与间隔。支持冻结读数和查看最近 30 秒的趋势。": "Compare measured input polling, mapping and output submission rates and intervals. Freeze readings or view 30 seconds of jitter history.",
+  "输入轮询和固定输出上限提高到 8000 Hz，默认值不变。高频会增加处理器占用，实际硬件回报和游戏读取频率可能不同。": "Input polling and fixed output now support targets up to 8000 Hz. Defaults are unchanged. Higher rates use more CPU. Hardware reports and game reads can differ from these targets.",
+  "曲线、插件与手柄兼容性": "Curves, plugins and controller compatibility",
+  "贝塞尔、加速和摇杆响应等曲线支持复制、粘贴、从文件导入和导入预览。": "Copy, paste, import and preview Bézier, acceleration and stick response curves.",
+  "除体感训练场外，官方插件随 MS 安装和更新。卸载后可离线重装，后续升级保留卸载选择。旧版已停用的插件可选择恢复使用。": "All official plugins except Motion Training now ship and update with MS. Uninstall choices persist across updates. Reinstall offline or resume plugins disabled in earlier versions.",
+  "按当前实体手柄选择飞智和 DualSense 专属反馈。换用其他手柄时保留配置，跳过不匹配的专属功能。": "Flydigi and DualSense feedback now follows the selected physical controller. Switching controllers skips incompatible effects and keeps your saved settings."
+}

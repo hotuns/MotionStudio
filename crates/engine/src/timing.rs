@@ -32,14 +32,16 @@ impl Default for IoRates {
 }
 
 impl IoRates {
+    pub const MAX_IO_HZ: u32 = 8000;
+
     pub fn validate(self) -> anyhow::Result<()> {
         anyhow::ensure!(
-            (60..=4000).contains(&self.polling_hz),
-            "输入轮询频率需为 60–4000 Hz"
+            (60..=Self::MAX_IO_HZ).contains(&self.polling_hz),
+            "输入轮询频率需为 60–8000 Hz"
         );
         anyhow::ensure!(
-            self.output_hz == 0 || (60..=4000).contains(&self.output_hz),
-            "固定输出频率需为 60–4000 Hz"
+            self.output_hz == 0 || (60..=Self::MAX_IO_HZ).contains(&self.output_hz),
+            "固定输出频率需为 60–8000 Hz"
         );
         anyhow::ensure!(
             (flexinput_engine::SAMPLE_RATE_HZ_MIN..=flexinput_engine::SAMPLE_RATE_HZ_MAX).contains(&self.sample_rate_hz),
@@ -53,6 +55,28 @@ impl IoRates {
             self.polling_hz
         } else {
             self.output_hz
+        }
+    }
+}
+
+#[cfg(test)]
+mod rate_tests {
+    use super::*;
+
+    #[test]
+    fn io_rate_limits_defaults_and_follow_mode_round_trip() {
+        let defaults = IoRates::default();
+        assert_eq!((defaults.polling_hz, defaults.output_hz), (500, 500));
+        for (polling_hz, output_hz) in [(60, 8000), (8000, 60), (8000, 0), (8000, 8000), (4000, 4000)] {
+            let rates = IoRates { polling_hz, output_hz, ..defaults };
+            let stored = serde_json::to_string(&rates).unwrap();
+            let restored: IoRates = serde_json::from_str(&stored).unwrap();
+            restored.validate().unwrap();
+            assert_eq!(restored, rates);
+            assert_eq!(restored.fixed_output_hz(), if output_hz == 0 { polling_hz } else { output_hz });
+        }
+        for (polling_hz, output_hz) in [(0, 0), (59, 500), (8001, 0), (500, 59), (500, 8001)] {
+            assert!(IoRates { polling_hz, output_hz, ..defaults }.validate().is_err());
         }
     }
 }

@@ -3,6 +3,8 @@ import type {Device,Snapshot} from '../types';
 import {DeviceCheck} from './DeviceCheck';
 import {StickPrecision} from './StickPrecision';
 import {SignalMonitor} from './SignalMonitor';
+import {ImuPanel} from './ImuPanel';
+import {PipelinePanel} from './PipelinePanel';
 import {useDeviceStatus} from './use-device-status';
 import {StudioIcon} from './StudioIcon';
 import styles from './ControllerLab.module.css';
@@ -20,6 +22,8 @@ type Props={
 const tools=[
   {id:'check',label:'手柄体检',icon:'check'},
   {id:'stick',label:'摇杆精度',icon:'controllerStatus'},
+  {id:'pipeline',label:'频率与抖动',icon:'curve'},
+  {id:'imu',label:'IMU 分析',icon:'gyro'},
   {id:'gyro',label:'陀螺仪采样',icon:'gyro'},
   {id:'feedback',label:'震动反馈',icon:'feedback'},
 ] as const;
@@ -55,6 +59,8 @@ export function ControllerLab({snapshot,device,active,busy,canObserve,onObserve,
     {device?<div className={styles.workspace} key={device.path+':'+restartCount}>
       {tool==='check'&&<DeviceCheck device={device} status={status}/>}
       {tool==='stick'&&<StickPrecision status={status} busy={busy}/>}
+      {tool==='pipeline'&&<PipelinePanel status={live?status:undefined} key={[device.id,status?.reconnects,status?.revision,state].join(':')}/>}
+      {tool==='imu'&&<ImuPanel device={device} status={status} key={[device.id,status?.reconnects,status?.device?.id].join(':')}/>}
       {tool==='gyro'&&!device.gyro&&<p role="status" className={styles.card}>当前手柄接口没有陀螺仪，可在设备输入中切换接口。</p>}
       {(tool==='feedback'||(tool==='gyro'&&device.gyro))&&<section key={tool} className={styles.card}>
         <SignalMonitor gyro={tool==='gyro'} status={status}/>

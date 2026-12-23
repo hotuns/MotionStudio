@@ -71,7 +71,7 @@ impl IoClock {
         self.rates.sample_rate_mode.effective(self.rates.sample_rate_hz, self.output_hz())
     }
 
-    fn output_hz(&self) -> u32 {
+    pub(crate) fn output_hz(&self) -> u32 {
         #[cfg(windows)]
         if self.enabled {
             return display_clock::output_hz(SYNC.per_frame).clamp(30, 4000);
@@ -151,7 +151,7 @@ impl IoClock {
     pub fn finish_live(&mut self, pass: IoPass) {
         let tick = self.display_tick(pass.output_interval);
         let wake = self.schedule.finish(pass, Instant::now(), tick);
-        // A 0.25–0.5 ms period can fit entirely inside one Windows timer
+        // A 0.125–0.5 ms period can fit entirely inside one Windows timer
         // overshoot. Use FlexInput's calibrated sleep/spin on the sole I/O clock.
         #[cfg(windows)]
         if self.rates.polling_hz.max(self.output_hz()) > 1000 {
@@ -188,6 +188,30 @@ impl IoClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_and_follow_output_use_125_us_slots_at_8khz() {
+        use motion_core::timing::SampleRateMode;
+        let start = Instant::now();
+        for (polling_hz, output_hz) in [(8000, 0), (8000, 8000), (1000, 8000), (8000, 1000)] {
+            let rates = IoRates { polling_hz, output_hz, sample_rate_mode: SampleRateMode::SameAsOutput, ..Default::default() };
+            rates.validate().unwrap();
+            let mut clock = IoClock::new(start);
+            clock.drive_input(rates, false);
+            clock.schedule = IoSchedule::new(start);
+            let hz = rates.fixed_output_hz();
+            assert_eq!(clock.mapping_hz(), hz);
+            for slot in 0..8000 {
+                let now = start + Duration::from_micros(slot * 125);
+                let pass = clock.begin(now);
+                assert_eq!(pass.input_due, slot % (8000 / u64::from(polling_hz)) == 0);
+                assert_eq!(pass.output_due, slot % (8000 / u64::from(hz)) == 0);
+                assert_eq!(clock.schedule.finish(pass, now, None), now + Duration::from_micros(125));
+            }
+            clock.rates.sample_rate_mode = SampleRateMode::TwiceOutput;
+            assert_eq!(clock.mapping_hz(), (hz * 2).min(8000));
+        }
+    }
 
     #[test]
     fn input_wakes_do_not_install_a_second_poll_deadline() {

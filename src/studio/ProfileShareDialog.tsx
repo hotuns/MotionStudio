@@ -195,7 +195,7 @@ export function ProfileShareDialog({onImportFilter, community, incomingFile, onC
     setError('');
     try {
       if(result.kind==='filter'){
-        if(!onImportFilter)throw Error('请先安装并启用滤波实验室。');
+        if(!onImportFilter)throw Error('请先安装滤波实验室。');
         await onImportFilter(result.filter);
       }
       else if (result.kind === 'game') await onImportGame(result.code, gameName);
@@ -276,7 +276,7 @@ export function ProfileShareDialog({onImportFilter, community, incomingFile, onC
     </>}
     {result?.kind==='filter'&&<>
       <strong translate="no">{result.filter.name} · v{result.filter.version} · {result.filter.stage}</strong>
-      {!onImportFilter&&<p role="alert">请先安装并启用滤波实验室。</p>}
+      {!onImportFilter&&<p role="alert">请先安装滤波实验室。</p>}
       <pre translate="no" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:280,overflow:'auto'}}>{JSON.stringify(result.filter.params,null,2)}{'\n'}{result.filter.source}</pre>
     </>}
     {result && result.kind!=='filter' && result.preview.custom_filters > 0 && <p className="studio-note">

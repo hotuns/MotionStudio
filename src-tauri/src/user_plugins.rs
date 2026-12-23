@@ -464,7 +464,6 @@ impl Session {
                 let mut next = current.clone();
                 match action {
                     "enable" => next.enabled = true,
-                    "disable" => next.enabled = false,
                     "pin" => {
                         ensure!(next.enabled, "Disabled plugin");
                         next.pinned = true

@@ -56,7 +56,7 @@ type Props = {
   onDiagnostics: () => void;
 };
 
-function FrequencyField({label, value, disabled, onChange, min=60, max=4000}: {
+function FrequencyField({label, value, disabled, onChange, min=60, max=8000}: {
   min?: number;
   max?: number;
   label: string;
@@ -66,9 +66,11 @@ function FrequencyField({label, value, disabled, onChange, min=60, max=4000}: {
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const id=useId();
+  const invalid = draft !== null && (!Number.isInteger(Number(draft)) || Number(draft)<min || Number(draft)>max);
   return <SettingField label={label}><div className={styles.field}>
     <SettingLabel label={label} htmlFor={id} unit="Hz"/>
     <input id={id} aria-label={t(label)+' (Hz)'} type="number" min={min} max={max} step={1} value={draft ?? value} disabled={disabled}
+      aria-invalid={invalid} aria-describedby={invalid?id+'-error':undefined}
       onChange={event => setDraft(event.currentTarget.value)}
       onBlur={event => {
         const rate = event.currentTarget.valueAsNumber;
@@ -85,6 +87,9 @@ function FrequencyField({label, value, disabled, onChange, min=60, max=4000}: {
           setDraft(null);
         }
       }}/>
+    {invalid && <small id={id+'-error'} role="status" className={styles.error}>
+      {t('请输入 {0}–{1} Hz 的整数。').replace('{0}', String(min)).replace('{1}', String(max))}
+    </small>}
   </div></SettingField>;
 }
 
@@ -169,6 +174,7 @@ export function SystemPage(props: Props) {
       : <div key={kind} className={styles.driverDetail}>{driver}</div>;
   }
   const outputFollowsPolling = ioRates.output_hz === 0;
+  const requestedHz = Math.max(ioRates.polling_hz, props.mouseDisplaySync ? 0 : ioRates.output_hz);
   return <div className={props.page==='output'?styles.page:prefs.preferences}>
     {props.page==='settings'&&snapshot?.status.state === 'faulted' && snapshot.status.message &&
       <p className={styles.error} role="alert">{snapshot.status.message}</p>}
@@ -319,8 +325,10 @@ export function SystemPage(props: Props) {
             onChange={event => onIoRates({...ioRates, output_hz: event.currentTarget.checked ? 0 : ioRates.polling_hz})}/>
           固定输出频率跟随输入轮询
         </label>
-        <p>频率可设为 60–4000 Hz，下次开始映射或观察时生效。</p>
-        {Math.max(ioRates.polling_hz, ioRates.output_hz) > 2000 &&
+        <p>频率可设为 60–8000 Hz，下次开始映射或观察时生效。</p>
+        {requestedHz > 4000 ?
+          <p className={styles.notice}>超过 4000 Hz 会增加处理器占用。实际回报率受手柄、驱动和系统调度影响。映射计算频率单独设置，最高 8000 Hz。</p>
+          : requestedHz > 2000 &&
           <p className={styles.notice}>超过 2000 Hz 会增加处理器占用。若转动视角时出现停顿，建议先将轮询和输出都设为 1000 Hz。</p>}
         <details>
           <summary>映射计算频率</summary>

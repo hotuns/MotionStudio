@@ -57,7 +57,7 @@ impl Process {
     }
 }
 
-fn window_pid(window: HWND) -> Option<u32> {
+pub(crate) fn window_pid(window: HWND) -> Option<u32> {
     let mut pid = 0;
     if !window.is_null() {
         unsafe { GetWindowThreadProcessId(window, &mut pid) };

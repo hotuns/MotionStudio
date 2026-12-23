@@ -1,5 +1,6 @@
 //! Passive observation of the timestamped SDL FIFO, before aim, smoothing and
 //! device calibration. Never feeds values back into the mapping clock.
+mod imu;
 use motion_core::{
     protocol::{GyroQuality, SignalPreview},
     timing::{SampleTime, MAX_GAP_NS},
@@ -60,6 +61,8 @@ pub(super) struct Signals {
     last: Option<Sample>,
     gyro: VecDeque<[i32; 6]>,
     rumble: VecDeque<[u32; 3]>,
+    acceleration: imu::Window,
+    angular: imu::Window,
 }
 
 impl Default for Signals {
@@ -74,6 +77,8 @@ impl Default for Signals {
             last: None,
             gyro: VecDeque::with_capacity(SAMPLES),
             rumble: VecDeque::with_capacity(MOTOR_POINTS),
+            acceleration: Default::default(),
+            angular: Default::default(),
         }
     }
 }
@@ -89,15 +94,23 @@ impl Signals {
         if !self.watching() {
             self.gyro.clear();
             self.rumble.clear();
+            self.clear_imu();
         }
         self.until = Some(Instant::now() + Duration::from_secs(4));
     }
 
-    pub fn preview(&self) -> Option<SignalPreview> {
+    pub fn clear_imu(&mut self) {
+        self.acceleration.clear();
+        self.angular.clear();
+    }
+
+    pub fn preview(&self, now_ns: u64) -> Option<SignalPreview> {
         self.until
             .filter(|end| *end > Instant::now())
             .map(|_| SignalPreview {
                 time_ms: self.start.elapsed().as_millis() as u64,
+                accel: self.acceleration.snapshot(now_ns),
+                angular: self.angular.snapshot(now_ns),
                 gyro: self.gyro.iter().copied().collect(),
                 rumble: self.rumble.iter().copied().collect(),
             })
@@ -115,6 +128,12 @@ impl Signals {
             .push_back([self.start.elapsed().as_millis() as u32, strong, weak]);
     }
 
+    pub fn accel(&mut self, time: SampleTime, value: [f32; 3]) {
+        if self.watching() {
+            self.acceleration.push(time.host_ns, value.map(|v| v / 9.80665));
+        }
+    }
+
     pub fn gyro(&mut self, time: SampleTime, value: [f32; 3]) {
         let counts = &mut self.counts;
         counts.received += 1;
@@ -123,6 +142,7 @@ impl Signals {
             self.last = None;
             self.older = None;
             self.gyro.clear();
+            self.angular.clear();
             return;
         }
         let c = Sample { time, value };
@@ -165,7 +185,9 @@ impl Signals {
         if self.gyro.len() == SAMPLES {
             self.gyro.pop_front();
         }
-        let [x, y, z] = value.map(|v| (v.to_degrees() * 1000.).round() as i32);
+        let degrees = value.map(f32::to_degrees);
+        self.angular.push(time.host_ns, degrees);
+        let [x, y, z] = degrees.map(|v| (v * 1000.).round() as i32);
         self.gyro
             .push_back([x, y, z, micros(host), micros(sensor), class]);
     }

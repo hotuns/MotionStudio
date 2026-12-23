@@ -2,6 +2,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {memo, useId} from 'react';
 import {useLanguage} from '../i18n';
 import type {Gyro} from '../types';
+import type {ParameterChanges} from '../curve-parameters';
 import {nativeSmoothing, usesJsmAim} from '../motion-presets';
 import {ParameterCurve, previewValues, type CurveParameter, type CurveSample as Point, type CurveUnits} from './ParameterCurve';
 import {CurveReadout} from './CurveReadout';
@@ -86,7 +87,7 @@ const charts = {
   brake:['减速刹车曲线','10 ms 内转速减少量（°/s）','速度保留（%）',[' °/s','%']],
 } as const;
 export function StabilityCurve({kind, curves, gyro, deviceNoise, onChange}: {
-  kind: keyof typeof charts; curves?: StabilityPreview; gyro: Gyro; deviceNoise?: number; onChange: (key: StabilityKey, value: number)=>void;
+  kind: keyof typeof charts; curves?: StabilityPreview; gyro: Gyro; deviceNoise?: number; onChange: (changes: ParameterChanges<StabilityKey>)=>void;
 }) {
   const m = gyro.motion;
   const native = usesJsmAim(gyro);
@@ -126,7 +127,9 @@ export function StabilityCurve({kind, curves, gyro, deviceNoise, onChange}: {
   const [title,xLabel,yLabel,units] = charts[kind];
   if (!controls.length) return <ResponseCurve title={title} xLabel={xLabel} yLabel={yLabel} units={units} points={curves?.[kind]}/>;
   const domain = {smoothing:[400,110],idle:[5,5],recovery:[160,100],snap:[90,90],brake:[20,100]} as const;
-  return <ParameterCurve title={title} xLabel={xLabel} yLabel={yLabel} units={units} controls={controls} samples={curves?.[kind]} minimum={domain[kind]}
+  const mode=kind==='smoothing'?(native?(nativeSmoothing(gyro).decay?'decay':'rolling'):m.smoothing):kind==='snap'?m.snap_axis??'both':'';
+  return <ParameterCurve domain={['stability',kind,native?'jsm':'studio',mode].join(':')}
+    title={title} xLabel={xLabel} yLabel={yLabel} units={units} controls={controls} samples={curves?.[kind]} minimum={domain[kind]}
     onChange={onChange} preview={async (key,v)=>{
       const args = stabilityArgs(withStabilityValue(gyro,key,v),deviceNoise);
       return (await invoke<StabilityPreview>('preview_motion_stability',args))[kind];
@@ -144,10 +147,10 @@ export function FlickReleaseCurve({duration, onChange}: {duration: number; onCha
   };
   return <>
     <div className={styles.curveLegend}><span>匀速参考</span><span>当前释放曲线</span></div>
-    <ParameterCurve title="拨动转角释放" xLabel="时间（ms）" yLabel="已完成转角（%）" units={[' ms','%']}
+    <ParameterCurve domain="flick_release" title="拨动转角释放" xLabel="时间（ms）" yLabel="已完成转角（%）" units={[' ms','%']}
       controls={[{...parameter('duration','180° 基准释放时间',duration,0,2000,1,' ms'),guideHeight:100}]}
       minimum={[endTime,100]} samples={timed(duration)}
-      onChange={(_,v)=>onChange(v)} preview={async (_,v)=>timed(v)}/>
+      onChange={changes=>onChange(changes[0][1])} preview={async (_,v)=>timed(v)}/>
     {reply && !reply.data && <p role="status" className="studio-muted">曲线暂未更新，请检查当前参数。</p>}
   </>;
 }
@@ -155,7 +158,7 @@ export function FlickReleaseCurve({duration, onChange}: {duration: number; onCha
 type Acceleration = Gyro['acceleration'];
 type AccelKey = 'start_dps' | 'full_dps' | 'fast_multiplier' | 'natural_half' | 'power_reference' | 'sigmoid_mid';
 export function AccelerationCurve({acceleration:a, jsm, onChange}: {
-  acceleration: Acceleration; jsm: boolean; onChange:(key: AccelKey, value: number)=>void;
+  acceleration: Acceleration; jsm: boolean; onChange:(changes: ParameterChanges<AccelKey>)=>void;
 }) {
   const read = (acceleration: Acceleration) => invoke<Point[]>('preview_gyro_acceleration',{acceleration,jsm});
   const key = JSON.stringify([a,jsm]);
@@ -176,7 +179,8 @@ export function AccelerationCurve({acceleration:a, jsm, onChange}: {
   controls.push(parameter('fast_multiplier','快速转动倍率',a.fast_multiplier,1,4,0.05,'×','y'));
   return <>
     <div className={styles.curveLegend}><span>参考线</span><span>当前设置</span></div>
-    <ParameterCurve title="加速倍率预览" xLabel="输入转速（°/s）" yLabel="倍率" units={[' °/s','×']} controls={controls}
+    <ParameterCurve domain={['acceleration',a.curve,jsm?'jsm':'studio'].join(':')}
+      title="加速倍率预览" xLabel="输入转速（°/s）" yLabel="倍率" units={[' °/s','×']} controls={controls}
       minimum={[Math.max(200,a.full_dps*1.2),4]} samples={failed?undefined:reply?.data} onChange={onChange}
       preview={(key,value)=>read({...a,[key]:value})}/>
     {failed && <p role="status" className="studio-muted">曲线暂未更新，请检查当前参数。</p>}

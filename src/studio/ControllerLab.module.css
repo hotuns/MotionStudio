@@ -98,7 +98,7 @@
 
 .tools {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
   padding: 12px clamp(18px, 2.2vw, 26px);
   background: var(--bg-2);
@@ -166,7 +166,13 @@
   font-size: 13px;
 }
 
-@container (max-width: 680px) {
+@container (max-width: 930px) {
+  .tools {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 520px) {
   .tools {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

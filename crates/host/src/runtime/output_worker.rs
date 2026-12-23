@@ -155,6 +155,7 @@ struct Shared {
     snapshot_cost: AtomicU64,
     feedback: Mutex<Option<FeedbackFrame>>,
     flushes: mpsc::SyncSender<Flush>,
+    dropped_flushes: AtomicU64,
     stopping: AtomicBool,
     emergency: AtomicBool,
     // Nonzero latches neutral output until the mapper clears both queues.
@@ -254,6 +255,10 @@ impl Writer {
         self.shared.snapshot_cost.load(Ordering::Relaxed)
     }
 
+    pub fn take_dropped_flushes(&self) -> u64 {
+        self.shared.dropped_flushes.swap(0, Ordering::Relaxed)
+    }
+
     pub fn take_flush(&self) -> Option<Flush> {
         self.records.try_recv().ok()
     }
@@ -289,6 +294,7 @@ impl Output {
             snapshot_cost: AtomicU64::new(0),
             feedback: Mutex::default(),
             flushes,
+            dropped_flushes: AtomicU64::new(0),
             stopping: AtomicBool::new(false),
             emergency: AtomicBool::new(false),
             stalled_us: AtomicU64::new(0),
@@ -631,7 +637,7 @@ fn run(
                         let elapsed = start.elapsed();
                         // Telemetry can be dropped under overload. The physical
                         // writer must never wait for its diagnostic consumer.
-                        let _ = shared.flushes.try_send(Flush {
+                        if shared.flushes.try_send(Flush {
                             start,
                             elapsed,
                             target: pass.output_interval,
@@ -641,7 +647,9 @@ fn run(
                             handoff: publication
                                 .filter(|_| has_frame)
                                 .map(|t| start.saturating_duration_since(t)),
-                        });
+                        }).is_err() {
+                            shared.dropped_flushes.fetch_add(1, Ordering::Relaxed);
+                        }
                     } else {
                         output.retry_imu_clear()?;
                     }
