@@ -128,12 +128,17 @@ dialog.more {
 .footerActions { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .footerActions button { font-size: 12px; display: inline-flex; align-items: center; gap: 9px; }
 .footerRow { display: flex; align-items: center; padding-left: 8px; }
+dialog.supportDialog { width: min(780px, calc(100vw - 40px)); }
 .supportBody { display: grid; gap: 16px; }
 .supportBody p { margin: 0; }
 .supportCodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr)); gap: 16px; }
-.supportCodes figure { display: grid; justify-items: center; gap: 8px; margin: 0; }
+.supportCodes figure { display: grid; min-width: 0; justify-items: center; gap: 8px; margin: 0; }
 .supportCodes figcaption { font-weight: 600; }
-.supportCodes svg { display: block; width: min(100%, 232px); height: auto; aspect-ratio: 1; overflow: hidden; border-radius: var(--control-radius); background: white; }
+.supportImage { width: 100%; height: clamp(330px, 100vh - 270px, 500px); display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; color: var(--text-mid); }
+.supportImage > * { grid-area: 1 / 1; }
+.supportImage img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; border-radius: var(--control-radius); }
+.supportImage[aria-busy=true] img { visibility: hidden; }
+.supportImage > div { display: grid; justify-items: center; gap: 12px; text-align: center; }
 .statusBar { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; min-height: 30px; padding: 4px 12px; font-size: 11px; color: var(--text-mid); }
 .statusMessage { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .runningPath { max-width: 28%; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

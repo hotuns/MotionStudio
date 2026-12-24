@@ -19,8 +19,31 @@ import {isPlugin,pluginIds,pluginLabels,type PluginId} from './plugin-manager';
 import {SystemTabs, systemSections, systemTabFor, type SystemTab} from './SystemTabs';
 import {UiModeSwitch} from './UiModeSwitch';
 import {isSimpleStudioPage, type UiMode} from './ui-mode';
-import wechatPay from '../assets/support/wechat-pay.png';
-import alipay from '../assets/support/alipay.jpg';
+
+const supportBase = 'https://objectstorageapi.bja.sealos.run/xxnaqnbp-motionstudio/support/';
+
+function SupportCode({file, label, alt}: {file: 'wechat-pay.png' | 'alipay.png'; label: string; alt: string}) {
+  // Refresh on opening the dialog even if a replacement has a long cache lifetime.
+  const [revision, setRevision] = useState(Date.now);
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const src = supportBase + file + '?v=' + revision;
+  return <figure>
+    <figcaption>{label}</figcaption>
+    <div className={styles.supportImage} aria-busy={state === 'loading'}>
+      {state === 'error' ? <div role="status">
+        <p>收款码加载失败，请检查网络连接。</p>
+        <button type="button" className="secondary-btn" onClick={()=>{
+          setRevision(Date.now());
+          setState('loading');
+        }}>重试</button>
+      </div> : <>
+        {state === 'loading' && <span role="status">正在加载收款码…</span>}
+        <img key={src} src={src} alt={alt} referrerPolicy="no-referrer"
+          onLoad={()=>setState('ready')} onError={()=>setState('error')}/>
+      </>}
+    </div>
+  </figure>;
+}
 
 const pages = {
   ...pluginLabels,
@@ -518,23 +541,13 @@ export function StudioShell(props: Props) {
           </div>
         </footer>
       </div>
-      {props.support.isOpen && <Dialog title="支持开发" onClose={props.support.close}
+      {props.support.isOpen && <Dialog title="支持开发" className={styles.supportDialog} onClose={props.support.close}
         actions={<button type="button" className="secondary-btn" onClick={props.support.close}>关闭</button>}>
         <div className={styles.supportBody}>
           <p>如果 Motion Studio 让你的手柄玩起来更顺手，欢迎请我喝杯咖啡。你的支持会帮助我购置测试手柄、验证不同固件，并继续维护新功能。</p>
           <div className={styles.supportCodes}>
-            <figure>
-              <figcaption>微信支付</figcaption>
-              <svg viewBox="298 380 663 663" role="img" aria-label="微信收款码">
-                <image href={wechatPay} width="1259" height="1714" />
-              </svg>
-            </figure>
-            <figure>
-              <figcaption>支付宝</figcaption>
-              <svg viewBox="157 584 856 856" role="img" aria-label="支付宝收款码">
-                <image href={alipay} width="1170" height="1755" />
-              </svg>
-            </figure>
+            <SupportCode file="wechat-pay.png" label={t('微信支付')} alt={t('微信收款码')}/>
+            <SupportCode file="alipay.png" label={t('支付宝')} alt={t('支付宝收款码')}/>
           </div>
         </div>
       </Dialog>}

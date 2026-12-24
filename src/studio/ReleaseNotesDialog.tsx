@@ -1,7 +1,7 @@
 import {Dialog} from './Controls';
 import styles from './ReleaseNotesDialog.module.css';
 
-export const RELEASE_NOTES_VERSION = '0.38.0';
+export const RELEASE_NOTES_VERSION = '0.38.1';
 const RELEASE_NOTES_STORAGE_KEY = 'motion-studio-seen-release-notes';
 
 export function hasSeenReleaseNotes(): boolean {
@@ -35,17 +35,10 @@ export function ReleaseNotesDialog({onClose}: {onClose: () => void}) {
     >
       <div className={styles.content}>
         <section className={styles.highlights}>
-          <h3>暂停映射，虚拟手柄保持连接</h3>
+          <h3>更新「支持开发」收款码</h3>
           <ul>
-            <li>游戏中需要暂时停用映射时，点击顶栏的暂停按钮。虚拟手柄会回中，点击恢复即可继续。停止映射会释放虚拟设备。</li>
-            <li>实体手柄掉线后，默认等待原手柄重连，保留虚拟手柄和虚拟 DualSense 音频设备。开启断开自动停止后，掉线仍会结束映射。</li>
-          </ul>
-        </section>
-        <section className={styles.highlights}>
-          <h3>快捷键默认关闭</h3>
-          <ul>
-            <li>升级后保留已有绑定。请在「系统设置 → 快捷键」开启总开关，需要用 F12 停止映射时，请确认停止键已绑定 F12。</li>
-            <li>启动或重连时不再自动进入手柄操作模式。需要时请点击「手柄操作界面」。</li>
+            <li>打开「支持开发」时，MS 会联网获取最新的微信和支付宝收款码，完整显示原图。</li>
+            <li>如果图片加载失败，检查网络后点击对应的「重试」即可。</li>
           </ul>
         </section>
       </div>
