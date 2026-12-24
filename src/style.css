@@ -116,6 +116,9 @@ pre { max-width: 100%; overflow: auto; white-space: pre-wrap; overflow-wrap: any
 .studio-inline-field { display: flex; align-items: end; gap: 10px; margin: 16px 0; }
 .studio-inline-field > label { flex: 1; margin: 0; min-width: 0; }
 .studio-inline-field > button { white-space: nowrap; }
+.shortcut-master { display:flex; align-items:center; gap:8px; font-weight:600; cursor:pointer; }
+.shortcut-master input { margin:0; accent-color:var(--accent); }
+.shortcut-master + p { color:var(--text-mid); font-size:12px; margin:6px 0 12px; }
 .studio-shortcuts { display:grid; gap:6px; min-width:0; margin:0; padding:0; border:0; }
 .studio-shortcuts + .studio-shortcuts { margin-top:12px; }
 .studio-shortcuts legend { padding:10px 0; font-size:13px; font-weight:600; }

@@ -1,7 +1,7 @@
 import {Dialog} from './Controls';
 import styles from './ReleaseNotesDialog.module.css';
 
-export const RELEASE_NOTES_VERSION = '0.37.0';
+export const RELEASE_NOTES_VERSION = '0.38.0';
 const RELEASE_NOTES_STORAGE_KEY = 'motion-studio-seen-release-notes';
 
 export function hasSeenReleaseNotes(): boolean {
@@ -35,17 +35,17 @@ export function ReleaseNotesDialog({onClose}: {onClose: () => void}) {
     >
       <div className={styles.content}>
         <section className={styles.highlights}>
-          <h3>DualSense 重连与音频恢复</h3>
+          <h3>暂停映射，虚拟手柄保持连接</h3>
           <ul>
-            <li>重连前检查旧虚拟设备是否已释放。USB 音频回传异常时尝试恢复一次，避免重复创建播放线程。</li>
-            <li>如果重连后声音卡顿，请先导出诊断，再到「系统设置 → 运行与恢复」选择「停止映射并修复虚拟 DualSense」。修复后手动启动映射。</li>
+            <li>游戏中需要暂时停用映射时，点击顶栏的暂停按钮。虚拟手柄会回中，点击恢复即可继续。停止映射会释放虚拟设备。</li>
+            <li>实体手柄掉线后，默认等待原手柄重连，保留虚拟手柄和虚拟 DualSense 音频设备。开启断开自动停止后，掉线仍会结束映射。</li>
           </ul>
         </section>
         <section className={styles.highlights}>
-          <h3>长期诊断与驱动清理</h3>
+          <h3>快捷键默认关闭</h3>
           <ul>
-            <li>导出诊断包含最近两小时内的资源、映射和音频统计。历史记录保存在内存中，退出 MS 后清空。</li>
-            <li>手动卸载安装版时可选择清理驱动。正常更新保留驱动。如果便携版或其他软件仍在使用，请取消勾选对应驱动。</li>
+            <li>升级后保留已有绑定。请在「系统设置 → 快捷键」开启总开关，需要用 F12 停止映射时，请确认停止键已绑定 F12。</li>
+            <li>启动或重连时不再自动进入手柄操作模式。需要时请点击「手柄操作界面」。</li>
           </ul>
         </section>
       </div>

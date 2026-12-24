@@ -234,7 +234,7 @@ function SwitchSettings({ entries, settings, busy, onChange, onSaveRules, status
       <p className={styles.hint}>「恢复切换前的配置」会切回触发自动切换前正在用的配置。</p>
     </section> : <section className={styles.panel}>
       <div className={styles.heading}>
-        <div><h4>快捷键切换</h4><p>快捷键在映射或观察时生效。</p></div>
+        <div><h4>快捷键切换</h4><p>{settings.shortcuts_enabled?'快捷键在映射或观察时生效。':'快捷键已关闭。请在「系统设置 → 快捷键」中启用。'}</p></div>
         <button type="button" className="primary-btn" disabled={locked || !entries.length || rules.length >= 64}
           onClick={() => editRule(null)}>添加切换规则</button>
       </div>

@@ -283,6 +283,8 @@ pub struct Runtime {
     lights: motion_core::controller_lights::Lights,
     indicators: motion_core::controller_lights::Indicators,
     next_lights: Instant,
+    parked: bool,
+    pcm_route: motion_core::dualsense::PcmRoute,
     sony_relay: Option<motion_core::dualsense_relay::Relay>,
     haptics: Option<motion_core::haptics::Session>,
     haptic_identity: Option<(String, Vec<u8>)>,
@@ -361,7 +363,7 @@ impl Runtime {
         status.output_gamepad = self
             .output
             .as_ref()
-            .filter(|_| self.gamepad_output_configured())
+            .filter(|_| self.parked || self.gamepad_output_configured())
             .and_then(|output| output.gamepad_status());
         let mapping_visible = !self.output_paused() && !status.ui_navigation;
         if (status.emitting || status.state == "observing") && (mapping_visible || self.curve_probe.is_some()) {
@@ -452,6 +454,8 @@ impl Runtime {
             lights: Default::default(),
             indicators: Default::default(),
             next_lights: Instant::now(),
+            parked: false,
+            pcm_route: Default::default(),
             sony_relay: None,
             haptics: None,
             haptic_identity: None,
@@ -894,9 +898,14 @@ impl Runtime {
         }
     }
     fn close_output(&mut self) -> Result<()> {
-        self.close_output_impl(false)
+        self.close_output_impl(false, false)
     }
-    fn close_output_impl(&mut self, disconnected: bool) -> Result<()> {
+    fn close_output_impl(&mut self, disconnected: bool, retain: bool) -> Result<()> {
+        self.pcm_route.replace(None);
+        // Neutralize before waiting on potentially slow physical HID cleanup.
+        let park = if retain {
+            self.output.as_mut().context("Missing output")?.park()
+        } else { Ok(()) };
         self.bt_audio.take();
         self.io_clock.set_enabled(false);
         self.last_output_flush = None;
@@ -907,7 +916,7 @@ impl Runtime {
         if disconnected && self.sony_relay.take().is_some() {
             self.feedback.status.haptics = None;
         }
-        let mut result = self.clear_outputs();
+        let mut result = park.and(self.clear_outputs());
         if let Some(output) = &self.output {
             self.status.stats.pad_button_edges = output.pad_button_edges();
             self.status.stats.output = output.stats();
@@ -927,12 +936,17 @@ impl Runtime {
                 };
             }
         }
-        self.output.take(); // Dispatcher retries releases on Drop.
+        self.parked = retain && result.is_ok();
         self.status.emitting = false;
-        self.status.output_backend = None;
+        if !self.parked {
+            self.output.take(); // Dispatcher retries releases on Drop.
+            self.status.output_backend = None;
+            self.status.mapping_paused = false;
+        }
         result
     }
     fn stop_haptics(&mut self) -> Result<()> {
+        self.pcm_route.replace(None);
         self.end_grip_playback();
         self.probe_port = Default::default();
         self.grip_rumble.take();
@@ -1251,6 +1265,7 @@ impl Runtime {
         self.processing = Histogram::default();
         self.queue = Histogram::default();
         self.last_stats = Instant::now();
+        let mut pending_pcm = None;
         if config.emit {
             if config.auto_hide {
                 self.visibility.preparing()?;
@@ -1260,6 +1275,8 @@ impl Runtime {
                 self.status.message =
                     "正在准备输出；HIDMaestro 首次启用可能请求 Windows 管理员授权".into();
                 self.publish_status();
+            }
+            if self.output.is_none() || self.parked {
                 let target = config.profile.virtual_gamepad;
                 let route = feedback_route(&config.profile, self.status.device.as_ref());
                 if let HardwareRoute::Flydigi { config: flydigi, grips, .. } = route {
@@ -1279,7 +1296,7 @@ impl Runtime {
                         .map(|(_, uid)| uid.clone()).or_else(|| self.native_uid.clone());
                     self.haptics = Some(motion_core::haptics::Session::open(factory, expected, flydigi, grips, None)?);
                 }
-                let sink: Box<dyn Sink + Send> = if target == GamepadTarget::DualSense {
+                if target == GamepadTarget::DualSense {
                     if let HardwareRoute::DualSense { speaker, grips, .. } = route {
                         let device = self.status.device.as_ref().context("Selected controller unavailable")?;
                         self.sony_relay = Some(motion_core::dualsense_relay::Relay::open(
@@ -1310,7 +1327,13 @@ impl Runtime {
                             None
                         }
                     };
-                    let pad = motion_core::dualsense::DualSenseSink::new(pcm)?;
+                    pending_pcm = Some(pcm);
+                }
+            }
+            if self.output.is_none() {
+                let target = config.profile.virtual_gamepad;
+                let sink: Box<dyn Sink + Send> = if target == GamepadTarget::DualSense {
+                    let pad = motion_core::dualsense::DualSenseSink::new(Some(self.pcm_route.sink()))?;
                     let keys = motion_core::hidmaestro::HidMaestroSink::new(GamepadTarget::None)?;
                     Box::new(SplitSink::new(keys, pad))
                 } else {
@@ -1350,6 +1373,7 @@ impl Runtime {
                 self.engine.as_ref().unwrap().profile.virtual_gamepad != GamepadTarget::None,
             )?;
         }
+        self.status.mapping_paused = false;
         self.status.emitting = config.emit;
         self.reset_feedback()?;
         self.status.output_backend = config.emit.then_some(OutputBackend::HidMaestro);
@@ -1407,15 +1431,30 @@ impl Runtime {
         if let (Some(output), Some(sdl)) = (&mut self.output, &self.sdl) {
             output.configure(config.io_rates, config.mouse_display_sync, sdl.driver())?;
         }
+        if self.parked {
+            // Configure establishes the final offline sequence after SDL startup.
+            // Do not forward trigger, light or rumble events from the gap.
+            if let Some(frame) = self.output.as_mut().and_then(Output::feedback) {
+                self.last_game_levels.sequence = frame.sequence;
+                self.feedback.suspend(frame.sequence, &config.profile.feedback);
+            }
+            self.parked = false;
+            eprintln!("[ds-life] output_reused revision={}", self.status.revision);
+        }
+        if let Some(pcm) = pending_pcm {
+            self.pcm_route.replace(pcm);
+        }
         self.io_clock.reset(self.last_advance);
         self.io_clock
             .set_enabled(config.emit && config.mouse_display_sync);
         Ok(())
     }
     fn acquire_visibility(&mut self, path: &str, gameinput_container: Option<&str>, ids: &[String]) -> bool {
-        self.status.state = "preparing_output".into();
-        self.status.message = "正在隐藏所选实体手柄并登记引擎读取权限".into();
-        self.publish_status();
+        if !self.parked {
+            self.status.state = "preparing_output".into();
+            self.status.message = "正在隐藏所选实体手柄并登记引擎读取权限".into();
+            self.publish_status();
+        }
         match self.visibility.acquire(path, gameinput_container, ids) {
             Ok(Some(status)) => {
                 self.status.visibility = status;
@@ -1487,7 +1526,9 @@ impl Runtime {
                 self.next_discovery = now + DEVICE_SCAN_INTERVAL;
             }
             self.status.state = "waiting".into();
-            self.status.message = "等待所选手柄重新连接；不会切换到其他接口".into();
+            self.status.message = if self.parked {
+                "等待原手柄重新连接，虚拟手柄已回中"
+            } else { "等待所选手柄重新连接；不会切换到其他接口" }.into();
             return Ok(());
         };
         self.missing_since = None;
@@ -1616,21 +1657,20 @@ impl Runtime {
         }
         // The attached device may outlive a keyboard/mouse-only profile. Reuse
         // the neutral device when returning to its type within this session.
-        let recreate = (config.emit
+        let route_changed = config.emit
             && feedback_route(&config.profile, self.status.device.as_ref())
-                != feedback_route(&profile, self.status.device.as_ref()))
-            || if config.emit {
-                match self.output.as_ref().and_then(Output::gamepad_status) {
-                    Some(pad) => {
-                        !pad.connected
-                            || (profile.virtual_gamepad != GamepadTarget::None
-                                && pad.target != profile.virtual_gamepad)
-                    }
-                    None => profile.virtual_gamepad != GamepadTarget::None,
-                }
-            } else {
-                config.profile.virtual_gamepad != profile.virtual_gamepad
-            };
+                != feedback_route(&profile, self.status.device.as_ref());
+        let recreate = if config.emit {
+            match self.output.as_ref().and_then(Output::gamepad_status) {
+                Some(pad) => !pad.connected || (profile.virtual_gamepad != GamepadTarget::None
+                    && pad.target != profile.virtual_gamepad),
+                None => profile.virtual_gamepad != GamepadTarget::None,
+            }
+        } else {
+            config.profile.virtual_gamepad != profile.virtual_gamepad
+        };
+        anyhow::ensure!(!self.status.mapping_paused || !recreate,
+            "Stop or resume mapping before changing the virtual controller type");
         let probe_target = config.emit && (recreate || self.output.is_none());
         if let Some(probe) = self.curve_probe {
             self.cancel_curve_probe(probe.status.session_id)?;
@@ -1640,7 +1680,7 @@ impl Runtime {
         }
         self.finish_precision(true);
         if preserve_press
-            && !recreate
+            && !recreate && !route_changed
             && self.engine.is_some()
             && self.output.is_some()
             && !self.output_paused()
@@ -1657,15 +1697,25 @@ impl Runtime {
             self.fault(message.clone());
             bail!(message);
         }
-        if recreate {
-            // Drop the old device before creating the replacement, with the
-            // HID helper lease held for the entire switch.
+        if recreate || route_changed {
+            if !recreate && self.engine.is_some() {
+                if let Some(output) = self.output.as_mut() {
+                    if let Err(error) = output.park() {
+                        self.fault(format!("输出已暂停：{error:#}"));
+                        return Err(error);
+                    }
+                    self.parked = true;
+                }
+            }
             if let Err(error) = self.stop_haptics() {
                 let message = format!("切换时无法恢复手柄马达，已暂停：{error:#}");
                 self.fault(message.clone());
                 bail!(message);
             }
-            self.output.take();
+            if recreate {
+                self.output.take();
+                self.parked = false;
+            }
             self.status.emitting = false;
         }
         self.profile_identity = Some(prepared.identity.clone());
@@ -1788,6 +1838,7 @@ impl Runtime {
                             | Command::ApplyCursor { .. }
                             | Command::Navigate { .. }
                             | Command::Stop
+                            | Command::PauseMapping | Command::ResumeMapping
                             | Command::RecoverVisibility
                             | Command::RecoverDualSense
                             | Command::TrialTurn { .. }
@@ -1886,6 +1937,17 @@ impl Runtime {
                             profile,
                             profile_file,
                         } => self.apply_profile(profile_id, *profile, profile_file, true, candidate),
+                        Command::PauseMapping => self.pause_mapping(),
+                        Command::ResumeMapping => {
+                            if self.status.mapping_paused {
+                                self.status.mapping_paused = false;
+                                self.status.message = "等待原手柄重新连接，虚拟手柄已回中".into();
+                                self.next_discovery = Instant::now();
+                                Ok(())
+                            } else {
+                                Err(anyhow::anyhow!("Mapping is not paused"))
+                            }
+                        }
                         Command::Stop => self.stop_mapping("映射已停止，输出已释放"),
                         Command::RecoverDualSense => {
                             anyhow::ensure!(!self.status.emitting || self.status.output_gamepad.as_ref()
@@ -1929,7 +1991,9 @@ impl Runtime {
                         Command::CancelCurveProbe { session_id } => self.cancel_curve_probe(session_id),
                         Command::SetStopOnDisconnect { enabled } => {
                             self.stop_on_disconnect = enabled;
-                            Ok(())
+                            if enabled && self.parked && !self.status.mapping_paused {
+                                self.stop("手柄已断开")
+                            } else { Ok(()) }
                         }
                         Command::BluetoothAudio { device_id, session, action } => {
                             use motion_core::haptics::bt_audio::{Action, TestSession};
@@ -2202,15 +2266,37 @@ impl Runtime {
         Ok(true)
     }
     fn lost_device(&mut self) -> Result<()> {
-        self.record_health("device_lost", "SDL input disconnected", false);
-        eprintln!("[ds-life] input_lost revision={} reconnects={}", self.status.revision, self.status.reconnects);
+        self.suspend_input(false)
+    }
+
+    fn pause_mapping(&mut self) -> Result<()> {
+        anyhow::ensure!(self.status.emitting && self.status.state == "running"
+            && !self.output_paused() && !self.status.ui_navigation
+            && self.calibration_controls.is_none() && self.training.is_none()
+            && !self.engine.as_ref().is_some_and(Engine::is_measuring)
+            && self.gamepad_output_configured()
+            && self.output.as_ref().and_then(Output::gamepad_status).is_some_and(|pad| pad.connected)
+            && self.config.as_ref().is_some_and(|c| !c.device_path.to_ascii_lowercase().starts_with("xinput#")),
+            "Mapping cannot be paused in this state");
+        if let Err(error) = self.suspend_input(true) {
+            self.fault(format!("输出已暂停：{error:#}"));
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn suspend_input(&mut self, manual: bool) -> Result<()> {
+        if !manual {
+            self.record_health("device_lost", "SDL input disconnected", false);
+            eprintln!("[ds-life] input_lost revision={} reconnects={}", self.status.revision, self.status.reconnects);
+        }
         self.pipeline = Default::default();
         self.status.stats.performance_window = None;
         self.finish_precision(true);
         self.input_watermark = None;
         self.deferred_event = None;
         self.last_output_flush = None;
-        if self.config.is_none() || (self.stop_on_disconnect && self.config.as_ref().is_some_and(|c| c.emit)) {
+        if self.status.ui_navigation || self.config.is_none() || (!manual && self.stop_on_disconnect && self.config.as_ref().is_some_and(|c| c.emit)) {
             self.stop("手柄已断开")?;
             self.next_discovery = Instant::now();
             self.publish_status();
@@ -2233,7 +2319,12 @@ impl Runtime {
             self.publish_status();
             return Ok(());
         }
-        self.close_output_impl(true)?;
+        let retain = self.config.as_ref().is_some_and(|c| c.emit)
+            && self.output.as_ref().and_then(Output::gamepad_status).is_some_and(|pad| pad.connected);
+        self.close_output_impl(!manual, retain)?;
+        if self.parked {
+            eprintln!("[ds-life] output_parked manual={manual} revision={}", self.status.revision);
+        }
         let haptic_cleanup = self
             .feedback
             .status
@@ -2250,7 +2341,8 @@ impl Runtime {
         self.status.pad_region_capture = Default::default();
         self.status.pad_outer_capture = Default::default();
         self.status.pad_inner_capture = Default::default();
-        self.status.reconnects += 1;
+        self.status.mapping_paused = manual;
+        if !manual { self.status.reconnects += 1; }
         self.navigation.reset();
         self.status.navigation_events.clear();
         self.status.navigation_held.clear();
@@ -2258,7 +2350,11 @@ impl Runtime {
         self.status.input_chord.clear();
         self.status.motion = Default::default();
         self.status.calibration_progress = 0.0;
-        self.status.message = "手柄已断开，已释放输出，正在等待原接口".into();
+        self.status.message = if manual {
+            "映射已暂停，虚拟手柄保持连接"
+        } else if self.parked {
+            "等待原手柄重新连接，虚拟手柄已回中"
+        } else { "手柄已断开，已释放输出，正在等待原接口" }.into();
         if let Some(error) = haptic_cleanup {
             self.status
                 .message
@@ -2950,7 +3046,7 @@ impl Runtime {
                 break;
             }
         }
-        if !matches!(&self.output, Some(Output::Live(_))) { return Ok(()); }
+        if self.parked || !matches!(&self.output, Some(Output::Live(_))) { return Ok(()); }
         let now = Instant::now();
         if self.curve_probe.is_some() {
             self.curve_output_pass()?;
@@ -3447,11 +3543,12 @@ impl Runtime {
         if self.config.is_some()
             && self.engine.is_none()
             && !self.status.binding_capture
+            && !self.status.mapping_paused
             && Instant::now() >= self.next_discovery
         {
             if let Err(error) = self.discover() {
                 // SDL discovery errors can retry while the original interface is absent.
-                self.close_output()?;
+                if !self.parked { self.close_output()?; }
                 self.engine.take();
                 self.close_input();
                 self.status.state = "waiting".into();
@@ -3502,7 +3599,10 @@ impl Runtime {
         }
         self.guard_input_age(Instant::now())?;
         let frame = self.io_clock.input_ready.published_frame();
-        let local_pass = if matches!(&self.output, Some(Output::Live(_))) {
+        let local_pass = if self.parked {
+            std::thread::sleep(Duration::from_millis(4));
+            None
+        } else if matches!(&self.output, Some(Output::Live(_))) {
             let slice = self.io_clock.mapping_slice(Instant::now());
             if let Err(error) = self.mapping_pass(slice, frame) {
                 return self.recover_writer(error);
@@ -3584,7 +3684,7 @@ impl Runtime {
         }
         // Supply a continuous test stream in smaller chunks than either physical packet.
         let feedback_ms = if self.grip_playback.is_some() { 4 } else { 8 };
-        if self.last_feedback.elapsed() >= Duration::from_millis(feedback_ms) {
+        if !self.parked && self.last_feedback.elapsed() >= Duration::from_millis(feedback_ms) {
             let start = Instant::now();
             self.update_feedback();
             self.last_feedback = Instant::now();
@@ -3619,7 +3719,7 @@ impl Runtime {
         let backlog = self.input_watermark.is_some() || self.sdl.as_ref().is_some_and(Capture::pending);
         if let Some(pass) = local_pass {
             self.io_clock.finish(pass, backlog, self.curve_probe.and_then(|p| p.deadline));
-        } else if !backlog {
+        } else if !backlog && !self.parked {
             self.io_clock.wait_mapping(frame);
         }
         Ok(())
@@ -5784,6 +5884,25 @@ mod tests {
             reports.borrow().last(),
             Some(Some(pad)) if *pad != PadState::default()
         ));
+        assert!(reports.borrow().iter().all(Option::is_some));
+
+        // The same sink must survive both a deliberate pause and source loss.
+        runtime.pause_mapping().unwrap();
+        assert!(runtime.parked && runtime.status.mapping_paused);
+        assert!(!runtime.status.emitting);
+        assert_eq!(runtime.status.reconnects, 0);
+        assert_eq!(reports.borrow().last(), Some(&Some(PadState::default())));
+        runtime.control(Control::Request(Request { id: 50, command: Command::ResumeMapping })).unwrap();
+        assert!(!runtime.status.mapping_paused);
+        runtime.prepare_engine().unwrap();
+        assert!(runtime.status.emitting && !runtime.parked);
+        runtime.input(down(), false).unwrap();
+        runtime.lost_device().unwrap();
+        assert!(runtime.parked && !runtime.status.mapping_paused);
+        assert_eq!(runtime.status.reconnects, 1);
+        assert!(runtime.status_snapshot().output_gamepad.unwrap().connected);
+        assert_eq!(reports.borrow().last(), Some(&Some(PadState::default())));
+        runtime.prepare_engine().unwrap();
         assert!(reports.borrow().iter().all(Option::is_some));
         runtime.stop("F12").unwrap();
         assert!(reports

@@ -567,7 +567,7 @@ impl<S: Sink> Drop for Dispatcher<S> {
 }
 
 #[cfg(windows)]
-pub static STOP_FUNCTION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(12);
+pub static STOP_FUNCTION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 #[cfg(windows)]
 pub fn emergency_stop() -> bool {

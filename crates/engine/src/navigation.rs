@@ -41,7 +41,7 @@ impl Default for UiBindings {
             start_pad: None,
             stop_pad: None,
             start_function: 0,
-            stop_function: 12,
+            stop_function: 0,
         }
     }
 }
@@ -145,7 +145,7 @@ mod tests {
     #[test]
     fn stop_shortcut_defaults_remaps_and_unbinds() {
         let mut keys: super::UiBindings = serde_json::from_str("{}").unwrap();
-        assert_eq!(super::function_vk(keys.stop_function), Some(0x7b));
+        assert_eq!(super::function_vk(keys.stop_function), None);
         keys.stop_function = 8;
         keys.start_function = 12;
         keys.validate().unwrap();

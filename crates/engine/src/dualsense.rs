@@ -13,6 +13,30 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The USB device owns the callback. Its physical consumer can come and go.
+/// No audio is queued across a disconnect. Swapping waits for any in-flight
+/// write to finish before shutting down the old physical worker.
+#[derive(Default)]
+pub struct PcmRoute(Arc<Mutex<Option<flexinput_usbip::PcmSink>>>);
+
+impl PcmRoute {
+    pub fn sink(&self) -> flexinput_usbip::PcmSink {
+        let route = self.0.clone();
+        Box::new(move |bytes| {
+            if let Ok(mut current) = route.try_lock() {
+                if let Some(sink) = current.as_mut() {
+                    sink(bytes);
+                }
+            }
+        })
+    }
+
+    pub fn replace(&self, next: Option<flexinput_usbip::PcmSink>) {
+        let old = std::mem::replace(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()), next);
+        drop(old);
+    }
+}
+
 // A game can stream grip PCM without issuing any HID rumble commands.
 // The SDL rumble API takes two magnitudes; let the upstream converter extract
 // them from the rear channels. Speaker samples never enter the rumble mix.
@@ -184,4 +208,23 @@ impl Drop for DualSenseSink {
     fn drop(&mut self) {
         self.device.reset_outputs();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn usb_callback_discards_offline_pcm_and_never_replays_to_a_new_consumer() {
+    let route = PcmRoute::default();
+    let mut usb = route.sink();
+    let received = Arc::new(Mutex::new(Vec::new()));
+    for id in [1u8, 2] {
+        let log = received.clone();
+        route.replace(Some(Box::new(move |bytes| {
+            log.lock().unwrap().push((id, bytes.to_vec()));
+        })));
+        usb(&[id]);
+        usb(&[]);
+        route.replace(None);
+        usb(&[99]);
+    }
+    assert_eq!(*received.lock().unwrap(), [(1, vec![1]), (1, vec![]), (2, vec![2]), (2, vec![])]);
 }

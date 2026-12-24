@@ -40,6 +40,10 @@ type Command = { label: string; icon: StudioIconName; run: () => void; disabled?
 import {actionIds, studioKeyId, windowKey, type StudioKeys} from '../studio-keys';
 import {shortcutLabel} from '../shortcuts';
 type Props = {
+  shortcutsEnabled?: boolean;
+  mappingPaused?: boolean;
+  padHeld?: boolean;
+  onTogglePause?: () => void;
   studioKeys: StudioKeys;
   stopFunction: number;
   support: { isOpen: boolean; show: () => void; close: () => void };
@@ -157,7 +161,7 @@ export function StudioShell(props: Props) {
   const closeMore=useDialogMotion(more,moreOpen,()=>more.current?.close());
   const launch=(action:()=>void)=>{more.current?.close();action();};
   const toggleLabel=t(layout.dock?'展开侧栏':'收起侧栏');
-  const canToggle=!actionIds.some(id=>studioKeyId(props.studioKeys[id])===studioKeyId({key:'B',ctrl:true,alt:false,shift:false}));
+  const canToggle=props.shortcutsEnabled&&!actionIds.some(id=>studioKeyId(props.studioKeys[id])===studioKeyId({key:'B',ctrl:true,alt:false,shift:false}));
   const [hint,setHint]=useState<{text:string;y:number}|null>(null);
   function showHint(target:EventTarget){
     const button=(target as Element).closest('button');
@@ -218,7 +222,7 @@ export function StudioShell(props: Props) {
   };
   useEffect(() => {
     const keyDown = (event: KeyboardEvent) => {
-      if (latest.current.capturing || event.defaultPrevented || event.repeat || document.querySelector('dialog[open]')) return;
+      if (!latest.current.shortcutsEnabled || latest.current.capturing || event.defaultPrevented || event.repeat || document.querySelector('dialog[open]')) return;
       const key = windowKey(event).shortcut;
       if (!key) return;
       const action = actionIds.find(id => studioKeyId(latest.current.studioKeys[id]) === studioKeyId(key));
@@ -298,13 +302,13 @@ export function StudioShell(props: Props) {
   const runCommand = (command: Command) => { if (command.disabled) return; palette.current?.close(); command.run(); };
   const heading = pages[props.page];
   const light = theme === 'light';
-  const outputLabel = props.faulted ? '映射异常' : props.preparing ? '正在准备输出' : props.waiting ? '等待手柄连接' : props.outputOn ? '映射运行中'
+  const outputLabel = props.faulted ? '映射异常' : props.preparing ? '正在准备输出' : props.mappingPaused ? '已暂停 · 虚拟手柄在线' : props.padHeld ? '等待重连 · 虚拟手柄在线' : props.waiting ? '等待手柄连接' : props.outputOn ? '映射运行中'
     : props.calibrating || props.capturing ? '输出已暂停' : '映射已停止';
   const stopAction = props.outputOn || props.waiting;
   const running = props.outputOn && props.activeProfileId !== props.profileId
     ? props.profiles.find(item => item.id === props.activeProfileId) : undefined;
   const runningPath = running && [gameOf(props.games, running.id)?.name ?? t('桌面'), running.name].join(' / ');
-  const actionLabel = props.preparing ? '取消启动' : props.waiting ? '取消等待' : stopAction ? '停止映射' : props.faulted ? '重试映射' : '启动映射';
+  const actionLabel = props.preparing ? '取消启动' : props.waiting && !props.padHeld && !props.mappingPaused ? '取消等待' : stopAction ? '停止映射' : props.faulted ? '重试映射' : '启动映射';
   const calibration = props.stationaryCalibration;
   const calibrationHint = props.calibrating ? props.status
     : calibration.ready ? '把手柄平放在桌上别动，2 秒后开始校准，约 5 秒完成。'
@@ -426,6 +430,15 @@ export function StudioShell(props: Props) {
               <span>{props.calibrating ? '正在校准…' : '静止校准'}</span>
             </button>
             <div className={styles.outputControls}>
+              {props.onTogglePause && <button type="button" className={styles.gamepadMode}
+                disabled={outputBlocked || props.outputDisabled} onClick={props.onTogglePause}
+                aria-label={t(props.mappingPaused?'恢复映射':'暂停映射')}
+                title={t(props.mappingPaused?'恢复映射，等待原手柄连接':'暂停映射，虚拟手柄回中并保持连接，隐藏设置继续生效')}>
+                {props.mappingPaused ? <StudioIcon name="play" size={17}/> :
+                  <svg width="17" height="17" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <rect x="3" y="2" width="3.5" height="12" rx="1"/><rect x="9.5" y="2" width="3.5" height="12" rx="1"/>
+                  </svg>}
+              </button>}
               <button type="button" data-running={stopAction} className={styles.mappingAction + ' ' + (stopAction ? 'danger-btn' : 'primary-btn')}
                 disabled={outputBlocked || props.outputDisabled} onClick={stopAction ? props.onStopMapping : props.onStartMapping}>
                 <StudioIcon name={stopAction ? 'stop' : 'play'} size={16}/>{actionLabel}

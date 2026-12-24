@@ -73,7 +73,7 @@ fn peaks(s: &Status) -> [u64; 4] {
 
 fn summary(s: &Status) -> Value {
     let t = &s.stats;
-    json!({"state":s.state,"revision":s.revision,"emitting":s.emitting,"reconnects":s.reconnects,
+    json!({"state":s.state,"revision":s.revision,"emitting":s.emitting,"mapping_paused":s.mapping_paused,"reconnects":s.reconnects,
         "target":s.output_gamepad.as_ref().map(|p|p.target),
         "performance":t.performance_window,"process_p99_us":t.process_p99_us,
         "queue_p99_us":t.queue_p99_us,"gyro_gap_max_us":t.gyro_host_gap_max_us,
@@ -122,6 +122,7 @@ impl History {
             .any(|(a, b)| [20000, 50000, 100000].iter().any(|&t| a < t && b >= t));
         if spike
             || prev.emitting != s.emitting
+            || prev.mapping_paused != s.mapping_paused
             || prev.state != s.state
             || prev.revision != s.revision
             || prev.reconnects != s.reconnects

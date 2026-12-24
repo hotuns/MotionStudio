@@ -36,6 +36,7 @@ pub enum RetiredGamepadBackend { Vigem, HidMaestro, UsbIp }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    pub shortcuts_enabled: bool,
     pub ui_bindings: crate::navigation::UiBindings,
     pub version: u32,
     pub onboarding_pending: bool,
@@ -101,6 +102,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: 1,
+            shortcuts_enabled: false,
             ui_bindings: Default::default(),
             onboarding_pending: false,
             language_selection_pending: false,

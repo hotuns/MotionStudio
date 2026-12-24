@@ -808,6 +808,14 @@ async fn engine_action(state: State<'_, AppState>, action: String) -> Result<(),
         let _lock = state.operations.lock().map_err(text)?;
         match action.as_str() {
             "stop" => state.client.request(Command::Stop),
+            "pause_mapping" | "resume_mapping" => {
+                if state.curve_scan.active() || state.game_calibration.is_open() {
+                    return Err("Studio busy".into());
+                }
+                state.client.request(if action == "pause_mapping" {
+                    Command::PauseMapping
+                } else { Command::ResumeMapping })
+            }
             "recover_dualsense" => {
                 if state.curve_scan.active() || state.game_calibration.is_open() {
                     return Err("Studio busy".into());

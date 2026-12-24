@@ -167,6 +167,7 @@ struct Shared {
 enum Control {
     ObservePad(Option<motion_core::output::PadObserver>),
     Configure(IoRates, bool, PollDriver),
+    Park,
     Reset,
     DiscardMotion,
 }
@@ -225,7 +226,7 @@ impl Writer {
 
     fn command(&mut self, control: Control) -> Result<()> {
         self.check()?;
-        let new_epoch = matches!(control, Control::Configure(..) | Control::Reset);
+        let new_epoch = matches!(control, Control::Configure(..) | Control::Reset | Control::Park);
         let (tx, rx) = mpsc::sync_channel(1);
         self.commands
             .send((control, tx))
@@ -344,6 +345,16 @@ impl Output {
             Self::Live(w) => w.check(),
         }
     }
+    pub fn park(&mut self) -> Result<()> {
+        match self {
+            Self::Local(d) => d.reset(),
+            Self::Live(w) => {
+                w.pending.items.clear();
+                w.command(Control::Park)
+            }
+        }
+    }
+
     pub fn reset(&mut self) -> Result<()> {
         match self {
             Self::Local(d) => d.reset(),
@@ -493,6 +504,7 @@ fn run(
     rx: &mpsc::Receiver<Request>,
 ) -> Result<()> {
     let mut driver = None;
+    let mut parked = false;
     let mut clock = IoClock::new(Instant::now());
     let mut poll = Duration::from_millis(2);
     let mut engine_wait = EngineWait::default();
@@ -505,7 +517,7 @@ fn run(
     let mut last_publish = None;
     while !shared.stopping.load(Ordering::Acquire) {
         let command = if driver.is_none() {
-            rx.recv_timeout(Duration::from_millis(10)).ok()
+            rx.recv_timeout(Duration::from_millis(if parked { 4 } else { 10 })).ok()
         } else {
             rx.try_recv().ok()
         };
@@ -517,6 +529,10 @@ fn run(
                 }
                 Control::Configure(rates, display, capture) => {
                     drop(driver.take());
+                    if parked {
+                        *shared.feedback.lock().unwrap() = output.feedback();
+                    }
+                    parked = false;
                     clock.drive_input(rates, display);
                     poll = Duration::from_nanos(1_000_000_000 / u64::from(rates.polling_hz));
                     engine_wait = EngineWait::default();
@@ -524,7 +540,11 @@ fn run(
                     driver = Some(Driven(capture));
                     Ok(())
                 }
-                Control::Reset => {
+                Control::Park | Control::Reset => {
+                    if matches!(command, Control::Park) {
+                        drop(driver.take());
+                        parked = true;
+                    }
                     *shared.bus.lock().unwrap() = Bus::default();
                     last_publish = None;
                     // A stalled writer is already confirmed neutral and cannot
@@ -553,6 +573,17 @@ fn run(
                 }
             };
             let _ = reply.send(result);
+            continue;
+        }
+        if parked {
+            // Keep the virtual device serviced independently of SDL. Drain
+            // feedback here so effects can't pile up for the next source.
+            output.flush_output()?;
+            let _ = output.feedback();
+            if last_snapshot.elapsed() >= Duration::from_millis(100) {
+                *shared.snapshot.lock().unwrap() = Arc::new(Snapshot::take(output));
+                last_snapshot = Instant::now();
+            }
             continue;
         }
         let Some(driver) = &driver else { continue };

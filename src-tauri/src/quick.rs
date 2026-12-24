@@ -32,11 +32,16 @@ pub fn close_all(app: &AppHandle) {
     close(app, MAP);
     close(app, TUNE);
 }
+fn panels_enabled(state: &AppState) -> Result<bool, String> {
+    let settings = state.settings.lock().map_err(text)?;
+    Ok(settings.shortcuts_enabled && settings.quick_panels)
+}
+
 fn toggle(app: &AppHandle, label: &str) -> Result<(), String> {
     // A key edge sampled just before disable must not reopen a window after it.
     let state = app.state::<AppState>();
     let _operation = state.operations.lock().map_err(text)?;
-    if !state.overlay_plugin.active() || !state.settings.lock().map_err(text)?.quick_panels {
+    if !state.overlay_plugin.active() || !panels_enabled(&state)? {
         return Ok(());
     }
     let visible = app.get_webview_window(label).is_some();
@@ -149,7 +154,7 @@ pub async fn quick_save(
     background(move || {
         use tauri::Emitter;
         let _guard = state.operations.lock().map_err(text)?;
-        if !state.overlay_plugin.active() || !state.settings.lock().map_err(text)?.quick_panels {
+        if !state.overlay_plugin.active() || !panels_enabled(&state)? {
             return Err("Overlay plugin unavailable".into());
         }
         if app.state::<Editing>().blocked() {

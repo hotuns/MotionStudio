@@ -11,7 +11,7 @@ use std::{
 // v56 carries the physical speaker level on the first native feedback frame.
 // v57 adds an exclusive capture mode and single, timed raw stick samples.
 // v58 prevents older engines from silently ignoring compensated travel in a scan.
-pub const PROTOCOL_VERSION: u32 = 58;
+pub const PROTOCOL_VERSION: u32 = 59;
 pub const MAX_MESSAGE: usize = 512 * 1024;
 
 pub fn default_speaker_volume() -> u8 { 25 }
@@ -93,6 +93,8 @@ pub enum Command {
         profile_file: PathBuf,
     },
     Stop,
+    PauseMapping,
+    ResumeMapping,
     RecoverVisibility,
     RecoverDualSense,
     PrepareMaintenance,
@@ -475,6 +477,8 @@ pub struct Status {
     pub device: Option<Device>,
     pub emitting: bool,
     #[serde(default)]
+    pub mapping_paused: bool,
+    #[serde(default)]
     pub binding_capture: bool,
     #[serde(default)]
     pub active_layers: Vec<String>,
@@ -558,6 +562,7 @@ impl Default for Status {
             profile_name: None,
             device: None,
             emitting: false,
+            mapping_paused: false,
             binding_capture: false,
             active_layers: vec![],
             mapping: vec![],

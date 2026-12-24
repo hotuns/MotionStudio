@@ -11,7 +11,7 @@ Motion Studio succeeds [JSM Studio](https://github.com/hotuns/JSM_Studio). It ru
 1. **Install Motion Studio.** Download the file ending in `-x64-setup.exe` from [GitHub Releases](https://github.com/hotuns/MotionStudio/releases/latest). The installer is recommended for everyday use. Each release also includes a portable ZIP and SHA-256 checksums.
 2. **Connect your controller** over USB, a wireless receiver, or Bluetooth. Choose English on first launch. Check the buttons, sticks, and motion sensors in **Devices and input**. You can observe input without installing output drivers.
 3. **Choose a profile.** For a first try, select **Controller and gyro**. Hold the left trigger to aim with the gyro through the virtual right stick.
-4. **Select Start mapping before launching the game.** If a component is missing, follow the installation prompt and start mapping again. Press **F12** to stop mapping and release outputs. You can change this shortcut in **System settings**.
+4. **Select Start mapping before launching the game.** If a component is missing, follow the installation prompt and start mapping again. Use **Pause mapping** to keep the virtual controller connected during a break. **Stop mapping** releases the device. Shortcuts are off by default. To use **F12**, enable shortcuts and assign it to Stop mapping in **System settings**.
 
 If the game responds twice to each button press, it may be reading both the physical and virtual controllers. Check **System settings → Component management** for HidHide, then restart the game with mapping already active. Minimizing Motion Studio to the tray keeps mapping running.
 

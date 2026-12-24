@@ -94,7 +94,7 @@ dialog.more {
 .layerSlot:empty { display:none; }
 .liveLayers { max-width:28%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--telemetry-green); }
 .profileSelect { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--text-mid); }
-.outputControls { display: flex; align-items: center; }
+.outputControls { display: flex; align-items: center; gap: 4px; }
 .outputStatus { display: inline-flex; align-items: center; gap: 6px; color: var(--text-mid); white-space: nowrap; }
 .outputStatus[data-running='true'] { color: var(--toast-success-text); }
 .outputStatus[data-faulted='true'] { color: var(--danger-text); font-weight: 700; }

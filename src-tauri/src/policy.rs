@@ -59,7 +59,7 @@ pub fn start(state: AppState, app: tauri::AppHandle) {
         while !state.client.stopping.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(50));
             let snapshot = state.client.snapshot.lock().unwrap().clone();
-            let (ui, stop_on_disconnect) = {
+            let (ui, stop_on_disconnect, quick_panels) = {
                 let settings = state.settings.lock().unwrap();
                 if settings.notifications.battery && snapshot.engine_ready && !matches!(snapshot.status.state.as_str(), "faulted" | "waiting") {
                     if let Some(value) = battery.update(&snapshot.status, settings.battery_threshold) {
@@ -69,7 +69,14 @@ pub fn start(state: AppState, app: tauri::AppHandle) {
                         let _ = state.overlay.show(&settings, &format!("{title} · {value}%"));
                     }
                 }
-                (settings.ui_bindings.clone(), settings.stop_on_disconnect)
+                let mut bindings = settings.ui_bindings.clone();
+                if !settings.shortcuts_enabled {
+                    bindings.start_function = 0;
+                    bindings.stop_function = 0;
+                    bindings.start_pad = None;
+                    bindings.stop_pad = None;
+                }
+                (bindings, settings.stop_on_disconnect, settings.shortcuts_enabled && settings.quick_panels)
             };
             let disconnect = (snapshot.restart_count, stop_on_disconnect);
             if snapshot.engine_ready && applied_disconnect != Some(disconnect) {
@@ -96,8 +103,8 @@ pub fn start(state: AppState, app: tauri::AppHandle) {
                 let _ = app.emit_to("main", "studio-tray", "studio-stop");
             }
             let keyboard_edge = previous_start.replace((start,pressed)) == Some((start,false)) && pressed;
-            if (keyboard_edge || (pad_edge && status.mapping_shortcut_start && ui.start_pad.is_some()
-                && matches!(status.state.as_str(), "idle" | "observing")))
+            if matches!(status.state.as_str(), "idle" | "observing")
+                && (keyboard_edge || (pad_edge && status.mapping_shortcut_start && ui.start_pad.is_some()))
                 && snapshot.engine_ready && !snapshot.status.emitting && !snapshot.status.binding_capture
                 && ![0x10,0x11,0x12,0x5b,0x5c].into_iter().any(down) && !stop_down
                 && !state.shortcut_capture_until.lock().unwrap().is_some_and(|until| Instant::now() < until)
@@ -132,7 +139,7 @@ pub fn start(state: AppState, app: tauri::AppHandle) {
                 continue;
             }
             let profile_id = snapshot.status.profile_id.as_deref();
-            let (scope, settings) = state.settings.lock().unwrap().switching_for(profile_id);
+            let (scope, settings) = state.settings.lock().unwrap().active_switching_for(profile_id);
             let rules = &settings.shortcut_rules;
             if last_scope != scope {
                 pending_edge = None;
@@ -161,7 +168,7 @@ pub fn start(state: AppState, app: tauri::AppHandle) {
             if snapshot.engine_ready && snapshot.status.pad_shortcuts != desired_pad {
                 if let Ok(_operation) = state.operations.try_lock() {
                     let latest = state.client.snapshot.lock().unwrap().status.profile_id.clone();
-                    let (owner, policy) = state.settings.lock().unwrap().switching_for(latest.as_deref());
+                    let (owner, policy) = state.settings.lock().unwrap().active_switching_for(latest.as_deref());
                     let rules_current = owner == scope && policy.shortcut_rules == *rules;
                     if rules_current {
                         if let Err(error) = state.client.request(Command::SetPadShortcuts {
@@ -189,7 +196,7 @@ pub fn start(state: AppState, app: tauri::AppHandle) {
                 .is_some_and(|until| Instant::now() < until);
             let panel_enabled = running && !capture && snapshot.engine_ready
                 && snapshot.status.emitting && state.overlay_plugin.active()
-                && state.settings.lock().unwrap().quick_panels;
+                && quick_panels;
             if let Err(e) = panels.poll(&app, panel_enabled, |vk| !stop_down && down(vk)) {
                 state.client.log(e)
             }
@@ -223,11 +230,15 @@ pub fn start(state: AppState, app: tauri::AppHandle) {
                 .into_iter()
                 .map(|index| pad_rule_indices[index])
                 .collect();
-            let modifiers = Modifiers {
-                ctrl: down(0x11),
-                alt: down(0x12),
-                shift: down(0x10),
-                windows: down(0x5b) || down(0x5c),
+            let modifiers = if rules.is_empty() {
+                Modifiers::default()
+            } else {
+                Modifiers {
+                    ctrl: down(0x11),
+                    alt: down(0x12),
+                    shift: down(0x10),
+                    windows: down(0x5b) || down(0x5c),
+                }
             };
             for (index, (rule, edges)) in rules.iter().zip(&mut shortcut_edges).enumerate() {
                 let ShortcutTrigger::Keyboard { key } = &rule.trigger else {
@@ -301,7 +312,7 @@ pub fn start(state: AppState, app: tauri::AppHandle) {
                 continue;
             };
             let latest_status = state.client.snapshot.lock().unwrap().status.clone();
-            let (current_scope, current_settings) = state.settings.lock().unwrap().switching_for(latest_status.profile_id.as_deref());
+            let (current_scope, current_settings) = state.settings.lock().unwrap().active_switching_for(latest_status.profile_id.as_deref());
             if current_scope != scope || latest_status.profile_id != snapshot.status.profile_id {
                 pending_edge = None;
                 pending_shortcuts.clear();
@@ -388,7 +399,7 @@ pub fn start(state: AppState, app: tauri::AppHandle) {
                 };
                 match result {
                     Ok(()) => {
-                        if state.settings.lock().unwrap().switching_for(Some(&target)).0 != scope {
+                        if state.settings.lock().unwrap().active_switching_for(Some(&target)).0 != scope {
                             history.clear();
                         }
                         *state.history.lock().unwrap() = history;

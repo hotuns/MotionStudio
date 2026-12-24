@@ -124,12 +124,20 @@ impl Settings {
         (None, self.global_switching())
     }
 
+    pub fn active_switching_for(&self, profile: Option<&str>) -> (Option<String>, SwitchPolicy) {
+        let (scope, mut policy) = self.switching_for(profile);
+        if !self.shortcuts_enabled {
+            policy.shortcut_rules.clear();
+        }
+        (scope, policy)
+    }
+
     pub fn switching_history_changed(&self, next: &Settings, profile: Option<&str>) -> bool {
         let (scope, before) = self.switching_for(profile);
         let (next_scope, after) = next.switching_for(profile);
         // Changing only the debounce clock re-establishes the cursor baseline.
         // It does not change where an outstanding return should go.
-        scope != next_scope
+        self.shortcuts_enabled != next.shortcuts_enabled || scope != next_scope
             || before.cursor_enabled != after.cursor_enabled
             || before.cursor_shown != after.cursor_shown
             || before.cursor_hidden != after.cursor_hidden

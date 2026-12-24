@@ -64,9 +64,9 @@
     "notes": "支持八爪鱼 4、5 自适应扳机和八爪鱼 6 Pro 四音圈反馈。"
   },
   "overlay": {
-    "version": "1.0.4",
+    "version": "1.0.5",
     "api": 1,
-    "minHost": "0.20.7",
+    "minHost": "0.38.0",
     "maxHost": "1.0.0",
     "entry": "src/studio/OverlayPlugin.tsx",
     "global": "MSOverlay",

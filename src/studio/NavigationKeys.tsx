@@ -6,7 +6,7 @@ import {controllerInputLabel} from './controller-layout';
 import {buttonNames,type UiBindings} from '../types';
 import {t} from '../i18n';
 
-export const defaultUiBindings:UiBindings = {buttons:[0,1,2,3,4,6,9,10,11,12,13,14],swap_sticks:false,gesture:[4,6],start_function:0,stop_function:12};
+export const defaultUiBindings:UiBindings = {buttons:[0,1,2,3,4,6,9,10,11,12,13,14],swap_sticks:false,gesture:[4,6],start_function:0,stop_function:0};
 
 type KeyRowProps = ComponentPropsWithoutRef<'button'> & {label:string};
 export function ShortcutRow({label,children,...button}:KeyRowProps) {
@@ -58,7 +58,7 @@ export function MappingShortcuts({value,onChange,disabled}:{value:UiBindings;onC
       choose:index=>onChange({...value,start_function:index})})}
     {row({label:'停止映射并释放输出',value:value.stop_function,options:[t('未绑定'),...functionKeys],
       choose:index=>onChange({...value,stop_function:index})})}
-    <p>停止键默认是 F12。设为「未绑定」后，可用窗口或托盘菜单停止映射。</p>
+    <p>停止键默认未绑定。可选 F12，也可随时用窗口或托盘菜单停止映射。</p>
     {choice&&<OptionDialog title={t(choice.label)} value={String(choice.value)} onClose={close}
       groups={[{options:choice.options.map((label,i)=>({label,value:String(i),localize:false}))}]}
       onChoose={index=>{if(!disabled)choice.choose(Number(index));close();}}/>}

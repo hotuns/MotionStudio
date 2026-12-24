@@ -1138,3 +1138,17 @@ and gates reuse on removal of the matching row and composite device.
 Do not use sweep_stale to recover a single device. The physical WASAPI
 worker retries on the same container only. The desktop diagnostic ring never
 feeds the input FIFO or changes sensor timestamps.
+
+## Virtual controller lifetime across physical reconnects
+
+FlexInput pin c69f53ad3bca4ed34ef5f2d63509addaa7c767be.
+Studio keeps the instance from crates/virtual/src/composite_device.rs
+(attach_existing, flush_idle, reset_outputs) alive while the original
+input is missing or paused. crates/usbip/src/audio.rs provides PcmSink
+and crates/usbip/src/lib.rs owns the USB device and PCM callback.
+The callback lifetime spans physical controller sessions. Studio swaps
+its physical consumer under a short lock and drops audio in the gap.
+The host output worker releases mapped controls, removes the old poll
+driver, drains feedback and uses the existing idle reports. It binds a
+new poll driver and feedback baseline only after input setup. Full stop
+still uses the existing attachment cleanup. No vendor changes.

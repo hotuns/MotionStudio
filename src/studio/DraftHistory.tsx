@@ -8,7 +8,8 @@ import s from './Lab.module.css';
 
 // Draft updates are immutable. Keep references rather than copying the full
 // layer tree on every range input. A pointer gesture is one undo operation.
-export function DraftHistory({entry,saved,blocked,edit}:{
+export function DraftHistory({entry,saved,blocked,edit,shortcutsEnabled}:{
+  shortcutsEnabled:boolean;
   entry:Entry;saved?:Entry;blocked:boolean;edit:(entry:Entry)=>void;
 }){
   const [open,setOpen]=useState(false);
@@ -52,6 +53,7 @@ export function DraftHistory({entry,saved,blocked,edit}:{
     };
   },[]);
   useEffect(()=>{
+    if (!shortcutsEnabled) return;
     function key(e:KeyboardEvent){
       if(e.defaultPrevented||blocked||e.altKey||!e.ctrlKey||document.querySelector('dialog[open]')||
         (e.target instanceof HTMLElement&&e.target.closest('textarea,input:not([type=range]),[contenteditable=true]')))return;
@@ -60,10 +62,10 @@ export function DraftHistory({entry,saved,blocked,edit}:{
     }
     window.addEventListener('keydown',key);
     return ()=>window.removeEventListener('keydown',key);
-  },[blocked]);
+  },[blocked,shortcutsEnabled]);
   return <div className={s.undo}>
-    <button className="ghost-btn" disabled={blocked||!counts[0]} title={t('撤销上一步')+' · Ctrl+Z'} aria-label={t('撤销上一步')} onClick={()=>move(false)}>↶</button>
-    <button className="ghost-btn" disabled={blocked||!counts[1]} title={t('重做')+' · Ctrl+Y'} aria-label={t('重做')} onClick={()=>move(true)}>↷</button>
+    <button className="ghost-btn" disabled={blocked||!counts[0]} title={t('撤销上一步')+(shortcutsEnabled?' · Ctrl+Z':'')} aria-label={t('撤销上一步')} onClick={()=>move(false)}>↶</button>
+    <button className="ghost-btn" disabled={blocked||!counts[1]} title={t('重做')+(shortcutsEnabled?' · Ctrl+Y':'')} aria-label={t('重做')} onClick={()=>move(true)}>↷</button>
     <button className="ghost-btn" disabled={blocked} title={t('配置历史')} aria-label={t('配置历史')} onClick={()=>setOpen(true)}>
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/>
