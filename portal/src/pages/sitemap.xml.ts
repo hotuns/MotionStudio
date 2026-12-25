@@ -3,6 +3,7 @@ export function GET({ site }) {
   const paths = [
     '',
     'docs/',
+    'docs/touchpad/',
     'download/',
     'controllers/',
     'changelog/',

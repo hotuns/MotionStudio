@@ -1,0 +1,81 @@
+---
+import Layout from '../../Layout.astro';
+import Fingerprint from '@lucide/astro/icons/fingerprint-pattern';
+import Mouse from '@lucide/astro/icons/mouse';
+---
+
+<Layout title="触摸板分区使用说明" desc="把手柄触控板分成左右两区，左侧轻触开启体感，右侧滑动控制鼠标。">
+  <article class="wrap page">
+    <div class="head">
+      <div class="eyebrow"><a href="/docs/">使用文档</a> · Motion Studio v0.38.2</div>
+      <h1>触摸板分区</h1>
+      <p>想用左手拇指控制体感，右手拇指移动鼠标？从默认的左右两区开始。</p>
+    </div>
+    <figure class="box">
+      <div class="pad" id="pad">
+        <div><Fingerprint size={32} /><strong>触摸区 1</strong>触摸</div>
+        <div><Mouse size={32} /><strong>触摸区 2</strong>鼠标</div>
+        <input id="divider" type="range" aria-label="左区宽度百分比" min="25" max="75" value="50" />
+      </div>
+      <figcaption>拖动分隔线试试 <output for="divider">50% / 50%</output></figcaption>
+      <small>仅作示意，不会修改游戏配置。</small>
+    </figure>
+    <h2>左侧开启体感，右侧移动鼠标</h2>
+    <ol>
+      <li>切换到<strong>专业模式</strong>，打开「配置编辑 → 触控」，开启「自定义触摸分区」。</li>
+      <li>首次开启时默认左右分区。确认左区选「触摸」，右区选「鼠标」。拖动分隔线，让左手拇指自然落在左区。</li>
+      <li>进入「体感 → 体感行为」，选择「按住开启」。在开启按键里手动选择<strong>触摸区 1</strong>。注意「触摸接触 1」指的是接触输入，不能用来指定左区。</li>
+      <li>保存并应用配置。手指轻放在左区，体感就会开启，抬起即关闭。在右区滑动即可移动鼠标。</li>
+    </ol>
+    <p>手指越过分隔线时，仍沿用落指时的模式。要切换区域，先抬手再落指。</p>
+    <h2>给每个区域选模式</h2>
+    <p>可选左右两区、上下两区、三列、四格或六格。区域从左到右、从上到下编号。点选区域后，分别设置工作模式。</p>
+    <dl>
+      <dt>触摸</dt><dd>手指接触就触发，抬起释放。点「绑定动作」分配按键，也可以在体感或配置层中选择对应的触摸区。</dd>
+      <dt>按下</dt><dd>手指放在区内，还要压下触摸板的物理开关才会触发。点「绑定动作」设置输出。</dd>
+      <dt>鼠标</dt><dd>单指移动，轻点左键，按住拖动。双指滚动，双指轻点右键。多个鼠标区共用速度设置。</dd>
+      <dt>滑动</dt><dd>在按键映射的「触摸板」分类里，手动绑定上、下、左、右滑。滑过整块板对应方向约 18% 的距离便会触发，抬起才释放。各滑动区共用四向绑定。</dd>
+      <dt>关闭</dt><dd>忽略从这个区域开始的输入，适合留出防误触的位置。</dd>
+    </dl>
+    <h2>分区没反应怎么办？</h2>
+    <ul>
+      <li>在「触控 → 实时触摸预览」滑动手指。看不到触点时，先检查当前连接方式是否支持上报触摸坐标。</li>
+      <li>确认修改已应用。使用虚拟 DualSense 时，检查「DualSense 控制中心 → 触控设置」。完整双指透传开启期间，分区会暂停。</li>
+      <li>想恢复原来的整板绑定，关闭「自定义触摸分区」并应用即可。</li>
+    </ul>
+    <a class="link" href="/docs/gyro/">继续阅读体感瞄准教程 →</a>
+  </article>
+</Layout>
+<script>
+  const slider = document.querySelector<HTMLInputElement>('#divider')!;
+  function renderSplit() {
+    const left = slider.valueAsNumber;
+    document.getElementById('pad')!.style.setProperty('--left', left + '%');
+    document.querySelector<HTMLOutputElement>('output[for="divider"]')!.value = left + '% / ' + (100 - left) + '%';
+  }
+  slider.addEventListener('input', renderSplit);
+  renderSplit();
+</script>
+<style>
+  article { max-width: 810px; line-height: 1.85; }
+  h2 { margin: 36px 0 12px; font-size: 23px; line-height: 1.4; }
+  ol, ul { padding-left: 1.5em; }
+  li { margin-bottom: 10px; }
+  li::marker, .link { color: var(--accent); font-weight: 700; }
+  dl { display: grid; grid-template-columns: 4em 1fr; }
+  dt, dd { border-top: 1px solid var(--line); padding: 14px 0; margin: 0; }
+  dt { font-weight: 700; }
+  figure { margin: 0; padding: clamp(12px, 4vw, 32px); text-align: center; }
+  .pad { display: grid; grid-template-columns: var(--left, 50%) 1fr; position: relative; border-radius: 20px; border: 1px solid var(--line); }
+  .pad div { display: grid; justify-items: center; gap: 4px; background: #18bb931f; padding: 30px 0; border-radius: 20px 0 0 20px; font-size: clamp(12px, 3vw, 16px); }
+  .pad div + div { background: #568af821; border-radius: 0 20px 20px 0; }
+  .pad svg { color: var(--accent); margin-bottom: 8px; }
+  .pad div + div svg { color: #568af8; }
+  input { position: absolute; top: 0; height: 100%; width: calc(50% + 22px); left: calc(25% - 11px); margin: 0; appearance: none; background: transparent; cursor: ew-resize; }
+  input::-webkit-slider-thumb { appearance: none; width: 22px; height: 56px; background: var(--panel); border: 2px solid var(--accent); border-radius: 12px; }
+  input::-moz-range-thumb { box-sizing: border-box; width: 22px; height: 56px; background: var(--panel); border: 2px solid var(--accent); border-radius: 12px; }
+  .pad::after { content: ''; position: absolute; pointer-events: none; inset: 0 auto 0 var(--left, 50%); width: 2px; transform: translateX(-1px); background: var(--accent); }
+  figcaption { margin-top: 16px; }
+  output { margin-left: 8px; font-variant-numeric: tabular-nums; font-weight: 700; }
+  small { color: var(--sub); }
+</style>
