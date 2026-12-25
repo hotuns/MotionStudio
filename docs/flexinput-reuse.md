@@ -1152,3 +1152,15 @@ The host output worker releases mapped controls, removes the old poll
 driver, drains feedback and uses the existing idle reports. It binds a
 new poll driver and feedback baseline only after input setup. Full stop
 still uses the existing attachment cleanup. No vendor changes.
+
+## Custom touch regions
+
+At FlexInput c69f53ad3bca4ed34ef5f2d63509addaa7c767be, the host uses
+crates/core/src/touchzones.rs (zone_count and locate_unit) for the grid.
+crates/engine/src/eval/modules/touch_zones.rs supplies the four existing
+swipe signals and crates/engine/src/eval/trackpad.rs handles pointer,
+tap, drag and scrolling. Studio stores row and column edges in the profile,
+latches each contact to its initial cell until release, and filters input
+to these existing evaluators. Touch and physical press cells use the
+existing action and gyro graphs through six numbered digital inputs.
+No changes to vendor sources, SDL event ordering or sensor timestamps.

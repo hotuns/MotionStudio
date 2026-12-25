@@ -6,7 +6,7 @@ import {isSensorOutput, sensorOutputLabel} from '../sensor-passthrough';
 import {isAnalogGamepadBinding} from '../mapping-triggers';
 import {t} from '../i18n';
 import {
-  buttonNames,
+  buttonNames, labels, zoneInputs,
   chordParts,
   type Device,
   type Profile,
@@ -208,6 +208,12 @@ export function SimpleMappingView({
   const selectedStick = physical && padLayout.sticks.includes(physical) ? physical : null;
   const selectedTrigger = physical && padLayout.triggers.includes(physical) ? physical : null;
   const selectedTouchpad = physical === 'touchpad';
+  const zones = profile.touchpad?.zones;
+  const touchOptions = zones?.enabled && !(profile.virtual_gamepad==='dualsense' && profile.touchpad?.passthrough)
+    ? [...zones.modes.flatMap((mode,i)=> mode==='touch'||mode==='press'
+      ? [[zoneInputs[i],labels[zoneInputs[i]]] as const] : []),
+      ...(zones.modes.includes('swipe')?touchpadSubInputs.slice(3):[])]
+    : touchpadSubInputs;
   const zoneReadings = useStickZones(profile, selectedStick ? status?.axes : undefined);
   const wholeStick = !!selectedStick && selected === selectedStick;
 
@@ -609,7 +615,7 @@ export function SimpleMappingView({
 
             {selectedTouchpad && (
               <div className={cmdStyles.subTabs} role="group" aria-label="触摸板输入">
-                {touchpadSubInputs.map(([input, label]) => {
+                {touchOptions.map(([input, label]) => {
                   const hasCustom = (subInputMap.get(input) ?? []).some(e => !(virtual && isPassthroughEntry(e)));
                   return (
                     <button

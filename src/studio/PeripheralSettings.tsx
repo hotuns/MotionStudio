@@ -1,4 +1,5 @@
 import type {Device,Profile,Status,FeedbackConfig,TouchpadConfig} from '../types';
+import {TouchRegions} from './TouchRegions';
 import {HapticLab} from './HapticLab';
 import {nativeFeedback,selectFeedback,type NativeChannel} from './feedback-device';
 import {Range,Toggle} from './Controls';
@@ -63,9 +64,10 @@ export function FeedbackSettings({center,canProbe,profileId,profile,device,statu
  </div>;
 }
 
-export function TouchpadSettings({profile,device,status,update,center}:Props){
+export function TouchpadSettings({profile,device,status,update,center,onBind}:Props & {onBind?:(input:string)=>void}){
  const config=touchpadConfig(profile);
  const set=<K extends keyof TouchpadConfig>(key:K,value:TouchpadConfig[K])=>update(p=>{p.touchpad={...touchpadConfig(p),[key]:value};});
+ const zones=config.zones?.enabled?config.zones:undefined;
  const native=profile.virtual_gamepad==='dualsense' && !!config.passthrough;
  const output = status?.emitting && status.output_gamepad?.connected ? status.output_preview?.pad : null;
  const points = output?.touches?.flatMap((xy, slot) => {
@@ -82,17 +84,19 @@ export function TouchpadSettings({profile,device,status,update,center}:Props){
    p.touchpad={...current,passthrough:v,enabled:v?false:current.enabled};
   })}/>}
   {native && <p className={styles.hint}>双指触控和触摸板按下会传给虚拟 DualSense，也可以用于体感启停。透传期间暂停触摸板鼠标和滑动手势。</p>}
-  {!native && <><Toggle label="启用触摸板鼠标" value={config.enabled} onChange={v=>set('enabled',v)}/>
-  <p className={styles.hint}>单指移光标、轻点左键，双指滚动、轻点右键，按住触摸板可拖动。双触摸板手柄默认左板滚、右板移，双板同按为中键。</p>
-  {config.enabled&&<><div className={settingStyles.fieldGrid}>
+  {!native && <>
+  <TouchRegions value={config.zones} onChange={v=>set('zones',v)} onBind={onBind} touches={status?.touches}/>
+  {!zones && <><Toggle label="启用触摸板鼠标" value={config.enabled} onChange={v=>set('enabled',v)}/>
+  <p className={styles.hint}>单指移光标、轻点左键，双指滚动、轻点右键，按住触摸板可拖动。双触摸板手柄默认左板滚、右板移，双板同按为中键。</p></>}
+  {(zones?zones.modes.includes('mouse'):config.enabled)&&<><div className={settingStyles.fieldGrid}>
    <Range label="触摸板指针速度" value={config.pointer_speed} min={0.1} max={5} step={0.05} unit="×" onChange={v=>set('pointer_speed',v)}/>
    <Range label="触摸板滚动速度" value={config.scroll_speed} min={0.1} max={5} step={0.05} unit="×" onChange={v=>set('scroll_speed',v)}/>
   </div><Toggle label="自然滚动" value={config.natural_scroll} onChange={v=>set('natural_scroll',v)}/>
-  <p className={styles.hint}>保存后生效。开启时如果手指正好放在板上，抬起再放才会响应，避免误触。动作映射里的触摸板按键照常生效。</p></>}
-  <details><summary>触摸板方向手势</summary>
+  {!zones&&<p className={styles.hint}>保存后生效。开启时如果手指正好放在板上，抬起再放才会响应，避免误触。动作映射里的触摸板按键照常生效。</p>}</>}
+  {(!zones||zones.modes.includes('swipe'))&&<details><summary>触摸板方向手势</summary>
    <p className={styles.hint}>在动作映射里选「触摸板上滑／下滑／左滑／右滑」就能把滑动绑成任意按键，不需要开启触摸板鼠标。</p>
    <p className={styles.hint}>手指划过约 1/5 面板距离就会触发该方向，并一直按住直到松手抬指，适合绑成翻页、切武器等（建议用默认的按住触发）。</p>
-  </details></>}
+  </details>}</>}
   <details><summary>实时触摸预览</summary>
    <p className={styles.hint}>{device?.touchpads?'当前接口已报告触摸板，预览保留原始触点。':'当前接口未报告触摸板。可以先保存设置，连接支持触摸坐标的接口后使用。'}</p>
    <div className={styles.grid}>{Array.from({length:count},(_,pad)=><svg key={pad} viewBox="0 0 320 180" role="img" aria-label={pad===0?'触摸板 1 预览':'触摸板 2 预览'} style={{width:'100%',maxWidth:480,background:'var(--bg-input)',border:'1px solid var(--panel-border)',borderRadius:'var(--section-radius)'}}>

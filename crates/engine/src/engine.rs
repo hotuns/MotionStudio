@@ -677,6 +677,7 @@ fn controls(profile: &Profile, actions: &[Action]) -> (ControlGraph, Vec<PressCo
         .chain(STICK_ZONE_PINS.iter().flatten())
         .chain(crate::profile::TOUCH_PINS)
         .chain(&crate::touchpad::SWIPE_PINS)
+        .chain(&crate::touchpad::zones::PINS)
         .chain(&TRIGGER_STAGE_PINS)
         .map(|p| p.to_string())
         .collect();
@@ -1406,16 +1407,26 @@ impl Engine {
         // control edge and drained input tick, independently of mouse routing.
         let passthrough = self.passes_touch();
         let base = self.base_input.as_mut().unwrap_or(&mut self.input);
-        let swipes = if passthrough {
+        if passthrough || self.touchpad.zoned() {
             for pin in ["btn_touchpad", "touch1_active", "touch2_active"] {
                 self.signals.set_pin(SOURCE, pin, Signal::Bool(false));
                 base.signals.set_pin(SOURCE, pin, Signal::Bool(false));
             }
-            [false; 4]
+            if self.touchpad.split_pad() && self.touchpad.zoned() && !passthrough {
+                self.signals.set_pin(SOURCE, "btn_misc2", Signal::Bool(false));
+                base.signals.set_pin(SOURCE, "btn_misc2", Signal::Bool(false));
+            }
+        }
+        let (swipes, zones) = if passthrough {
+            ([false; 4], [false; 6])
         } else {
-            self.touchpad.swipe_signals((time * 1e9) as u64, !filter)
+            let clicks = ["btn_touchpad", "btn_misc2"].map(|pin| {
+                self.raw_signals.get_pin(SOURCE, pin).is_some_and(|s| s.as_bool())
+            });
+            self.touchpad.controls((time * 1e9) as u64, !filter, clicks)
         };
-        for (pin, down) in crate::touchpad::SWIPE_PINS.into_iter().zip(swipes) {
+        for (pin, down) in crate::touchpad::SWIPE_PINS.into_iter().zip(swipes)
+            .chain(crate::touchpad::zones::PINS.into_iter().zip(zones)) {
             self.signals.set_pin(SOURCE, pin, Signal::Bool(down));
             base.signals.set_pin(SOURCE, pin, Signal::Bool(down));
         }
@@ -2207,7 +2218,7 @@ impl Engine {
     fn advance_touch(&mut self, now_ns: u64, snapshot: bool) {
         // Normal control ticks already composed the pad in eval_controls.
         // Snapshots still have to baseline contacts when the device changes.
-        if !snapshot && (!self.profile.touchpad.enabled || self.passes_touch()) {
+        if !snapshot && ((!self.profile.touchpad.enabled && !self.touchpad.zoned()) || self.passes_touch()) {
             return;
         }
         let now_ns = if now_ns == 0 {

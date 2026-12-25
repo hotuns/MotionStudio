@@ -131,7 +131,7 @@ pub fn input_pin(input: &str) -> Option<&str> {
         .or_else(|| {
             STICK_ZONE_PINS.iter().any(|pins| pins.contains(&input)).then_some(input)
         })
-        .or_else(|| crate::touchpad::SWIPE_PINS.contains(&input).then_some(input))
+        .or_else(|| (crate::touchpad::SWIPE_PINS.contains(&input) || crate::touchpad::zones::PINS.contains(&input)).then_some(input))
         .or(match input {
             "touch1" => Some("touch1_active"),
             "touch2" => Some("touch2_active"),

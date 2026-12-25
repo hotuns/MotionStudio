@@ -1,4 +1,5 @@
 //! Configuration and FIFO wiring for FlexInput's original route_touchpad sink.
+pub mod zones;
 use crate::{
     controller_input::SOURCE,
     engine::{node, GraphRunner},
@@ -13,6 +14,8 @@ use std::collections::BTreeSet;
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TouchpadConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zones: Option<zones::Layout>,
     pub enabled: bool,
     pub passthrough: bool,
     pub pointer_speed: f32,
@@ -22,6 +25,7 @@ pub struct TouchpadConfig {
 impl Default for TouchpadConfig {
     fn default() -> Self {
         Self {
+            zones: None,
             enabled: false,
             passthrough: false,
             pointer_speed: 1.,
@@ -32,6 +36,7 @@ impl Default for TouchpadConfig {
 }
 impl TouchpadConfig {
     pub fn validate(&self) -> Result<()> {
+        if let Some(layout) = &self.zones { layout.validate()?; }
         ensure!(
             [self.pointer_speed, self.scroll_speed]
                 .iter()
@@ -176,6 +181,8 @@ pub(crate) struct TouchOutput {
     pub scroll: [i32; 2],
 }
 pub(crate) struct NativeTouchpad {
+    router: zones::Router,
+    routing: zones::Routing,
     swipes: NativeSwipes,
     config: TouchpadConfig,
     graph: GraphRunner,
@@ -235,6 +242,8 @@ impl NativeTouchpad {
     }
     pub fn new(config: TouchpadConfig) -> Self {
         Self {
+            router: Default::default(),
+            routing: Default::default(),
             swipes: NativeSwipes::new(),
             graph: Self::graph(&config),
             config,
@@ -267,6 +276,8 @@ impl NativeTouchpad {
         fields(&self.contacts, self.split)
     }
     pub fn baseline(&mut self) {
+        self.router = Default::default();
+        self.routing = Default::default();
         self.swipes.reset();
         self.armed = false;
         self.graph.state.clear();
@@ -278,9 +289,17 @@ impl NativeTouchpad {
         self.contacts = Default::default();
         self.baseline();
     }
-    pub fn swipe_signals(&mut self, now_ns: u64, snapshot: bool) -> [bool; 4] {
-        self.swipes
-            .tick(self.fields(), self.split, now_ns, snapshot)
+    pub fn split_pad(&self) -> bool { self.split }
+    pub fn zoned(&self) -> bool {
+        self.config.zones.as_ref().is_some_and(|z| z.enabled)
+    }
+    pub fn controls(&mut self, now_ns: u64, snapshot: bool, clicks: [bool; 2]) -> ([bool; 4], [bool; 6]) {
+        let mut contacts = self.fields();
+        if let Some(layout) = self.config.zones.as_ref().filter(|z| z.enabled) {
+            self.routing = self.router.route(layout, contacts, clicks, self.split, now_ns, snapshot);
+            contacts = self.routing.gestures;
+        }
+        (self.swipes.tick(contacts, self.split, now_ns, snapshot), self.routing.buttons)
     }
     pub fn contact(&mut self, pad: u8, finger: u8, active: bool, x: f32, y: f32) -> bool {
         let Some(slot) = self
@@ -313,6 +332,9 @@ impl NativeTouchpad {
         if snapshot {
             self.baseline();
             self.armed = neutral;
+            if let Some(layout) = self.config.zones.as_ref().filter(|z| z.enabled) {
+                self.router.route(layout, self.fields(), clicks, self.split, now_ns, true);
+            }
             return out;
         }
         if self.last_ns != 0 && (now_ns < self.last_ns || now_ns - self.last_ns > 100_000_000) {
@@ -327,11 +349,18 @@ impl NativeTouchpad {
         if neutral {
             self.armed = true;
         }
-        if !self.config.enabled || !self.armed {
+        let zoned = self.zoned();
+        let mouse = if zoned {
+            self.config.zones.as_ref().is_some_and(|z| z.modes.contains(&zones::Mode::Mouse))
+        } else { self.config.enabled };
+        if !mouse || !self.armed {
             self.held.clear();
             return out;
         }
-        write_contacts(&mut self.signals, fields(&self.contacts, self.split));
+        let (contacts, clicks) = if zoned {
+            (self.routing.mouse, self.routing.clicks)
+        } else { (self.fields(), clicks) };
+        write_contacts(&mut self.signals, contacts);
         self.signals
             .set_pin(SOURCE, "btn_touchpad", Signal::Bool(clicks[0]));
         self.signals

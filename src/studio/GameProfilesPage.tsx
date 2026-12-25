@@ -309,7 +309,7 @@ export function GameProfilesPage(props: Props) {
               <h2>触控设置</h2>
               {props.onDualSense&&<button className="secondary-btn" type="button" onClick={()=>props.onDualSense?.('touch')}>DualSense 控制中心</button>}
             </div>
-            <TouchpadSettings profile={profile} device={device} status={status} update={onUpdate}/>
+            <TouchpadSettings onBind={input=>props.onEdit(null,{input})} profile={profile} device={device} status={status} update={onUpdate}/>
             <div className="studio-actions">
               <button type="button" className="secondary-btn" onClick={()=>{setTouchOnly(true);onTab('gameActions');}}>查看触控绑定</button>
             </div>

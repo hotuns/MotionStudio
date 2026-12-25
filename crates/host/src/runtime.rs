@@ -2801,7 +2801,11 @@ impl Runtime {
         if self.status.pad_shortcuts.is_empty() {
             return;
         }
-        let [touch1, touch2] = self.shortcut_touch_inputs();
+        let zoned = self.engine.as_ref().filter(|engine| {
+            engine.profile.touchpad.zones.as_ref().is_some_and(|z| z.enabled)
+                && !(engine.profile.virtual_gamepad == GamepadTarget::DualSense && engine.profile.touchpad.passthrough)
+        });
+        let [touch1, touch2] = if zoned.is_some() { [None; 2] } else { self.shortcut_touch_inputs() };
         let [lt_soft, lt_full, rt_soft, rt_full] = self
             .engine
             .as_ref()
@@ -2818,8 +2822,16 @@ impl Runtime {
             && !self.engine.as_ref().is_some_and(Engine::is_measuring);
         let axes = self.engine.as_ref().map(Engine::processed_axes).unwrap_or_default();
         let held = |threshold| {
-            pressed_input_names(&self.status.buttons, &axes, threshold)
-                .collect::<smallvec::SmallVec<[&'static str; 32]>>()
+            let mut inputs = pressed_input_names(&self.status.buttons, &axes, threshold)
+                .collect::<smallvec::SmallVec<[&'static str; 32]>>();
+            if let Some(engine) = zoned {
+                let split = self.status.device.as_ref().is_some_and(|d| d.touchpads >= 2);
+                inputs.retain(|pin| *pin != "touchpad" && !(split && *pin == "misc2"));
+                inputs.extend(motion_core::touchpad::zones::PINS.into_iter()
+                    .chain(motion_core::touchpad::SWIPE_PINS)
+                    .filter(|pin| engine.input_value(pin) > threshold));
+            }
+            inputs
         };
         let pressed = held(0.6);
         let retained = held(0.5);

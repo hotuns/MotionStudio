@@ -1,0 +1,19 @@
+.editor { display:grid; gap:10px; max-width:620px; color:var(--text-mid); font-size:12px; }
+.row { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+.row label { display:flex; align-items:center; gap:10px; color:var(--text-strong); font-weight:600; }
+.row select { width:auto; min-width:100px; }
+.pad { position:relative; width:100%; aspect-ratio:2.5; min-height:168px; overflow:hidden; border-radius:12px; background:var(--bg-input); border:1px solid var(--panel-border); }
+.pad button { position:absolute; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; font-size:12px; padding:0; background:transparent; border:0; border-radius:0; color:var(--text-mid); overflow:hidden; cursor:pointer; }
+.pad strong { font-size:17px; }
+.pad button:hover { background:var(--bg-btn-hover); }
+.pad button[aria-pressed=true] { background:color-mix(in srgb,var(--accent) 14%,transparent); color:var(--accent); box-shadow:inset 0 0 0 2px var(--accent); }
+.vertical,.horizontal { position:absolute; touch-action:none; user-select:none; display:grid; place-items:center; }
+.vertical { inset-block:0; width:14px; transform:translateX(-50%); cursor:col-resize; }
+.horizontal { inset-inline:0; height:14px; transform:translateY(-50%); cursor:row-resize; }
+.pad [role=separator]::before,.pad [role=separator]::after { content:""; position:absolute; background:var(--text-mid); border-radius:4px; }
+.vertical::before { height:100%; width:1px; }
+.horizontal::before { width:100%; height:1px; }
+.vertical::after { height:24px; width:5px; top:22%; }
+.horizontal::after { width:24px; height:5px; left:21%; }
+.pad [role=separator]:is(:focus,:hover)::after { background:var(--accent); }
+.pad i { position:absolute; width:16px; height:16px; border-radius:50%; transform:translate(-50%,-50%); background:var(--accent); border:2px solid white; pointer-events:none; }

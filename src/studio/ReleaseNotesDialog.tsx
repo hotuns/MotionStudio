@@ -1,7 +1,7 @@
 import {Dialog} from './Controls';
 import styles from './ReleaseNotesDialog.module.css';
 
-export const RELEASE_NOTES_VERSION = '0.38.1';
+export const RELEASE_NOTES_VERSION = '0.38.2';
 const RELEASE_NOTES_STORAGE_KEY = 'motion-studio-seen-release-notes';
 
 export function hasSeenReleaseNotes(): boolean {
@@ -35,10 +35,10 @@ export function ReleaseNotesDialog({onClose}: {onClose: () => void}) {
     >
       <div className={styles.content}>
         <section className={styles.highlights}>
-          <h3>更新「支持开发」收款码</h3>
+          <h3>触摸板可以分区了</h3>
           <ul>
-            <li>打开「支持开发」时，MS 会联网获取最新的微信和支付宝收款码，完整显示原图。</li>
-            <li>如果图片加载失败，检查网络后点击对应的「重试」即可。</li>
+            <li>在专业模式下打开「配置编辑 → 触控」，开启「自定义触摸分区」。选择布局后，拖动分隔线调整大小，点选区域设置模式。</li>
+            <li>最多可设六个区，分别选择触摸、按下、鼠标、滑动或关闭。例如左侧触摸开启体感，右侧移动鼠标。</li>
           </ul>
         </section>
       </div>

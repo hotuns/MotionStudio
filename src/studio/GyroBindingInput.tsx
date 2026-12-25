@@ -1,7 +1,7 @@
 import {SegmentedControl} from './SegmentedControl';
 import {useContext} from 'react';
 import {t} from '../i18n';
-import {gyroInputs, inputs, swipeInputs} from '../types';
+import {gyroInputs, inputs, swipeInputs, zoneInputs} from '../types';
 import {inputConflict} from './BindingFields';
 import {PadInputList} from './PadInputPicker';
 import {padChoices} from './binding-choices';
@@ -29,7 +29,7 @@ export function GyroBindingInput({field, value, blocked, split, locked, passTouc
   const choices = (except?: number) => {
     const others = parts.filter((_, i) => i !== except);
     const disabled = inputs.filter(input => blockedInputs.includes(input) ||
-      (passTouch && swipeInputs.includes(input)) ||
+      (passTouch && (swipeInputs.includes(input)||zoneInputs.includes(input))) ||
       others.some(other => all ? inputConflict(input, other) : input === other));
     return padChoices(inputs, disabled, split, undefined, actions);
   };

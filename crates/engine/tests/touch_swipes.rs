@@ -222,3 +222,35 @@ fn profile_handoff_clears_swipes_and_waits_for_contact_release() {
     next.process(&touch(60, 0, 0, Some([0.2, 0.5])));
     held(&next, &["key:A"]);
 }
+
+#[test]
+fn touch_zones_keep_two_independent_owners_until_release() {
+    use motion_core::touchpad::zones::{Layout, Mode};
+    let mut p = profile();
+    p.touchpad.zones = Some(Layout {
+        enabled: true,
+        columns: vec![0.4],
+        rows: vec![],
+        modes: vec![Mode::Touch, Mode::Touch],
+    });
+    p.actions[0].input = "touch_zone_1".into();
+    p.actions[1].input = "touch_zone_2".into();
+    let mut engine = Engine::new(p).unwrap();
+    engine.set_touchpad_count(1);
+    engine.process(&touch(10, 0, 0, Some([0.35, 0.5])));
+    held(&engine, &["key:W"]);
+    engine.process(&touch(15, 0, 1, Some([0.45, 0.5])));
+    held(&engine, &["key:W", "key:S"]);
+    engine.process(&touch(20, 0, 0, Some([0.9, 0.5])));
+    held(&engine, &["key:W", "key:S"]);
+    engine.process(&touch(25, 0, 1, None));
+    held(&engine, &["key:W"]);
+    engine.process(&touch(30, 0, 0, None));
+    held(&engine, &[]);
+    engine.process_snapshot(&touch(40, 0, 0, Some([0.2, 0.5])));
+    engine.advance_input(45_000_000);
+    held(&engine, &[]);
+    engine.process(&touch(50, 0, 0, None));
+    engine.process(&touch(55, 0, 0, Some([0.45, 0.5])));
+    held(&engine, &["key:S"]);
+}
