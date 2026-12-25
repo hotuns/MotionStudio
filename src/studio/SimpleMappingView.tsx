@@ -32,6 +32,7 @@ import styles from './SimpleMappingView.module.css';
 import cmdStyles from './ControlCommandList.module.css';
 
 type Props = {
+  initialTouch?: boolean;
   initialStick?: 'left' | 'right';
   profile: Profile;
   baseProfile: Profile;
@@ -92,6 +93,7 @@ function entryInputs(entry: OverviewEntry): string[] {
 }
 
 export function SimpleMappingView({
+  initialTouch,
   initialStick,
   profile,
   baseProfile,
@@ -124,7 +126,23 @@ export function SimpleMappingView({
   onAssignEscape,
 }: Props) {
   const layout = useControllerLayout(device);
-  const [selected, setSelected] = useState<string | null>(initialStick ? initialStick+'_stick_inner' : null);
+  const [requested, setSelected] = useState<string | null>(initialTouch ? 'touchpad' : initialStick ? initialStick+'_stick_inner' : null);
+  const zones = profile.touchpad?.zones;
+  const grouped = zones?.enabled && !(profile.virtual_gamepad==='dualsense' && profile.touchpad?.passthrough);
+  const touchGroups: {name:string; status?:string; options:typeof touchpadSubInputs}[] = [];
+  if (grouped) {
+    const swipeZones:string[] = [];
+    zones.modes.forEach((mode,i)=>{
+      const name=t(labels[zoneInputs[i]]);
+      if(mode==='swipe') swipeZones.push(name);
+      else if(mode==='touch') touchGroups.push({name,options:[[zoneInputs[i],'触摸'],[zoneInputs[i+6],'按下']]});
+      else touchGroups.push({name,status:t(mode==='mouse'?'鼠标':'关闭'),options:[]});
+    });
+    if(swipeZones.length) touchGroups.push({name:swipeZones.join(' / '),options:touchpadSubInputs.slice(3)});
+  } else touchGroups.push({name:'',options:touchpadSubInputs});
+  const availableTouch = touchGroups.flatMap(g=>g.options.map(([id])=>id));
+  const selected = requested && physicalControl(requested)==='touchpad' && !availableTouch.includes(requested)
+    ? availableTouch[0] ?? 'touchpad' : requested;
   const [hovered, setHovered] = useState<string | null>(null);
   const [assigningIndex, setAssigningIndex] = useState<number | null>(null);
   const [showExtensions, setShowExtensions] = useState(false);
@@ -208,12 +226,6 @@ export function SimpleMappingView({
   const selectedStick = physical && padLayout.sticks.includes(physical) ? physical : null;
   const selectedTrigger = physical && padLayout.triggers.includes(physical) ? physical : null;
   const selectedTouchpad = physical === 'touchpad';
-  const zones = profile.touchpad?.zones;
-  const touchOptions = zones?.enabled && !(profile.virtual_gamepad==='dualsense' && profile.touchpad?.passthrough)
-    ? [...zones.modes.flatMap((mode,i)=> mode==='touch'||mode==='press'
-      ? [[zoneInputs[i],labels[zoneInputs[i]]] as const] : []),
-      ...(zones.modes.includes('swipe')?touchpadSubInputs.slice(3):[])]
-    : touchpadSubInputs;
   const zoneReadings = useStickZones(profile, selectedStick ? status?.axes : undefined);
   const wholeStick = !!selectedStick && selected === selectedStick;
 
@@ -298,9 +310,9 @@ export function SimpleMappingView({
       ? {index: assigningIndex, action: profile.actions[assigningIndex]}
       : null;
 
-  function handleSelectControl(control: string) {
+  function handleSelectControl(control: string, explicitTouch = false) {
     if (locked) return;
-    if (activeAssigning && onAssignPending && !padLayout.sticks.includes(control)) {
+    if (activeAssigning && onAssignPending && (explicitTouch || control !== 'touchpad') && !padLayout.sticks.includes(control)) {
       const nextPending = unassignedActions.find(item => item.index !== activeAssigning.index)?.index ?? null;
       onAssignPending(activeAssigning.index, control);
       setAssigningIndex(nextPending);
@@ -575,7 +587,7 @@ export function SimpleMappingView({
                 <h3>{controlName(selectedStick ?? selectedTrigger ?? (selectedTouchpad ? 'touchpad' : selected))}</h3>
                 {(selectedStick || selectedTrigger || selectedTouchpad) && (
                   <small className={styles.subLabel}>
-                    {activeAssigning
+                    {selectedTouchpad && !availableTouch.length ? t('当前分区没有可绑定的输入。') : activeAssigning
                       ? t('选择位置以绑定「{0}」').replace('{0}', activeAssigning.action.name)
                       : wholeStick
                         ? t('选择方向或摇杆按下进行映射')
@@ -614,23 +626,29 @@ export function SimpleMappingView({
             )}
 
             {selectedTouchpad && (
-              <div className={cmdStyles.subTabs} role="group" aria-label="触摸板输入">
-                {touchOptions.map(([input, label]) => {
-                  const hasCustom = (subInputMap.get(input) ?? []).some(e => !(virtual && isPassthroughEntry(e)));
-                  return (
-                    <button
-                      key={input}
-                      type="button"
-                      className={cmdStyles.subTab}
-                      aria-pressed={selected === input}
-                      disabled={locked}
-                      onClick={() => setSelected(input)}
-                    >
-                      <span>{t(label)}</span>
-                      {hasCustom && <span className={cmdStyles.dot} aria-hidden="true" />}
-                    </button>
-                  );
-                })}
+              <div className={styles.touchGroups} role="group" aria-label="触摸板输入">
+                {touchGroups.map(group=><div key={group.name} className={styles.touchRow} role="group" aria-label={group.name || t('触摸板输入')}>
+                  {group.name && <strong>{group.name}</strong>}
+                  {group.status && <span>{group.status}</span>}
+                  {!!group.options.length && <div className={cmdStyles.subTabs}>
+                    {group.options.map(([input, label]) => {
+                      const hasCustom = (subInputMap.get(input) ?? []).some(e => !(virtual && isPassthroughEntry(e)));
+                      return (
+                        <button
+                          key={input}
+                          type="button"
+                          className={cmdStyles.subTab}
+                          aria-pressed={selected === input}
+                          disabled={locked}
+                          onClick={() => activeAssigning ? handleSelectControl(input, true) : setSelected(input)}
+                        >
+                          <span>{t(label)}</span>
+                          {hasCustom && <span className={cmdStyles.dot} aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+                  </div>}
+                </div>)}
               </div>
             )}
 
@@ -703,7 +721,7 @@ export function SimpleMappingView({
               );
             })()}
 
-            {!(selectedStick && activeAssigning) && (
+            {!(selectedStick && activeAssigning) && !(selectedTouchpad && (!availableTouch.length || activeAssigning)) && (
               <>
                 <ControlCommandList
                   key={selected}

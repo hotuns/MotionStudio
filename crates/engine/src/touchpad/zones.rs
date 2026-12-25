@@ -3,13 +3,19 @@ use anyhow::{ensure, Result};
 use flexinput_core::touchzones::{locate_unit, zone_count};
 use serde::{Deserialize, Serialize};
 
-pub const PINS: [&str; 6] = [
+pub const PINS: [&str; 12] = [
     "touch_zone_1",
     "touch_zone_2",
     "touch_zone_3",
     "touch_zone_4",
     "touch_zone_5",
     "touch_zone_6",
+    "touch_zone_press_1",
+    "touch_zone_press_2",
+    "touch_zone_press_3",
+    "touch_zone_press_4",
+    "touch_zone_press_5",
+    "touch_zone_press_6",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -37,7 +43,7 @@ impl Layout {
             self.columns.len() <= 2
                 && self.rows.len() <= 1
                 && self.modes.len() == zone_count(&self.columns, &self.rows)
-                && (2..=PINS.len()).contains(&self.modes.len()),
+                && (2..=6).contains(&self.modes.len()),
             "Invalid touch zone count"
         );
         for edges in [&self.columns, &self.rows] {
@@ -56,7 +62,7 @@ impl Layout {
 
 #[derive(Default)]
 pub(super) struct Routing {
-    pub buttons: [bool; 6],
+    pub buttons: [bool; PINS.len()],
     pub mouse: [TouchContact; 2],
     pub clicks: [bool; 2],
     pub gestures: [TouchContact; 2],
@@ -66,6 +72,7 @@ pub(super) struct Routing {
 pub(super) struct Router {
     owners: [Option<usize>; 2],
     press: [Option<usize>; 2],
+    newest: usize,
     armed: bool,
     last: Option<u64>,
 }
@@ -96,6 +103,9 @@ impl Router {
                 self.owners[slot] = None;
                 continue;
             }
+            if self.owners[slot].is_none() {
+                self.newest = slot;
+            }
             let id = *self.owners[slot].get_or_insert_with(|| {
                 locate_unit(contact.x, contact.y, &layout.columns, &layout.rows).0
             });
@@ -116,11 +126,12 @@ impl Router {
                 self.press[pad] = if split {
                     self.owners[pad]
                 } else {
-                    self.owners[0].or(self.owners[1])
+                    self.owners[self.newest].or(self.owners[1 - self.newest])
                 };
             }
             if let Some(id) = self.press[pad] {
                 match layout.modes[id] {
+                    Mode::Touch => out.buttons[6 + id] = true,
                     Mode::Press => out.buttons[id] = true,
                     Mode::Mouse => out.clicks[pad] = true,
                     _ => {}
@@ -128,5 +139,127 @@ impl Router {
             }
         }
         out
+    }
+}
+
+// v0.38.2 multiplexed contact and click on the same input. Only rewrite
+// binding fields, never profile names, action IDs or output strings.
+pub(crate) fn upgrade(profile: &mut crate::profile::Profile) {
+    fn migrate(mask: [bool; 6]) -> impl Fn(&mut String) + Copy {
+        move |s| {
+            if !s.contains("touch_zone_") {
+                return;
+            }
+            let mut next = String::new();
+            for part in s.split_inclusive(['+', '|']) {
+                let token = part.trim_end_matches(['+', '|']).trim();
+                if let Some(i) = PINS[..6]
+                    .iter()
+                    .position(|p| *p == token)
+                    .filter(|i| mask[*i])
+                {
+                    next.push_str(&part.replace(token, PINS[i + 6]));
+                } else {
+                    next.push_str(part);
+                }
+            }
+            *s = next;
+        }
+    }
+    let mut legacy = [false; 6];
+    if let Some(layout) = &mut profile.touchpad.zones {
+        for (i, mode) in layout.modes.iter_mut().take(6).enumerate() {
+            if *mode == Mode::Press {
+                legacy[i] = true;
+                *mode = Mode::Touch;
+            }
+        }
+    }
+    let remap = migrate(legacy);
+    remap(&mut profile.gyro.activation);
+    profile.gyro.pause_input.iter_mut().for_each(remap);
+    profile.layer_reset_input.iter_mut().for_each(remap);
+    for a in &mut profile.actions {
+        remap(&mut a.input);
+    }
+    for b in profile.gamepad_bindings.iter_mut().flatten() {
+        remap(&mut b.input);
+    }
+    for l in &mut profile.layers {
+        remap(&mut l.input);
+        l.exit_input.iter_mut().for_each(remap);
+        l.disabled_inputs.iter_mut().for_each(remap);
+        let mut local = legacy;
+        if let Some(modes) = l
+            .settings
+            .get_mut("touchpad")
+            .and_then(|v| v.pointer_mut("/zones/modes"))
+            .and_then(|v| v.as_array_mut())
+        {
+            local.fill(false);
+            for (i, mode) in modes.iter_mut().take(6).enumerate() {
+                if mode.as_str() == Some("press") {
+                    local[i] = true;
+                    *mode = "touch".into();
+                }
+            }
+        }
+        let remap = migrate(local);
+        for a in &mut l.actions {
+            remap(&mut a.input);
+        }
+        if let Some(p) = &mut l.patch {
+            for b in &mut p.pad {
+                remap(&mut b.input);
+            }
+        }
+        if let Some(g) = l.settings.get_mut("gyro") {
+            for key in ["activation", "pause_input"] {
+                if let Some(serde_json::Value::String(s)) = g.get_mut(key) {
+                    remap(s);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn latest_contact_owns_press_until_switch_releases() {
+        let layout = Layout {
+            enabled: true,
+            columns: vec![0.5],
+            rows: vec![],
+            modes: vec![Mode::Touch; 2],
+        };
+        let mut router = Router::default();
+        let idle = TouchContact::default();
+        let left = TouchContact {
+            active: true,
+            x: 0.2,
+            ..idle
+        };
+        let right = TouchContact {
+            active: true,
+            x: 0.8,
+            ..idle
+        };
+        let mut tick = |a, b, down| {
+            router
+                .route(&layout, [a, b], [down, false], false, 1, false)
+                .buttons
+        };
+        tick(idle, idle, false);
+        tick(left, idle, false);
+        let both = tick(left, right, true);
+        assert!(both[0] && both[1] && !both[6] && both[7]);
+        let lifted = tick(left, idle, true);
+        assert!(lifted[0] && !lifted[1] && !lifted[6] && lifted[7]);
+        let released = tick(left, idle, false);
+        assert!(released[0] && !released[7]);
+        assert!(tick(right, idle, true)[6]);
+        assert_eq!(tick(idle, idle, false), [false; 12]);
     }
 }

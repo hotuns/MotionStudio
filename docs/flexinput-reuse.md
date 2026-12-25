@@ -1162,5 +1162,8 @@ swipe signals and crates/engine/src/eval/trackpad.rs handles pointer,
 tap, drag and scrolling. Studio stores row and column edges in the profile,
 latches each contact to its initial cell until release, and filters input
 to these existing evaluators. Touch and physical press cells use the
-existing action and gyro graphs through six numbered digital inputs.
+existing action and gyro graphs through six pairs of digital inputs.
+The pinned geometry helper does not arbitrate a shared physical switch.
+Studio assigns it to the latest active contact on press and keeps the
+owner until switch release, independently of contact release.
 No changes to vendor sources, SDL event ordering or sensor timestamps.

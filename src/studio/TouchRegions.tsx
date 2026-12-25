@@ -5,20 +5,19 @@ import {Toggle} from './Controls';
 import s from './TouchRegions.module.css';
 
 const layouts = [[2,1],[1,2],[3,1],[2,2],[3,2]];
-const names = {touch:'触摸',press:'按下',mouse:'鼠标',swipe:'滑动',off:'关闭'};
+const names = {touch:'按键',mouse:'鼠标',swipe:'滑动',off:'关闭'};
 const hints = {
-  touch:'落指触发，抬起释放。也可在体感或配置层中选择这个触摸区。',
-  press:'在这个区域按下触摸板时触发，松开按键时释放。',
+  touch:'轻触和按下可分别绑定。按下时，触摸仍然生效。',
   mouse:'单指移动，轻点左键，双指滚动。鼠标区域共用下方速度设置。',
-  swipe:'使用动作映射里的触摸板上滑、下滑、左滑和右滑。',
+  swipe:'滑动区共用上滑、下滑、左滑和右滑。',
   off:'忽略从这个区域开始的触摸。'
 };
 const initial:TouchZones={enabled:false,columns:[0.5],rows:[],modes:['touch','mouse']};
 const edges=(n:number)=>Array.from({length:n-1},(_,i)=>Math.round((i+1)*100/n)/100);
 const pct=(v:number)=>v*100+'%';
 
-export function TouchRegions({value=initial,onChange,onBind,touches}:{
-  value?:TouchZones;onChange:(v:TouchZones)=>void;onBind?:(input:string)=>void;touches?:TouchContact[][];
+export function TouchRegions({value=initial,onChange,touches}:{
+  value?:TouchZones;onChange:(v:TouchZones)=>void;touches?:TouchContact[][];
 }) {
   const [selected,select]=useState(0);
   const index=Math.min(value.modes.length-1,selected);
@@ -75,7 +74,6 @@ export function TouchRegions({value=initial,onChange,onBind,touches}:{
         <label>{title} <select value={mode} onChange={e=>onChange({...value,modes:value.modes.map((m,i)=>i===index?e.target.value as TouchZoneMode:m)})}>
           {Object.entries(names).map(([id,name])=><option key={id} value={id}>{t(name)}</option>)}
         </select></label>
-        {onBind&&(mode==='touch'||mode==='press')&&<button type="button" className="secondary-btn" onClick={()=>onBind(zoneInputs[index])}>绑定动作</button>}
       </div>
       <span>{t(hints[mode])}</span>
       <span>分区代替整板绑定。手指跨区时保持原模式，抬手后重新选择。</span>

@@ -293,7 +293,7 @@ impl NativeTouchpad {
     pub fn zoned(&self) -> bool {
         self.config.zones.as_ref().is_some_and(|z| z.enabled)
     }
-    pub fn controls(&mut self, now_ns: u64, snapshot: bool, clicks: [bool; 2]) -> ([bool; 4], [bool; 6]) {
+    pub fn controls(&mut self, now_ns: u64, snapshot: bool, clicks: [bool; 2]) -> ([bool; 4], [bool; zones::PINS.len()]) {
         let mut contacts = self.fields();
         if let Some(layout) = self.config.zones.as_ref().filter(|z| z.enabled) {
             self.routing = self.router.route(layout, contacts, clicks, self.split, now_ns, snapshot);

@@ -8,7 +8,7 @@ export const gameTabs = [
   { id: 'flick', label: '快速转向', shortcut: '快速转向', icon: 'flick' },
   { id: 'compensation', label: '线性补偿', shortcut: '线性补偿', icon: 'curve' },
   { id: 'triggers', label: '扳机', shortcut: '扳机设置', icon: 'controllerStatus' },
-  { id: 'touch', label: '触控', shortcut: '触控设置', icon: 'touchpad' },
+  { id: 'touch', label: '触摸板', shortcut: '触摸板设置', icon: 'touchpad' },
   { id: 'feedback', label: '震动与灯光', shortcut: '震动与灯光', icon: 'feedback' },
 ] as const satisfies readonly { id: string; label: string; shortcut: string; icon: StudioIconName }[];
 

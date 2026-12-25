@@ -1418,7 +1418,7 @@ impl Engine {
             }
         }
         let (swipes, zones) = if passthrough {
-            ([false; 4], [false; 6])
+            ([false; 4], [false; crate::touchpad::zones::PINS.len()])
         } else {
             let clicks = ["btn_touchpad", "btn_misc2"].map(|pin| {
                 self.raw_signals.get_pin(SOURCE, pin).is_some_and(|s| s.as_bool())

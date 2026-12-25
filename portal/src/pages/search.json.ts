@@ -1,7 +1,7 @@
 import { chapters, controllers, releases } from '../data';
 export function GET() {
   return Response.json([
-    ['触摸板分区 · 左侧开启体感，右侧移动鼠标', '/docs/touchpad/', '触控板 自定义触摸分区 按下 滑动 触摸区 双指', '专题教程'],
+    ['触摸板分区 · 分别绑定触摸和按下', '/docs/touchpad/', '触控板 按键映射 体感 鼠标 自定义触摸分区 按下 滑动 触摸区 双指', '专题教程'],
     ...chapters.map((c) => [
       c.name + ' · ' + c.heading,
       '/docs/' + c.id + '/',

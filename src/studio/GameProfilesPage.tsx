@@ -122,8 +122,8 @@ export function GameProfilesPage(props: Props) {
   const [onlyChanges,setOnlyChanges]=useState(false);
   useEffect(()=>setOnlyChanges(false),[props.editingLayerKey,tab,props.settingRequest]);
   const [mappingStick,setMappingStick]=useState<'left'|'right'>();
-  useEffect(()=>{if(tab!=='actions')setMappingStick(undefined);},[tab]);
-  const [touchOnly, setTouchOnly] = useState(false);
+  useEffect(()=>{if(tab!=='actions'){setMappingStick(undefined);setMappingTouch(false);}},[tab]);
+  const [mappingTouch, setMappingTouch] = useState(false);
   const [searchHint,setSearchHint]=useState<string|null>(null);
   const motion=useNavigationMotion(tab,true);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -217,7 +217,7 @@ export function GameProfilesPage(props: Props) {
   },[tab]);
 
   const selectTab = (next: GameTab) => {
-    setTouchOnly(false);
+    setMappingTouch(false);
     onTab(next);
   };
 
@@ -281,10 +281,10 @@ export function GameProfilesPage(props: Props) {
         <button type="button" className="secondary-btn" onClick={props.onOpenCalibration}>返回校准悬浮窗</button></>}</div>}
     {conflicts && <div className={styles.warning}>体感或快速转向使用了虚拟右摇杆。请在上方选择虚拟手柄，或将对应的输出改为鼠标。</div>}
     <div ref={motion.content} key={props.editingLayerKey} data-pad-zone="game-panel" className={styles.tabPanel}>
-      {props.editingLayer&&onlyChanges?<fieldset disabled={blocked||!!capture||measuring} className="studio-content"><LayerChanges patch={props.onPatchLayer} rows={changeRows(base,props.editingLayer,v=>v.split('+').map(k=>controllerInputLabel(k,layout,(device?.touchpads??0)>=2,device)).join(' + '))}/></fieldset>:tab==='actions' || tab==='gameActions' ? <ActionMappings initialStick={mappingStick} view={tab} profileId={props.profileId} profile={profile} baseProfile={props.baseProfile} layerId={props.editingLayerKey}
+      {props.editingLayer&&onlyChanges?<fieldset disabled={blocked||!!capture||measuring} className="studio-content"><LayerChanges patch={props.onPatchLayer} rows={changeRows(base,props.editingLayer,v=>v.split('+').map(k=>controllerInputLabel(k,layout,(device?.touchpads??0)>=2,device)).join(' + '))}/></fieldset>:tab==='actions' || tab==='gameActions' ? <ActionMappings initialStick={mappingStick} initialTouch={mappingTouch} view={tab} profileId={props.profileId} profile={profile} baseProfile={props.baseProfile} layerId={props.editingLayerKey}
         onEditBase={props.onEditBase} onOverviewSetting={props.onTab} device={device} status={status} blocked={blocked}
         capture={capture} onCapture={props.onCapture} onCaptureOutput={props.onCaptureOutput} onCancelCapture={props.onCancelCapture} onAssignEscape={props.onAssignEscape}
-        onUpdate={onUpdate} onEdit={props.onEdit} onBatch={props.onBatch} onTab={selectTab} touchOnly={touchOnly} onClearTouch={()=>setTouchOnly(false)}
+        onUpdate={onUpdate} onEdit={props.onEdit} onBatch={props.onBatch} onTab={selectTab} touchOnly={false} onClearTouch={()=>{}}
         uiMode={props.uiMode} onUiMode={props.onUiMode}/> :
         <fieldset className={`studio-content ${settingStyles.editorGrid}`} data-parameter-editor="" disabled={blocked || !!capture || measuring}>
           <RelatedSettings profile={profile} tab={tab} uiMode={props.uiMode} onTab={selectTab} onUiMode={props.onUiMode}/>
@@ -306,14 +306,14 @@ export function GameProfilesPage(props: Props) {
           </section>}
           {tab==='touch' && <section className="app-card">
             <div className={styles.feedbackHeading}>
-              <h2>触控设置</h2>
+              <h2>触摸板设置</h2>
               {props.onDualSense&&<button className="secondary-btn" type="button" onClick={()=>props.onDualSense?.('touch')}>DualSense 控制中心</button>}
             </div>
-            <TouchpadSettings onBind={input=>props.onEdit(null,{input})} profile={profile} device={device} status={status} update={onUpdate}/>
+            <TouchpadSettings profile={profile} device={device} status={status} update={onUpdate}/>
             <div className="studio-actions">
-              <button type="button" className="secondary-btn" onClick={()=>{setTouchOnly(true);onTab('gameActions');}}>查看触控绑定</button>
+              <span className={styles.hint}>设置好分区和模式后，请到「按键映射」选择触摸板并绑定动作。</span>
+              <button type="button" className="secondary-btn" onClick={()=>{setMappingTouch(true);onTab('actions');}}>前往按键映射</button>
             </div>
-            {profile.virtual_gamepad==='dualshock_4' && <p className={styles.hint}>虚拟 DualShock 4 的触摸板按键可在动作映射中绑定。</p>}
           </section>}
           {tab==='motion' && <LiveMotionStrip profile={profile} device={device} status={status}
             canObserve={props.canObserve} blocked={settingsBlocked} onObserve={props.onObserve}/>}

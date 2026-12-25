@@ -607,6 +607,7 @@ pub fn decode_profile(text: &str) -> Result<Profile> {
     }
     match toml::from_str::<Profile>(text) {
         Ok(mut profile) => {
+            crate::touchpad::zones::upgrade(&mut profile);
             profile.materialize_gamepad_bindings();
             Ok(profile)
         }
