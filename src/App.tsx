@@ -23,7 +23,9 @@ import { ReleaseNotesDialog, hasSeenReleaseNotes, markReleaseNotesSeen } from '.
 import { GameProfilesPage } from './studio/GameProfilesPage';
 import { BatchBindings, addedDraftActions, emptyBatchProgress, type BatchProgress, type BatchScope, type BindingWindowState } from './studio/BatchBindings';
 import type { Capture, CaptureKind } from './studio/ActionMappings';
-import type { GameTab } from './studio/game-tabs';
+import {restoreProfile, systemPreferences, type ResetScope} from './studio/reset-defaults';
+import {inputLabel} from './types';
+import {gameTabs, type GameTab} from './studio/game-tabs';
 import { DeviceCalibration } from './studio/DeviceCalibration';
 import { ProfileLibrary } from './studio/ProfileLibrary';
 import {CloudDialog,type ShareTarget} from './studio/CloudDialog';
@@ -142,6 +144,9 @@ export default function App() {
   },[]);
   const [centerTarget,setCenterTarget]=useState<{panel:CenterPanel;side?:'left'|'right'}>();
   const [draft, setDraft] = useState<Entry | null>(null);
+  const [reset,setReset]=useState<{scope:ResetScope;input?:string;entry:Entry|null;layer:string}|null>(null);
+  const [undoReset,setUndoReset]=useState<{before:Entry;after:Entry}|null>(null);
+  useEffect(()=>{if(undoReset && undoReset.after!==draft)setUndoReset(null)},[draft,undoReset]);
   const [page, setPage] = useState<StudioPage>('games');
   const [uiMode, setUiModeState] = useState<UiMode>(readUiMode);
   const [hidePicker,setHidePicker]=useState<{path:string;groups:[string,string][];required:boolean}|null>(null);
@@ -364,7 +369,7 @@ export default function App() {
   const configFiles = useConfigFiles(native, notify);
   const incomingFile = configFiles.next;
   const fileBlocked = !workspace || wizardOpen || calibrationBlocked || !!(editor || creating || deleting ||
-    confirmDiscard || importingJsm || componentSetupOpen || recordingKey || releaseNotesOpen);
+    reset || confirmDiscard || importingJsm || componentSetupOpen || recordingKey || releaseNotesOpen);
   useEffect(() => {
     if (incomingFile && !fileBlocked && !sharedImport) setSharedImport({gameId: ''});
   }, [incomingFile, fileBlocked, sharedImport]);
@@ -929,10 +934,12 @@ export default function App() {
     if (hasUnboundActions(target.profile)) {
       if(!saved)throw new Error('请先选择配置');
       saveProgress(target,saved,editingLayer);
+      setUndoReset(null);
       notify('录入进度已保存，补齐手柄按键后即可应用。');
       return {entry:target,applied:false,warning:null};
     }
     const result = await invoke<SaveResult>('save_profile', { entry: target });
+    setUndoReset(null);
     if(checkpoint)clearProgress();
     recordSave(result);
     setDraft(current => current === target ? structuredClone(result.entry) : current);
@@ -1369,6 +1376,34 @@ export default function App() {
   const motionAction = useCallback((action: string, axis?: number, positive?: boolean) => {
     void run(() => invoke('motion_action', {action, axis:axis??null, positive:positive??null}));
   }, [run]);
+
+  function requestDefaults(scope:ResetScope,input?:string) {
+    setReset({scope,input,entry:draft,layer:editingLayer});
+  }
+
+  async function confirmDefaults() {
+    if(!reset)return;
+    const {scope,entry,layer,input}=reset;
+    const [defaults,preferences]=await invoke<[Profile,Settings]>('studio_defaults',{target:entry?.profile.virtual_gamepad??'none'});
+    if(scope==='system'){
+      await changeSettings(systemPreferences(preferences));
+      notify('已恢复系统偏好');
+    }else{
+      if(!entry||draftRef.current!==entry||measuringRef.current){
+        setReset(null);
+        throw new Error(t('配置已变化，请重新选择恢复范围。'));
+      }
+      const after={...entry,profile:restoreProfile(entry.profile,defaults,scope,layer,input)};
+      if(JSON.stringify(after)===JSON.stringify(entry)){
+        notify('当前设置已是默认值');
+      }else{
+        setDraft(after);
+        setUndoReset({before:entry,after});
+        notify('已恢复到草稿，保存前可撤销');
+      }
+    }
+    setReset(null);
+  }
 
   async function changeSettings(patch: Partial<Settings>) {
     if (!workspace) return;
@@ -2111,7 +2146,9 @@ export default function App() {
         change={profile=>setDraft({...draft,profile})}
         observe={()=>void run(()=>startMapping(false,false))} stop={stop}/>:<p>请先选择配置</p>}</PluginRuntime>}
       {page === 'games' && workspace && (profile && draft
-        ? <GameProfilesPage onDualSense={sonyDevice||profile.virtual_gamepad==='dualsense'?openCenter:undefined}
+        ? <GameProfilesPage onDefaults={()=>requestDefaults(gameTab)} onResetInput={input=>requestDefaults('input',input)}
+            undoDefaults={undoReset?.after===draft ? ()=>{setDraft(undoReset.before);setUndoReset(null)} : undefined}
+            onDualSense={sonyDevice||profile.virtual_gamepad==='dualsense'?openCenter:undefined}
             dirty={dirty} profileId={draft.id} key={draft.id} editingLayerKey={editingLayer} layerMode={!!editingLayer} tab={gameTab} profile={profile} baseProfile={draft.profile} device={editorDevice} status={status}
             layerBlocked={locked||!!capture&&!controlRecording||!!editor||!!batch||measuring}
             onSelectLayer={setEditingLayer}
@@ -2194,7 +2231,7 @@ export default function App() {
         {Overlay=><Overlay view="settings" settings={{shortcuts_enabled:shortcutsEnabled,controller_overlay:workspace.settings.controller_overlay,quick_panels:workspace.settings.quick_panels}}
           busy={busy} change={patch=>void run(()=>changeSettings(patch))}/>}
       </PluginRuntime>}
-      {(page==='settings'||page==='components'||page==='output') && workspace && <SystemPage key={page} page={page} components={components} snapshot={snapshot}
+      {(page==='settings'||page==='components'||page==='output') && workspace && <SystemPage onResetPreferences={()=>requestDefaults('system')} key={page} page={page} components={components} snapshot={snapshot}
         integration={<SystemIntegration blocked={updateBlocked} dataDir={workspace.data_dir} onOpenData={()=>openLocation('data')}
             saving={busy} settings={workspace.settings} onChange={patch=>void run(()=>changeSettings(patch))}>
           <PreferenceGroup id="system-shortcuts" title="快捷键" icon="keybinds" aside={
@@ -2402,6 +2439,31 @@ export default function App() {
       }, '配置已删除')}>删除配置</button>
     </>}>
       <p>将删除「{deleting.profile.name}」、保存备份及引用它的自动切换规则。</p>
+    </Dialog>}
+    {reset && <Dialog title="恢复默认" error={dialogError} onClose={()=>{if(!busy)setReset(null)}} actions={<>
+      <button type="button" className="ghost-btn" disabled={busy} onClick={()=>setReset(null)}>取消</button>
+      <button type="button" className="primary-btn" disabled={busy||(reset.scope==='system'?active:measuring||captureActive)}
+        onClick={()=>void run(confirmDefaults)}>{reset.scope==='system'?'确认恢复':'恢复到草稿'}</button>
+    </>}>
+      {reset.scope==='system'?<>
+        <p>立即关闭自动映射和快捷键，恢复默认自动隐藏设置，并重置通知、输出频率、灯光和悬浮窗偏好。</p>
+        <p>保留语言、游戏库、配置、设备关联和校准。不会卸载插件或驱动。</p>
+      </>:<>
+        <strong>{reset.entry?.profile.name} · {reset.layer?reset.entry?.profile.layers?.find(l=>l.id===reset.layer)?.name:t('基础层')}</strong>
+        {reset.scope==='input'?<p>{inputLabel(reset.input!)}</p>:reset.layer?
+          <p>{t(gameTabs.find(tab=>tab.id===gameTab)!.label)} · 仅清除本层覆盖，恢复继承基础层。</p>:
+          <label className="studio-field">恢复范围
+            <select disabled={busy} value={reset.scope} onChange={e=>setReset({...reset,scope:e.currentTarget.value as ResetScope})}>
+              <option value={gameTab}>{t(gameTabs.find(tab=>tab.id===gameTab)!.label)}</option>
+              <option value="profile">整个当前配置</option>
+            </select>
+          </label>}
+        {reset.scope==='profile'?<p>将清除本配置的所有自定义动作和配置层。保留名称和输出方式，不影响其他配置。</p>:
+          reset.scope==='input'?<p>仅清除此输入的独立映射，保留组合键和配置层依赖的动作。可用时恢复默认直通。</p>:
+          reset.scope==='actions'||reset.scope==='gameActions'?<p>按键映射和游戏动作共用数据。将清除当前层的自定义映射和动作，保留配置层依赖的基础动作。</p>:
+          <p>只恢复当前模块的设置，保留按键映射。</p>}
+        <p>仅修改草稿。继续编辑或保存前，可以点击「撤销恢复」。</p>
+      </>}
     </Dialog>}
     {confirmDiscard && <Dialog title="有未保存的修改" onClose={() => setConfirmDiscard(null)} actions={<>
       <button type="button" className="ghost-btn" disabled={busy} onClick={() => setConfirmDiscard(null)}>取消</button>

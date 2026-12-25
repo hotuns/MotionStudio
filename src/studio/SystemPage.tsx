@@ -51,6 +51,7 @@ type Props = {
   onAutoHide: (enabled: boolean) => void;
   onOpen: (location: string) => void;
   onComponent: (action: ComponentAction, id?: string, xinput?: boolean) => void;
+  onResetPreferences?: () => void;
   onRecover: () => void;
   onRecoverDualSense: () => void;
   onRestore: () => void;
@@ -371,6 +372,10 @@ export function SystemPage(props: Props) {
     {props.page==='settings'&&props.integration}
     {props.page==='settings'&&<PreferenceGroup id="system-recovery" title="运行与恢复" icon="feedback"
       aside={<p>{snapshot?.engine_ready ? '引擎已连接' : '引擎离线'}<br/>自动恢复次数 {snapshot?.restart_count ?? 0}</p>}>
+      {props.onResetPreferences && <div className={prefs.row}>
+        <p>恢复系统偏好，保留游戏配置和设备校准。</p>
+        <button type="button" className="secondary-btn" disabled={busy||props.outputActive||props.installationBlocked} onClick={props.onResetPreferences}>恢复默认</button>
+      </div>}
       <div className={prefs.row}>
         <p>引擎异常退出后会恢复到待机。</p>
         <button type="button" className="secondary-btn" disabled={busy} onClick={props.onRecover}>重启引擎</button>

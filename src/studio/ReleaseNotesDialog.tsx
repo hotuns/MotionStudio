@@ -1,7 +1,7 @@
 import {Dialog} from './Controls';
 import styles from './ReleaseNotesDialog.module.css';
 
-export const RELEASE_NOTES_VERSION = '0.38.3';
+export const RELEASE_NOTES_VERSION = '0.38.4';
 const RELEASE_NOTES_STORAGE_KEY = 'motion-studio-seen-release-notes';
 
 export function hasSeenReleaseNotes(): boolean {
@@ -35,10 +35,10 @@ export function ReleaseNotesDialog({onClose}: {onClose: () => void}) {
     >
       <div className={styles.content}>
         <section className={styles.highlights}>
-          <h3>触摸和按下可以分别绑定</h3>
+          <h3>按需恢复默认设置</h3>
           <ul>
-            <li>在「触摸板」页设置分区，把需要绑定的区域设为「按键」，再点「前往按键映射」。</li>
-            <li>在右侧按区选择触摸或按下。例如轻触开启体感，按下标记目标，松开按键后仍可继续瞄准。</li>
+            <li>在配置编辑中恢复单个按键、当前模块或整份配置。恢复先写入草稿，继续编辑或保存前可撤销。</li>
+            <li>修复在按键映射中修改动作名称时可能白屏的问题。</li>
           </ul>
         </section>
       </div>

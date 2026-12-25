@@ -268,6 +268,16 @@ fn save_profile_locked(state: &AppState, entry: ProfileEntry) -> Result<SaveResu
         warning: warning.or_else(||archive_error.map(|e|format!("History unavailable: {e}"))),
     })
 }
+// Read-only. Use the same parser and embedded templates as profile creation.
+#[tauri::command]
+fn studio_defaults(target: String) -> Result<(Profile, Settings), String> {
+    let source = match target.as_str() {
+        "none" => include_str!("../../examples/blank.toml"),
+        "dualsense" => include_str!("../../examples/dualsense-passthrough.toml"),
+        _ => include_str!("../../examples/native-gamepad.toml"),
+    };
+    Ok((motion_core::storage::parse_profile(source).map_err(text)?, Settings::default()))
+}
 #[tauri::command]
 async fn create_profile(
     state: State<'_, AppState>,
@@ -1411,6 +1421,7 @@ fn main() {
             workspace,
             snapshot,
             save_profile,
+            studio_defaults,
             create_profile,
             cloud_share::cloud_share,
             profile_share::copy_profile_code,

@@ -32,6 +32,7 @@ import styles from './SimpleMappingView.module.css';
 import cmdStyles from './ControlCommandList.module.css';
 
 type Props = {
+  onResetInput?: (input:string)=>void;
   initialTouch?: boolean;
   initialStick?: 'left' | 'right';
   profile: Profile;
@@ -93,6 +94,7 @@ function entryInputs(entry: OverviewEntry): string[] {
 }
 
 export function SimpleMappingView({
+  onResetInput,
   initialTouch,
   initialStick,
   profile,
@@ -595,6 +597,8 @@ export function SimpleMappingView({
                   </small>
                 )}
               </div>
+              {onResetInput && !activeAssigning && (!selectedTouchpad || availableTouch.length>0) &&
+                <button type="button" className="ghost-btn" disabled={locked} onClick={()=>onResetInput(selected)}>重置此键</button>}
               <button type="button" className="ghost-btn" disabled={locked} onClick={() => setSelected(null)}>
                 返回
               </button>

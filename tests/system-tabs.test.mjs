@@ -49,6 +49,7 @@ const {outputFiles}=await build({
         snapshot={{logs:[],status:{visibility:{active,requested:active,hidden_paths:[]}}}}/>);
     }
     import {CommandSettings} from './src/studio/CommandGearDrawer';
+    export {CommandGearDrawer} from './src/studio/CommandGearDrawer';
     export function renderCue(feedback,haptic,output='pad:lt'){
       setLanguage('zh-CN');
       return renderToStaticMarkup(<CommandSettings value={{input:'left_trigger',haptic}} output={output}
@@ -411,4 +412,25 @@ test('footer reports the live layer chain only while mapping is active',()=>{
   assert.doesNotMatch(footer(),/当前生效/);
   assert.match(footer([]),/当前生效：基础层/);
   assert.match(footer(['瞄准层','载具模式']),/当前生效：瞄准层 → 载具模式/);
+});
+
+test('mapping rename survives React releasing currentTarget before the draft update', () => {
+  const action = {input:'south',output:'key:A',name:'Old',trigger:'down'};
+  const draft = {actions:[action],virtual_gamepad:'none',layers:[]};
+  let update;
+  const drawer = module.exports.CommandGearDrawer({
+    profile:draft, refTarget:{kind:'action',index:0}, actionValue:action,
+    outputToken:action.output, customName:action.name, onUpdate:fn=>{update=fn}
+  });
+  function findInput(node) {
+    if (node?.type === 'input' && node.props.type === 'text') return node;
+    if (node?.props) return [node.props.children].flat().map(findInput).find(Boolean);
+  }
+  const field = findInput(drawer);
+  const event = {currentTarget:{value:'更换弹匣'}};
+  field.props.onChange(event);
+  event.currentTarget = null;
+  update(draft);
+  assert.equal(draft.actions[0].name,'更换弹匣');
+  assert.equal(draft.actions[0].output,'key:A');
 });

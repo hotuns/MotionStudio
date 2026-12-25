@@ -137,9 +137,10 @@ export function CommandGearDrawer({
               value={customName}
               placeholder={outputText}
               disabled={locked}
-              onChange={event =>
-                onUpdate(draft => patchCommand(draft, refTarget, {name: event.currentTarget.value}))
-              }
+              onChange={event => {
+                const name = event.currentTarget.value;
+                onUpdate(draft => patchCommand(draft, refTarget, {name}));
+              }}
             />
           </label>
         )}

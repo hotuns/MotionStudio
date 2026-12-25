@@ -91,6 +91,8 @@ function RelatedSettings({profile,tab,uiMode,onTab,onUiMode}:{profile:Profile;ta
 
 type Props = Omit<ActionMappingsProps, 'view' | 'touchOnly' | 'onClearTouch'> & {
   onDualSense?:(panel:'feedback'|'triggers'|'touch',side?:'left'|'right')=>void;
+  onDefaults: () => void;
+  undoDefaults?: () => void;
   profileId: string;
   dirty: boolean;
   tab: GameTab;
@@ -252,6 +254,8 @@ export function GameProfilesPage(props: Props) {
           <option value="dualshock_4">虚拟 DualShock 4（PS4）</option>
           <option value="dualsense">虚拟 DualSense（PS5）</option>
         </select>
+        <button type="button" className="ghost-btn" disabled={settingsBlocked} onClick={props.onDefaults}>恢复默认</button>
+        {props.undoDefaults && <button type="button" className="ghost-btn" disabled={settingsBlocked} onClick={props.undoDefaults}>撤销恢复</button>}
       </section>
     </div>
     {showLayerBar && (
@@ -281,7 +285,7 @@ export function GameProfilesPage(props: Props) {
         <button type="button" className="secondary-btn" onClick={props.onOpenCalibration}>返回校准悬浮窗</button></>}</div>}
     {conflicts && <div className={styles.warning}>体感或快速转向使用了虚拟右摇杆。请在上方选择虚拟手柄，或将对应的输出改为鼠标。</div>}
     <div ref={motion.content} key={props.editingLayerKey} data-pad-zone="game-panel" className={styles.tabPanel}>
-      {props.editingLayer&&onlyChanges?<fieldset disabled={blocked||!!capture||measuring} className="studio-content"><LayerChanges patch={props.onPatchLayer} rows={changeRows(base,props.editingLayer,v=>v.split('+').map(k=>controllerInputLabel(k,layout,(device?.touchpads??0)>=2,device)).join(' + '))}/></fieldset>:tab==='actions' || tab==='gameActions' ? <ActionMappings initialStick={mappingStick} initialTouch={mappingTouch} view={tab} profileId={props.profileId} profile={profile} baseProfile={props.baseProfile} layerId={props.editingLayerKey}
+      {props.editingLayer&&onlyChanges?<fieldset disabled={blocked||!!capture||measuring} className="studio-content"><LayerChanges patch={props.onPatchLayer} rows={changeRows(base,props.editingLayer,v=>v.split('+').map(k=>controllerInputLabel(k,layout,(device?.touchpads??0)>=2,device)).join(' + '))}/></fieldset>:tab==='actions' || tab==='gameActions' ? <ActionMappings onResetInput={layerMode?undefined:props.onResetInput} initialStick={mappingStick} initialTouch={mappingTouch} view={tab} profileId={props.profileId} profile={profile} baseProfile={props.baseProfile} layerId={props.editingLayerKey}
         onEditBase={props.onEditBase} onOverviewSetting={props.onTab} device={device} status={status} blocked={blocked}
         capture={capture} onCapture={props.onCapture} onCaptureOutput={props.onCaptureOutput} onCancelCapture={props.onCancelCapture} onAssignEscape={props.onAssignEscape}
         onUpdate={onUpdate} onEdit={props.onEdit} onBatch={props.onBatch} onTab={selectTab} touchOnly={false} onClearTouch={()=>{}}
