@@ -490,6 +490,7 @@ impl Runtime {
         self.engine.as_ref().map_or(HardwareRoute::Sdl, |e| feedback_route(&e.profile, self.status.device.as_ref()))
     }
     fn reset_feedback(&mut self) -> Result<()> {
+        if let Some(sdl) = &self.sdl {sdl.steam_feedback(false);}
         self.set_indicators(Default::default(), None);
         self.end_trigger_preview();
         self.end_flydigi()?;
@@ -555,7 +556,7 @@ impl Runtime {
             for (finger, contact) in contacts.iter().enumerate().filter(|(_, c)| c.active) {
                 engine.process_snapshot(&InputEvent::Touch {
                     time, pad: pad as u8, finger: finger as u8, active: true,
-                    x: contact.x, y: contact.y,
+                    x: contact.x, y: contact.y, pressure: contact.pressure,
                 });
             }
         }
@@ -698,6 +699,13 @@ impl Runtime {
     }
     fn update_feedback(&mut self) {
         self.tick_flydigi();
+        if self.status.device.as_ref().is_some_and(motion_core::sdl::steam::native) {
+            if let Some(sdl) = &self.sdl {
+                sdl.steam_feedback(self.status.emitting && !self.status.ui_navigation && !self.output_paused()
+                    && !self.status.binding_capture && self.curve_probe.is_none()
+                    && !self.engine.as_ref().is_some_and(Engine::is_measuring));
+            }
+        }
         let route = self.hardware_route();
         let now = Instant::now();
         if self.trigger_preview.as_ref().is_some_and(|p| now >= p.deadline
@@ -1024,6 +1032,7 @@ impl Runtime {
             self.close_input();
         }
         self.config.take();
+        self.status.steam_controller = false;
         self.pending_engine = None;
         self.profile_identity = None;
         self.calibration.take();
@@ -1183,6 +1192,8 @@ impl Runtime {
         let reuse = self
             .connected_input()
             .is_some_and(|device| device.path.eq_ignore_ascii_case(&config.device_path)
+                && (!motion_core::sdl::steam::supported(device)
+                    || self.config.as_ref().is_some_and(|old| old.steam_controller == config.steam_controller))
                 && device.apex_input.is_none_or(|a| a.native.is_some() == a.use_native(config.flydigi_input)));
         let keep_input = reuse || (self.config.is_none() && self.status.device.is_none());
         if reuse {
@@ -1201,6 +1212,7 @@ impl Runtime {
             .lock()
             .map_err(|_| anyhow::anyhow!("Profile watcher unavailable"))? =
             Some(config.profile_file.clone());
+        self.status.steam_controller = config.steam_controller;
         self.status.profile_id = Some(config.profile_id.clone());
         self.status.profile_name = Some(config.profile.name.clone());
         self.status.state = if reuse && config.emit {
@@ -1246,6 +1258,7 @@ impl Runtime {
         if let Some(device) = &self.status.device {
             engine.set_source_identity(device.vendor, device.product);
         }
+        engine.set_steam_controller(self.status.device.as_ref().is_some_and(motion_core::sdl::steam::native));
         engine.set_touchpad_count(
             self.status
                 .device
@@ -1400,6 +1413,9 @@ impl Runtime {
         self.status.pad_inner_capture = Default::default();
         self.status.touches = Default::default();
         let snapshot = if let Some(sdl) = &mut self.sdl {
+            if self.status.device.as_ref().is_some_and(motion_core::sdl::steam::native) {
+                sdl.configure_steam(config.profile.touchpad.steam.clone(), config.emit)?;
+            }
             let snapshot = sdl.start(
                 !self.status.ui_navigation,
                 config.emit && (config.profile.layer_gyro_enabled() || config.profile.has_sensor_passthrough()),
@@ -1476,6 +1492,7 @@ impl Runtime {
     fn discover(&mut self) -> Result<()> {
         let config = self.config.as_ref().context("Missing configuration")?;
         let path = config.device_path.clone();
+        let steam_plugin = config.steam_controller;
         let mode = if self.native_uid.is_some() {
             motion_core::sdl::FlydigiInput::Native
         } else { config.flydigi_input };
@@ -1560,7 +1577,7 @@ impl Runtime {
         }
         if !reuse {
             let selected = self.sdl.as_mut().unwrap().select(
-                device.id, path, require_gyro || (probing && require_accel), !self.status.ui_navigation, mode,
+                device.id, path, require_gyro || (probing && require_accel), !self.status.ui_navigation, mode, steam_plugin,
             );
             match selected {
                 Ok((d, uid)) => {
@@ -1752,6 +1769,10 @@ impl Runtime {
         // from a newer snapshot: a queued release belongs to the old press.
         let uses_gyro = |p: &Profile| p.layer_gyro_enabled() || p.has_sensor_passthrough();
         let config = self.config.as_ref().context("Missing configuration")?;
+        if config.profile.touchpad.steam != profile.touchpad.steam
+            && self.status.device.as_ref().is_some_and(motion_core::sdl::steam::native) {
+            if let Some(sdl) = &self.sdl {sdl.configure_steam(profile.touchpad.steam.clone(),config.emit)?;}
+        }
         if config.emit && uses_gyro(&config.profile) != uses_gyro(&profile) {
             if let Some(sdl) = &mut self.sdl {
                 sdl.set_sensors(true, uses_gyro(&profile))?;
@@ -1904,6 +1925,7 @@ impl Runtime {
                             self.start(RunConfig {
                                 dualsense_speaker_volume: motion_core::protocol::default_speaker_volume(),
                                 flydigi_input,
+                                steam_controller: false,
                                 profile_id: "__studio_ui__".into(),
                                 profile,
                                 profile_file: PathBuf::new(),
@@ -2585,6 +2607,7 @@ impl Runtime {
                 active,
                 x,
                 y,
+                pressure,
                 ..
             } if !active
                 || (x.is_finite()
@@ -2608,6 +2631,7 @@ impl Runtime {
                         active,
                         x: if active { x } else { 0. },
                         y: if active { y } else { 0. },
+                        pressure: if active && pressure.is_finite() { pressure.clamp(0., 1.) } else { 0. },
                     };
                     let after = motion_core::touchpad::fields(&self.status.touches, split);
                     for (i, (before, after)) in before.into_iter().zip(after).enumerate() {
@@ -2801,10 +2825,7 @@ impl Runtime {
         if self.status.pad_shortcuts.is_empty() {
             return;
         }
-        let zoned = self.engine.as_ref().filter(|engine| {
-            engine.profile.touchpad.zones.as_ref().is_some_and(|z| z.enabled)
-                && !(engine.profile.virtual_gamepad == GamepadTarget::DualSense && engine.profile.touchpad.passthrough)
-        });
+        let zoned = self.engine.as_ref().filter(|engine| engine.routed_touch());
         let [touch1, touch2] = if zoned.is_some() { [None; 2] } else { self.shortcut_touch_inputs() };
         let [lt_soft, lt_full, rt_soft, rt_full] = self
             .engine
@@ -2829,6 +2850,8 @@ impl Runtime {
                 inputs.retain(|pin| *pin != "touchpad" && !(split && *pin == "misc2"));
                 inputs.extend(motion_core::touchpad::zones::PINS.into_iter()
                     .chain(motion_core::touchpad::SWIPE_PINS)
+                    .chain(motion_core::touchpad::steam::PINS)
+                    .chain(["touch1", "touch2", "touchpad", "misc2"])
                     .filter(|pin| engine.input_value(pin) > threshold));
             }
             inputs
@@ -5122,6 +5145,7 @@ mod tests {
             runtime
                 .input(
                     InputEvent::Touch {
+                        pressure: 0.,
                         time: SampleTime {
                             host_ns: 10,
                             sensor_ns: 0,
@@ -5158,6 +5182,7 @@ mod tests {
             hide_target: None,
             hide_interfaces: vec![],
             flydigi_input: Default::default(),
+            steam_controller: false,
             mouse_display_sync: false,
             io_rates: Default::default(),
             bias: [0.0; 3],
@@ -5561,6 +5586,7 @@ mod tests {
         runtime.update_feedback();
         assert_eq!(runtime.feedback.status.rumble, [0.; 2]);
         let contact = |active| InputEvent::Touch {
+            pressure: 0.,
             time: SampleTime {
                 host_ns: 10,
                 sensor_ns: 0,

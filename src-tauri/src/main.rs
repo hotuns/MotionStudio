@@ -634,9 +634,15 @@ async fn start_mapping(
 // Callers hold operations and have already checked the input selection.
 fn start_entry(state: &AppState, entry: ProfileEntry, settings: &Settings, path: &str, emit: bool) -> Result<(), String> {
     let (auto_hide, hide_target) = settings.hiding_for(path);
+    let steam_selected = {
+        let snapshot = state.client.snapshot.lock().map_err(text)?;
+        snapshot.status.device.iter().chain(&snapshot.devices).any(|device|
+            device.path.eq_ignore_ascii_case(path) && motion_core::sdl::steam::supported(device))
+    };
     state.client.request(Command::Start {
         config: Box::new(RunConfig {
             dualsense_speaker_volume: settings.dualsense_speaker_volume,
+            steam_controller: steam_selected && plugins::enabled(&state.store.root, "steamcontroller"),
             flydigi_input: settings.flydigi_inputs.get(&path.to_ascii_lowercase()).copied().unwrap_or_default(),
             profile_file: state.store.profile_path(&entry.id).map_err(text)?,
             profile_id: entry.id,

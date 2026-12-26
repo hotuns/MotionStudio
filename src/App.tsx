@@ -1,3 +1,4 @@
+import {isSteamController} from './studio/steam-controller';
 import {changeHiding,controllerHiding} from './controller-visibility';
 import {MappingArrivals} from './automatic-mapping';
 import {batchKey,progressKey,readBatchProgress,readBindingDraft,saveBatchProgress,storeProgress,type BindingDraft} from './binding-progress';
@@ -341,8 +342,12 @@ export default function App() {
   const lastNative = useRef<{key:string;device:NonNullable<typeof device>}>();
   const connectionKey = JSON.stringify([snapshot?.restart_count, device?.path, device?.id, apexMode]);
   const liveInput = status?.device?.path===devicePath && (active || status.ui_navigation) ? status.device : null;
-  const editorDevice = liveInput ?? editorController(device,apexMode,
+  const inputForEditor = liveInput ?? editorController(device,apexMode,
     lastNative.current?.key===connectionKey ? lastNative.current.device : null);
+  const sc2Enabled=pluginManager.items.some(item=>item.id==='steamcontroller'&&item.enabled);
+  const sc2Selected=isSteamController(inputForEditor);
+  const editorDevice=useMemo(()=>sc2Enabled&&sc2Selected&&inputForEditor
+    ? {...inputForEditor,steam_controller:true} : inputForEditor,[inputForEditor,sc2Enabled,sc2Selected]);
   useLayoutEffect(()=>{
     if(liveInput?.apex_input?.native) lastNative.current={key:connectionKey,device:liveInput};
     else if(liveInput || !device?.apex_input || lastNative.current?.key!==connectionKey) lastNative.current=undefined;
@@ -850,6 +855,7 @@ export default function App() {
     setPage(target);
   }, [cancelCapture, notify]);
   const flydigiDevice=!!device?.gamepad&&(device.vendor===0x37d7||device.vendor===0x04b4&&device.product===0x2412)&&isInputDevice(device);
+  const openSteamController=()=>navigate(sc2Enabled?'steamcontroller':'plugins');
   const openFlydigi=()=>navigate(pluginManager.items.some(i=>i.id==='flydigi'&&i.enabled)?'flydigi':'plugins');
   const sonyDevice=!!device?.gamepad&&device.vendor===0x054c&&[0x0ce6,0x0df2].includes(device.product)&&isInputDevice(device);
   const openCenter=(panel:CenterPanel,side?:'left'|'right')=>{
@@ -2102,6 +2108,12 @@ export default function App() {
           onReset={()=>motionAction('reset_filters')} layer={draft.profile.layers?.find(l=>l.id===editingLayer)?.name}
           back={()=>navigate('games','motion')}/>:<p>请先选择配置</p>}
       </PluginRuntime>}
+      {page==='steamcontroller'&&plugin&&<PluginRuntime key={plugin.sha256} id="steamcontroller" hash={plugin.sha256} manage={()=>navigate('plugins')}>
+        {Center=>draft?<Center key={[draft.id,device?.path,device?.id,snapshot?.restart_count].join(':')} profile={draft.profile} device={device}
+          status={snapshot?.engine_ready?status:undefined} update={update} layer={!!editingLayer} dirty={dirty} busy={locked||measuring||devicesOpen}
+          devices={()=>navigate('controllerStatus')} canObserve={canObserve} observe={()=>void run(()=>startMapping(false,false))}
+          mapping={()=>navigate('games','actions')} save={()=>void run(async()=>{await saveDraft();})}/>:<p>请先选择配置</p>}
+      </PluginRuntime>}
       {page==='flydigi'&&plugin&&<PluginRuntime key={plugin.sha256} id="flydigi" hash={plugin.sha256} manage={()=>navigate('plugins')}>
         {Center=>draft?<Center key={[draft.id,device?.path,device?.id,snapshot?.restart_count].join(':')} profileId={draft.id} profile={draft.profile} device={device}
           status={snapshot?.engine_ready?status:undefined} update={update} layer={!!editingLayer} dirty={dirty} busy={locked||measuring||devicesOpen}
@@ -2148,6 +2160,7 @@ export default function App() {
       {page === 'games' && workspace && (profile && draft
         ? <GameProfilesPage onDefaults={()=>requestDefaults(gameTab)} onResetInput={input=>requestDefaults('input',input)}
             undoDefaults={undoReset?.after===draft ? ()=>{setDraft(undoReset.before);setUndoReset(null)} : undefined}
+            onSteamController={sc2Enabled&&sc2Selected?openSteamController:undefined}
             onDualSense={sonyDevice||profile.virtual_gamepad==='dualsense'?openCenter:undefined}
             dirty={dirty} profileId={draft.id} key={draft.id} editingLayerKey={editingLayer} layerMode={!!editingLayer} tab={gameTab} profile={profile} baseProfile={draft.profile} device={editorDevice} status={status}
             layerBlocked={locked||!!capture&&!controlRecording||!!editor||!!batch||measuring}
@@ -2187,7 +2200,7 @@ export default function App() {
           onRefresh={()=>{void refreshComponents().catch(()=>{});if(canScanDevices)void scanDevices().catch(error=>notify(String(error),true));}}
           hiding={hiding??undefined} onInterfaces={saveHideInterfaces} onHiding={setDeviceHiding} onAdvanced={openHideSettings}
           hideDriver={componentRestarts.includes('hidhide')?'restart_required':components?.hidhide.status}
-          hideBlocked={calibrationBlocked||(active&&!canPauseObservation)} close={close} onExport={()=>void run(exportDiagnostics)} flydigi={flydigiDevice?openFlydigi:undefined} center={sonyDevice?()=>openCenter('lights'):undefined} snapshot={snapshot} devicePath={devicePath} device={device} active={active} revealCalibration={revealDeviceCalibration}
+          hideBlocked={calibrationBlocked||(active&&!canPauseObservation)} close={close} onExport={()=>void run(exportDiagnostics)} steamController={sc2Selected?openSteamController:undefined} flydigi={flydigiDevice?openFlydigi:undefined} center={sonyDevice?()=>openCenter('lights'):undefined} snapshot={snapshot} devicePath={devicePath} device={device} active={active} revealCalibration={revealDeviceCalibration}
         labEnabled={labEnabled} onLab={()=>navigate(labEnabled?'lab':'plugins')}
         busy={busy} canObserve={canObserve} canSelect={canSelectDevice} canScan={canScanDevices}
         onSelect={selectDevice} onObserve={() => void run(() => startMapping(false))} onOpen={openLocation}

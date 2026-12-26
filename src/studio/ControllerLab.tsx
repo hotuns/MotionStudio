@@ -57,7 +57,7 @@ export function ControllerLab({snapshot,device,active,busy,canObserve,onObserve,
       </div>
     </section>
     {device?<div className={styles.workspace} key={device.path+':'+restartCount}>
-      {tool==='check'&&<DeviceCheck device={device} status={status}/>}
+      {tool==='check'&&<DeviceCheck device={live&&status?.device?.path===device.path?status.device:device} status={status}/>}
       {tool==='stick'&&<StickPrecision status={status} busy={busy}/>}
       {tool==='pipeline'&&<PipelinePanel status={live?status:undefined} key={[device.id,status?.reconnects,status?.revision,state].join(':')}/>}
       {tool==='imu'&&<ImuPanel device={device} status={status} key={[device.id,status?.reconnects,status?.device?.id].join(':')}/>}

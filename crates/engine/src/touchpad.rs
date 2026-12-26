@@ -1,5 +1,6 @@
 //! Configuration and FIFO wiring for FlexInput's original route_touchpad sink.
 pub mod zones;
+pub mod steam;
 use crate::{
     controller_input::SOURCE,
     engine::{node, GraphRunner},
@@ -16,6 +17,8 @@ use std::collections::BTreeSet;
 pub struct TouchpadConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zones: Option<zones::Layout>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steam: Option<steam::Settings>,
     pub enabled: bool,
     pub passthrough: bool,
     pub pointer_speed: f32,
@@ -26,6 +29,7 @@ impl Default for TouchpadConfig {
     fn default() -> Self {
         Self {
             zones: None,
+            steam: None,
             enabled: false,
             passthrough: false,
             pointer_speed: 1.,
@@ -36,6 +40,7 @@ impl Default for TouchpadConfig {
 }
 impl TouchpadConfig {
     pub fn validate(&self) -> Result<()> {
+        if let Some(settings) = &self.steam { settings.validate()?; }
         if let Some(layout) = &self.zones { layout.validate()?; }
         ensure!(
             [self.pointer_speed, self.scroll_speed]
@@ -51,13 +56,18 @@ pub struct TouchContact {
     pub active: bool,
     pub x: f32,
     pub y: f32,
+    #[serde(default)]
+    pub pressure: f32,
 }
 pub type Contacts = [[TouchContact; 2]; 2];
-pub const SWIPE_PINS: [&str; 4] = [
+const PAD_SWIPES: [[&str;4];2] = flexinput_core::touchzones::SWIPE_PINS;
+pub const SWIPE_PINS: [&str; 12] = [
     "touch_swipe_up",
     "touch_swipe_down",
     "touch_swipe_left",
     "touch_swipe_right",
+    PAD_SWIPES[0][0], PAD_SWIPES[0][1], PAD_SWIPES[0][2], PAD_SWIPES[0][3],
+    PAD_SWIPES[1][0], PAD_SWIPES[1][1], PAD_SWIPES[1][2], PAD_SWIPES[1][3],
 ];
 const SWIPE_BUS: &str = "studio.touch_swipes";
 const SWIPE_OUTPUTS: [&str; 4] = ["dpad_up", "dpad_down", "dpad_left", "dpad_right"];
@@ -184,6 +194,7 @@ pub(crate) struct NativeTouchpad {
     router: zones::Router,
     routing: zones::Routing,
     swipes: NativeSwipes,
+    steam: Option<Box<steam::Router>>,
     config: TouchpadConfig,
     graph: GraphRunner,
     signals: SigMap,
@@ -245,6 +256,7 @@ impl NativeTouchpad {
             router: Default::default(),
             routing: Default::default(),
             swipes: NativeSwipes::new(),
+            steam: None,
             graph: Self::graph(&config),
             config,
             signals: SigMap::default(),
@@ -269,6 +281,7 @@ impl NativeTouchpad {
     pub(crate) fn inherit_contacts(&mut self, previous: &Self) {
         self.contacts = previous.contacts;
         self.split = previous.split;
+        self.set_steam(previous.steam.is_some());
         self.signals.clear();
         self.baseline();
     }
@@ -279,6 +292,7 @@ impl NativeTouchpad {
         self.router = Default::default();
         self.routing = Default::default();
         self.swipes.reset();
+        if let Some(router) = &mut self.steam {router.reset();}
         self.armed = false;
         self.graph.state.clear();
         self.held.clear();
@@ -290,18 +304,40 @@ impl NativeTouchpad {
         self.baseline();
     }
     pub fn split_pad(&self) -> bool { self.split }
-    pub fn zoned(&self) -> bool {
-        self.config.zones.as_ref().is_some_and(|z| z.enabled)
+    pub fn set_steam(&mut self, active:bool) {
+        self.steam = active.then(Box::default);
     }
-    pub fn controls(&mut self, now_ns: u64, snapshot: bool, clicks: [bool; 2]) -> ([bool; 4], [bool; zones::PINS.len()]) {
+    pub fn settings(&self) -> Option<&steam::Settings> {
+        self.config.steam.as_ref().filter(|_| self.steam.is_some())
+    }
+    pub fn steam_buttons(&self) -> Option<&[bool;24]> {
+        self.steam.as_ref().map(|r| &r.buttons)
+    }
+    pub fn direct(&self, pad:usize) -> bool {
+        self.settings().map_or_else(|| !self.zoned(), |s| s.modes[pad] == steam::Mode::Buttons)
+    }
+    pub fn zoned(&self) -> bool {
+        self.settings().is_some() || self.config.zones.as_ref().is_some_and(|z| z.enabled)
+    }
+    pub fn controls(&mut self, now_ns: u64, snapshot: bool, clicks: [bool; 2]) -> ([bool; SWIPE_PINS.len()], [bool; zones::PINS.len()]) {
         let mut contacts = self.fields();
-        if let Some(layout) = self.config.zones.as_ref().filter(|z| z.enabled) {
+        let mut swipes = [false; SWIPE_PINS.len()];
+        if let (Some(router),Some(settings)) = (&mut self.steam, &self.config.steam) {
+            self.routing = router.route(settings, contacts, clicks, now_ns, snapshot);
+            contacts = self.routing.gestures;
+        } else if let Some(layout) = self.config.zones.as_ref().filter(|z| z.enabled) {
             self.routing = self.router.route(layout, contacts, clicks, self.split, now_ns, snapshot);
             contacts = self.routing.gestures;
         }
-        (self.swipes.tick(contacts, self.split, now_ns, snapshot), self.routing.buttons)
+        if self.settings().is_none() {
+            swipes[..4].copy_from_slice(&self.swipes.tick(contacts, self.split, now_ns, snapshot));
+        }
+        if let Some(router) = &mut self.steam {
+            swipes[4..].copy_from_slice(&router.swipes(contacts,now_ns,snapshot));
+        }
+        (swipes, self.routing.buttons)
     }
-    pub fn contact(&mut self, pad: u8, finger: u8, active: bool, x: f32, y: f32) -> bool {
+    pub fn contact(&mut self, pad: u8, finger: u8, active: bool, x: f32, y: f32, pressure: f32) -> bool {
         let Some(slot) = self
             .contacts
             .get_mut(usize::from(pad))
@@ -322,6 +358,7 @@ impl NativeTouchpad {
             active,
             x: if active { x } else { 0. },
             y: if active { y } else { 0. },
+            pressure: if active && pressure.is_finite() { pressure.clamp(0., 1.) } else { 0. },
         };
         true
     }
@@ -350,7 +387,7 @@ impl NativeTouchpad {
             self.armed = true;
         }
         let zoned = self.zoned();
-        let mouse = if zoned {
+        let mouse = if let Some(s) = self.settings() { s.mouse() } else if zoned {
             self.config.zones.as_ref().is_some_and(|z| z.modes.contains(&zones::Mode::Mouse))
         } else { self.config.enabled };
         if !mouse || !self.armed {
@@ -413,6 +450,7 @@ mod tests {
                 active: true,
                 x: 0.5,
                 y: 0.5,
+                pressure: 0.,
             },
             TouchContact::default(),
         ];

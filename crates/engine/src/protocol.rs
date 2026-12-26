@@ -23,6 +23,8 @@ pub struct RunConfig {
     pub dualsense_speaker_volume: u8,
     #[serde(default)]
     pub flydigi_input: crate::sdl::FlydigiInput,
+    #[serde(default)]
+    pub steam_controller: bool,
     pub profile_id: String,
     pub profile: Profile,
     pub profile_file: PathBuf,
@@ -475,6 +477,8 @@ pub struct Status {
     pub profile_id: Option<String>,
     pub profile_name: Option<String>,
     pub device: Option<Device>,
+    #[serde(default)]
+    pub steam_controller: bool,
     pub emitting: bool,
     #[serde(default)]
     pub mapping_paused: bool,
@@ -561,6 +565,7 @@ impl Default for Status {
             profile_id: None,
             profile_name: None,
             device: None,
+            steam_controller: false,
             emitting: false,
             mapping_paused: false,
             binding_capture: false,
@@ -580,7 +585,7 @@ impl Default for Status {
             revision: 0,
             reconnects: 0,
             reload_error: None,
-            buttons: vec![false; 26],
+            buttons: vec![false; crate::profile::BUTTONS.len()],
             axes: [0.0; 6],
             processed_axes: [0.0; 6],
             stick_regions: Default::default(),

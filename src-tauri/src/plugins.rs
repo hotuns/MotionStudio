@@ -262,6 +262,11 @@ fn apply(
             // Reconcile a removed or damaged package with already running surfaces.
             crate::controller_overlay::refresh_plugin(app, state);
         } else {
+            if id == "steamcontroller" && matches!(action, Action::Remove | Action::RemoveData) {
+                let snapshot = state.client.snapshot.lock().map_err(|_| anyhow::anyhow!("Studio busy"))?;
+                ensure!(!snapshot.status.steam_controller,
+                    "请先停止 Steam Controller 2 映射或观察，再卸载插件。");
+            }
             let plugin = Plugin::new(root, id)?;
             let refresh = id == "overlay"
                 && !matches!(action, Action::Pin | Action::Unpin)

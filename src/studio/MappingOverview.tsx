@@ -7,6 +7,8 @@ import {isAnalogGamepadBinding} from '../mapping-triggers';
 import {triggerNames} from './BindingFields';
 import {controllerInputLabel, visibleExtensions, extensionLegend, extensionInfo, type ControllerLayout} from './controller-layout';
 import {ControllerLayoutPicker, useControllerLayout} from './ControllerLayoutPicker';
+import {isTriton} from './steam-controller';
+import {steamAnchors} from './steam-controller-artwork';
 import {actionOutputLabel,gamepadControlLabel} from './GamepadBindingEditor';
 import {motionActionLabels} from './MotionActionEditor';
 import Controller, {pressedControllerButtons} from './Controller';
@@ -48,6 +50,7 @@ type Props={profile:Profile;layerName?:string;layerId:string;entries:OverviewEnt
 type Leader={id:string;points:string;end:[number,number]};
 export function MappingOverview({profile,layerName,layerId,entries,device,status,blocked,onOpen,onAdd,canAdd}:Props) {
   const layout=useControllerLayout(device);
+  const steam=isTriton(device);
   const [selected,setSelected]=useState<string|null>(null);
   const [leaders,setLeaders]=useState<Leader[]>([]);
   const board=useRef<HTMLDivElement>(null),figure=useRef<HTMLDivElement>(null);
@@ -62,17 +65,18 @@ export function MappingOverview({profile,layerName,layerId,entries,device,status
     let frame=0;
     const measure=()=>{
       const svg=preview.querySelector('svg');if(!svg)return;
-      const bounds=container.getBoundingClientRect(),rect=svg.getBoundingClientRect(),view=svg.viewBox.baseVal;
-      if(!rect.width||!bounds.width)return;
+      const bounds=container.getBoundingClientRect(),matrix=svg.getScreenCTM();
+      if(!matrix||!bounds.width)return;
       const next:Leader[]=[];
       for(const group of overviewGroups) {
         if(!group.anchor)continue;
         const card=container.querySelector<HTMLElement>('[data-overview-group="'+group.id+'"]');if(!card)continue;
         const box=card.getBoundingClientRect(),left=group.side==='left';
         const start=[(left?box.right:box.left)-bounds.left,box.top-bounds.top+30];
-        const anchor = layout === 'ps' && group.id === 'left_stick' ? [424,450] :
+        const anchor = steam ? steamAnchors[group.id] : layout === 'ps' && group.id === 'left_stick' ? [424,450] :
           layout === 'ps' && group.id === 'dpad' ? [292,298] : group.anchor;
-        const end:[number,number]=[rect.left-bounds.left+anchor[0]/view.width*rect.width,rect.top-bounds.top+anchor[1]/view.height*rect.height];
+        const point = new DOMPoint(anchor[0],anchor[1]).matrixTransform(matrix);
+        const end:[number,number]=[point.x-bounds.left,point.y-bounds.top];
         next.push({id:group.id,points:[start,[start[0]+(left?16:-16),start[1]],end].map(p=>p.join(',')).join(' '),end});
       }
       setLeaders(next);
@@ -81,7 +85,7 @@ export function MappingOverview({profile,layerName,layerId,entries,device,status
     resize.observe(container);resize.observe(preview);
     container.querySelectorAll('[data-overview-group]').forEach(el=>resize.observe(el));
     frame=requestAnimationFrame(measure);return()=>{resize.disconnect();cancelAnimationFrame(frame);};
-  },[entries,layout]);
+  },[entries,layout,steam]);
   function selectControl(control:string) {
     setSelected(control);
     if (!counts.has(control) && !blocked && canAdd) {
@@ -147,7 +151,7 @@ export function MappingOverview({profile,layerName,layerId,entries,device,status
   }
   return <div className={styles.diagram}>
     <div className={styles.scope}>
-      <div><span>当前草稿</span><strong translate="no">{profile.name}</strong><span className={styles.layer}>{layerName?<><span>基础层</span> + <span translate="no">{layerName}</span></>:'基础层'}</span><ControllerLayoutPicker/></div>
+      <div><span>当前草稿</span><strong translate="no">{profile.name}</strong><span className={styles.layer}>{layerName?<><span>基础层</span> + <span translate="no">{layerName}</span></>:'基础层'}</span><ControllerLayoutPicker device={device}/></div>
       <p>{layerId?'预览基础层与当前编辑层叠加，未叠加其他操作层。点击本层条目编辑；继承条目可前往基础层。':'查看各控件的动作名称和输出按键。点击映射条目编辑，点击手柄控件定位对应条目。'}</p>
     </div>
     <div ref={board} className={styles.board}>

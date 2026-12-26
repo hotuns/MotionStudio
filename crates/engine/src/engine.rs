@@ -149,6 +149,7 @@ pub enum InputEvent {
         active: bool,
         x: f32,
         y: f32,
+        pressure: f32,
     },
     Gyro {
         time: SampleTime,
@@ -678,6 +679,7 @@ fn controls(profile: &Profile, actions: &[Action]) -> (ControlGraph, Vec<PressCo
         .chain(crate::profile::TOUCH_PINS)
         .chain(&crate::touchpad::SWIPE_PINS)
         .chain(&crate::touchpad::zones::PINS)
+        .chain(&crate::touchpad::steam::PINS)
         .chain(&TRIGGER_STAGE_PINS)
         .map(|p| p.to_string())
         .collect();
@@ -1369,7 +1371,7 @@ impl Engine {
         Ok(())
     }
     fn passes_touch(&self) -> bool {
-        self.profile.virtual_gamepad == GamepadTarget::DualSense && self.profile.touchpad.passthrough
+        self.touchpad.settings().is_none() && self.profile.virtual_gamepad == GamepadTarget::DualSense && self.profile.touchpad.passthrough
     }
 
     fn set_raw_input(&mut self, pin: &str, value: Signal) {
@@ -1407,24 +1409,28 @@ impl Engine {
         // control edge and drained input tick, independently of mouse routing.
         let passthrough = self.passes_touch();
         let base = self.base_input.as_mut().unwrap_or(&mut self.input);
-        if passthrough || self.touchpad.zoned() {
-            for pin in ["btn_touchpad", "touch1_active", "touch2_active"] {
+        for (i, pins) in [["touch1_active","btn_touchpad"],["touch2_active","btn_misc2"]].into_iter().enumerate() {
+            if !passthrough && self.touchpad.direct(i) {continue;}
+            for pin in pins {
+                if pin == "btn_misc2" && (!self.touchpad.split_pad() || passthrough) {continue;}
                 self.signals.set_pin(SOURCE, pin, Signal::Bool(false));
                 base.signals.set_pin(SOURCE, pin, Signal::Bool(false));
             }
-            if self.touchpad.split_pad() && self.touchpad.zoned() && !passthrough {
-                self.signals.set_pin(SOURCE, "btn_misc2", Signal::Bool(false));
-                base.signals.set_pin(SOURCE, "btn_misc2", Signal::Bool(false));
-            }
         }
         let (swipes, zones) = if passthrough {
-            ([false; 4], [false; crate::touchpad::zones::PINS.len()])
+            ([false; crate::touchpad::SWIPE_PINS.len()], [false; crate::touchpad::zones::PINS.len()])
         } else {
             let clicks = ["btn_touchpad", "btn_misc2"].map(|pin| {
                 self.raw_signals.get_pin(SOURCE, pin).is_some_and(|s| s.as_bool())
             });
             self.touchpad.controls((time * 1e9) as u64, !filter, clicks)
         };
+        if let Some(buttons) = self.touchpad.steam_buttons() {
+            for (pin, &down) in crate::touchpad::steam::PINS.into_iter().zip(buttons) {
+                self.signals.set_pin(SOURCE, pin, Signal::Bool(!passthrough && down));
+                base.signals.set_pin(SOURCE, pin, Signal::Bool(!passthrough && down));
+            }
+        }
         for (pin, down) in crate::touchpad::SWIPE_PINS.into_iter().zip(swipes)
             .chain(crate::touchpad::zones::PINS.into_iter().zip(zones)) {
             self.signals.set_pin(SOURCE, pin, Signal::Bool(down));
@@ -1597,6 +1603,13 @@ impl Engine {
             if self.profile.virtual_gamepad == GamepadTarget::DualSense {
                 pad.mic_mute = self.source_has_mic_button
                     && self.raw_signals.get_pin(SOURCE, "btn_misc1").is_some_and(|s| s.as_bool());
+            }
+            if let Some(settings) = self.touchpad.settings() {
+                for (i, value) in [&mut pad.left_trigger, &mut pad.right_trigger].into_iter().enumerate() {
+                    if settings.modes[i] == crate::touchpad::steam::Mode::Trigger {
+                        *value = (*value).max((self.touchpad.fields()[i].pressure * 255.).round() as u8);
+                    }
+                }
             }
             if self.passes_touch() {
                 pad.touchpad_click |= self.raw_signals.get_pin(SOURCE, "btn_touchpad").is_some_and(|s| s.as_bool());
@@ -2139,9 +2152,10 @@ impl Engine {
                 active,
                 x,
                 y,
+                pressure,
                 ..
             } => {
-                self.touchpad.contact(pad, finger, active, x, y);
+                self.touchpad.contact(pad, finger, active, x, y, pressure);
                 self.refresh_touch_signals();
                 self.refresh_sticks(now_ns as f64 / 1e9, allow_toggle);
                 self.eval_controls(allow_toggle, now_ns);
@@ -2199,6 +2213,12 @@ impl Engine {
         self.source_has_mic_button = vendor == 0x054c && matches!(product, 0x0ce6 | 0x0df2);
     }
 
+    pub fn set_steam_controller(&mut self, active:bool) {
+        self.touchpad.set_steam(active);
+    }
+    pub fn routed_touch(&self) -> bool {
+        self.touchpad.zoned() && !self.passes_touch()
+    }
     pub fn set_touchpad_count(&mut self, count: u16) {
         self.touchpad.set_count(count);
         self.refresh_touch_signals();

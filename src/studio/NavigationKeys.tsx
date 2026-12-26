@@ -41,7 +41,7 @@ export function MappingShortcuts({value,onChange,disabled}:{value:UiBindings;onC
       <span>{t(label)}</span>
       <PadInputList label={label} parts={parts} min={pair ? 2 : 0} max={2} disabled={disabled}
         placeholder={parts.length ? '添加组合按键' : '选择第一个按键'}
-        choices={except => [{options:buttonNames.map((name,i) => ({
+        choices={except => [{options:buttonNames.slice(0,26).map((name,i) => ({
           label:buttonLabel(i), value:name, localize:false,
           disabled:parts.some((part,j) => j !== except && inputConflict(part,name)),
         }))}]}

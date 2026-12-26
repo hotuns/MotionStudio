@@ -85,8 +85,13 @@ export type FeedbackConfig={flydigi?:FlydigiConfig;flydigi_brightness?:number;le
 export type HapticStatus={route:string;input_peak:number[];output_peak:number[];limited_samples:number;ducked_samples:number;missed_deadlines:number;callback_drops:number;max_write_us:number;max_interval_us:number;clock_corrections:number;buffer_target_ms:number;mode_flags:number[];state:string;received_frames:number;sent_packets:number;dropped_frames:number;underrun_samples:number;clipped_samples:number;queued_ms:number;error:string|null};
 export type TouchZoneMode='touch'|'mouse'|'swipe'|'off';
 export type TouchZones={enabled:boolean;columns:number[];rows:number[];modes:TouchZoneMode[]};
-export type TouchpadConfig={zones?:TouchZones;enabled:boolean;passthrough?:boolean;pointer_speed:number;scroll_speed:number;natural_scroll:boolean};
-export type TouchContact={active:boolean;x:number;y:number};
+export type SteamPadMode='buttons'|'mouse'|'swipe'|'trigger'|'off'|'zones';
+export type SteamSettings={
+  modes:[SteamPadMode,SteamPadMode];layouts:[TouchZones,TouchZones];
+  force:[number,number];click:[boolean,boolean];motion:[boolean,boolean];trigger_click:boolean;hd:boolean;
+};
+export type TouchpadConfig={steam?:SteamSettings;zones?:TouchZones;enabled:boolean;passthrough?:boolean;pointer_speed:number;scroll_speed:number;natural_scroll:boolean};
+export type TouchContact={pressure?:number;active:boolean;x:number;y:number};
 export type JsmFile = {name:string;text:string};
 export type TriggerStageMode = 'no_full'|'no_skip'|'no_skip_exclusive'|'may_skip'|'must_skip'|'may_skip_r'|'must_skip_r';
 export type TriggerStagesConfig = {left_soft_threshold?:number;right_soft_threshold?:number;left_mode:TriggerStageMode;right_mode:TriggerStageMode;soft_threshold:number;skip_delay_ms:number};
@@ -151,7 +156,7 @@ export type ControllerLights={mode:'game'|'solid'|'breathe'|'battery'|'layer'|'r
 export type Notifications = {mapping:boolean;profile:boolean;fault:boolean;battery:boolean;connection:boolean;saved:boolean;software:boolean;plugins:boolean;monitor:string|null};
 export type FlydigiInput='auto'|'native'|'sdl';
 export type Settings = {shortcuts_enabled?:boolean;flydigi_inputs?:Record<string,FlydigiInput>;game_detection?:GameDetection;auto_start_mapping?:boolean;map_on_connect?:boolean;stop_on_disconnect?:boolean;notifications?:Notifications;close_to_tray?:boolean;battery_threshold?:number;dualsense_lights?:ControllerLights;dualsense_speaker_volume?:number;quick_panels?:boolean;ui_bindings?:UiBindings;onboarding_pending?:boolean;language_selection_pending?:boolean;games?:LibraryGame[];controller_overlay?:ControllerOverlayConfig;mouse_display_sync?:boolean;io_rates?:IoRates;language?:'zh-CN'|'en';update_source?:UpdateSource|null;hide_targets?:Record<string,string>;hide_interfaces?:Record<string,string[]>;hide_overrides?:Record<string,boolean>;auto_hide:boolean;overlay_enabled:boolean;overlay_duration_ms:number;overlay_position:'top_left'|'top_right'|'bottom_left'|'bottom_right';version:number;selected_profile:string;device_path:string;device_profiles?:Record<string,string>;cursor_enabled:boolean;cursor_debounce_ms?:number;cursor_shown:Target;cursor_hidden:Target;shortcut_profile:string|null;shortcut_key:Shortcut|null;shortcut_pad?:string|null;shortcut_rules?:ShortcutRule[]|null;calibrations:Record<string,number[]>;motion_calibrations:Record<string,SensorCalibration>};
-export type Device = {apex_input?:{sdl_available:boolean;sdl_motion:boolean;native?:{model:number;firmware:number;wireless:boolean;compatible:boolean}|null};touchpads?:number;rumble?:boolean;lightbar?:boolean;id:number;name:string;vendor:number;product:number;path:string;origin:'physical'|'virtual'|'unknown';gyro:boolean;gamepad:boolean;accelerometer:boolean;buttons:string[];open_error?:string};
+export type Device = {steam_controller?:boolean;apex_input?:{sdl_available:boolean;sdl_motion:boolean;native?:{model:number;firmware:number;wireless:boolean;compatible:boolean}|null};touchpads?:number;rumble?:boolean;lightbar?:boolean;id:number;name:string;vendor:number;product:number;path:string;origin:'physical'|'virtual'|'unknown';gyro:boolean;gamepad:boolean;accelerometer:boolean;buttons:string[];open_error?:string};
 export type NavCommand='up'|'down'|'left'|'right'|'confirm'|'back'|'edit'|'save'|'sidebar'|'menu'|'previous_zone'|'next_zone';
 export type MappingStatus={name:string;input:string;output:string;trigger:NonNullable<TriggerSettings['trigger']>;active:boolean;latched:boolean;reason:string};
 export type GyroQuality = {
@@ -212,7 +217,7 @@ export type ComponentKind = 'hidmaestro' | 'hidhide' | 'vigem' | 'usbip';
 export type RemovalMethod = 'direct' | 'uninstaller' | 'driver' | 'windows';
 export type ComponentRemoval = {kind: ComponentKind; method: RemovalMethod};
 export type ComponentStatus = {supported?:boolean;vigemPackages?:string[];bundledVersions?:Partial<Record<ComponentKind,string>>;uninstallMethods?:Partial<Record<ComponentKind, RemovalMethod>>;usbip?:{status:string;error:string|null};hidmaestro?:{status:string;error:string|null};hidhide:{status:string;error:string|null};vigem:{status:string;error:string|null};cliAvailable:boolean;controlAvailable:boolean;hidhideSession?:boolean;cloakEnabled:boolean;inverse:boolean;engineAllowed:boolean|null;enginePath:string;hiddenCount:number;managedCount:number;error:string|null;devices:{id:string;name:string;description:string;listed:boolean;managed:boolean;xinputAvailable:boolean;sharedFunctions:number}[]};
-export const buttonNames = ['south','east','west','north','back','guide','start','left_stick_click','right_stick_click','left_shoulder','right_shoulder','dpad_up','dpad_down','dpad_left','dpad_right','misc1','right_paddle1','left_paddle1','right_paddle2','left_paddle2','touchpad','misc2','misc3','misc4','misc5','misc6'] as const;
+export const buttonNames = ['south','east','west','north','back','guide','start','left_stick_click','right_stick_click','left_shoulder','right_shoulder','dpad_up','dpad_down','dpad_left','dpad_right','misc1','right_paddle1','left_paddle1','right_paddle2','left_paddle2','touchpad','misc2','misc3','misc4','misc5','misc6','cap_l','cap_r','grip_l','grip_r'] as const;
 export const labels:Record<string,string> = {south:'A / 南键',east:'B / 东键',west:'X / 西键',north:'Y / 北键',back:'View / 返回',guide:'主菜单',start:'Menu / 开始',left_stick_click:'左摇杆按下',right_stick_click:'右摇杆按下',left_shoulder:'LB / 左肩键',right_shoulder:'RB / 右肩键',dpad_up:'方向键 ↑',dpad_down:'方向键 ↓',dpad_left:'方向键 ←',dpad_right:'方向键 →',left_trigger:'LT / 左扳机',right_trigger:'RT / 右扳机',left_stick_up:'左摇杆 ↑',left_stick_down:'左摇杆 ↓',left_stick_left:'左摇杆 ←',left_stick_right:'左摇杆 →',right_stick_up:'右摇杆 ↑',right_stick_down:'右摇杆 ↓',right_stick_left:'右摇杆 ←',right_stick_right:'右摇杆 →',left_paddle1:'左背键 1',right_paddle1:'右背键 1',left_paddle2:'左背键 2',right_paddle2:'右背键 2',touchpad:'触摸板按下'};
 for(let n=1;n<=6;n++) labels['misc'+n]='扩展键 '+n;
 Object.assign(labels,{touch1:'触摸接触 1',touch2:'触摸接触 2',left_stick_outer:'左摇杆外圈',left_stick_inner:'左摇杆内圈',right_stick_outer:'右摇杆外圈',right_stick_inner:'右摇杆内圈'});
@@ -236,7 +241,14 @@ export const swipeInputs = ['touch_swipe_up','touch_swipe_down','touch_swipe_lef
 Object.assign(labels,{touch_swipe_up:'触摸板上滑',touch_swipe_down:'触摸板下滑',touch_swipe_left:'触摸板左滑',touch_swipe_right:'触摸板右滑'});
 export const zoneInputs = Array.from({length:12},(_,i)=>(i<6?'touch_zone_':'touch_zone_press_')+(i%6+1));
 ['触摸区 1','触摸区 2','触摸区 3','触摸区 4','触摸区 5','触摸区 6','触摸区 1 按下','触摸区 2 按下','触摸区 3 按下','触摸区 4 按下','触摸区 5 按下','触摸区 6 按下'].forEach((name,i)=>{labels[zoneInputs[i]]=name});
-export const inputs = [...swipeInputs,...zoneInputs,'touch1','touch2','left_stick_outer','left_stick_inner','right_stick_outer','right_stick_inner',...Object.keys(ringSectorLabels),...buttonNames,'left_trigger','right_trigger',...triggerStageInputs,'left_stick_up','left_stick_down','left_stick_left','left_stick_right','right_stick_up','right_stick_down','right_stick_left','right_stick_right'];
+Object.assign(labels,{cap_l:'左摇杆触摸',cap_r:'右摇杆触摸',grip_l:'左握把感应',grip_r:'右握把感应'});
+export const dualTouchInputs = [1,2].flatMap(n=>[...swipeInputs,...zoneInputs].map(pin=>{
+  const id=pin.replace('touch_', 'touch'+n+'_');
+  const side=n===1?'左板':'右板';
+  labels[id]=side+' · '+labels[pin];
+  return id;
+}));
+export const inputs = [...dualTouchInputs,...swipeInputs,...zoneInputs,'touch1','touch2','left_stick_outer','left_stick_inner','right_stick_outer','right_stick_inner',...Object.keys(ringSectorLabels),...buttonNames,'left_trigger','right_trigger',...triggerStageInputs,'left_stick_up','left_stick_down','left_stick_left','left_stick_right','right_stick_up','right_stick_down','right_stick_left','right_stick_right'];
 export const chordParts=(value:string)=>value.split('+').map(v=>v.trim()).filter(Boolean);
 export const inputLabel=(value:string)=>chordParts(value).map(v=>t(labels[v]??v)).join(' + ');
 export const gyroInputs = (value: string) => value.split(/[+|]/).map(input => input.trim());

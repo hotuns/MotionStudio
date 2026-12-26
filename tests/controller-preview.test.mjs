@@ -19,7 +19,7 @@ const compiled=await build({
 const {loadParts,updateParts}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 const accent=new Color('#8bd12a');
 
-for(const model of ['xbox-one','xbox-360','dualsense','dualshock-4','switch-pro']) {
+for(const model of ['xbox-one','xbox-360','dualsense','dualshock-4','switch-pro','steam-controller']) {
   test(model+': both sticks project in the physical SDL direction and release cleanly',async()=>{
     const bytes=await readFile(new URL('../src/studio/controller-models/'+model+'.glb',import.meta.url));
     const {scene}=await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');
@@ -58,3 +58,30 @@ for(const model of ['xbox-one','xbox-360','dualsense','dualshock-4','switch-pro'
     }
   });
 }
+
+test('SC2 pads follow separate surfaces and the model releases paddles, grips and caps',async()=>{
+  const bytes=await readFile(new URL('../src/studio/controller-models/steam-controller.glb',import.meta.url));
+  const {scene}=await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');
+  const parts=loadParts(scene);
+  const byName=name=>parts.find(part=>part.name===name);
+  const highlighted=name=>byName(name).materials.some(material=>material.emissiveIntensity>0);
+  const buttons=Array(30).fill(false);
+  for(const i of [15,16,19,21,26,29])buttons[i]=true;
+  const finger={active:true,x:.8,y:.8};
+  const left=byName('touch_point1'), right=byName('touch_point2');
+  updateParts(parts,accent,{buttons,touches:[[finger,finger],[]]});
+  assert.equal(left.node.visible,true);
+  assert.equal(right.node.visible,false);
+  for(const name of ['misc1','paddle_r1','paddle_l2','touchpad2','left_cap','right_gripsense'])assert.ok(highlighted(name),name);
+  for(const name of ['paddle_l1','paddle_r2','touchpad','right_cap','left_gripsense'])assert.ok(!highlighted(name),name);
+  updateParts(parts,accent,{buttons:[],touches:[[],[finger]]});
+  assert.equal(left.node.visible,false);
+  assert.equal(right.node.visible,true);
+  assert.ok(right.node.position.y<right.restPosition.y);
+  assert.ok(right.node.position.x>right.restPosition.x && right.node.position.z>right.restPosition.z);
+  assert.ok(!byName('right_gripsense').node.visible);
+  assert.ok(!highlighted('paddle_r1'));
+  updateParts(parts,accent);
+  assert.equal(right.node.visible,false);
+  assert.ok(right.node.position.equals(right.restPosition));
+});

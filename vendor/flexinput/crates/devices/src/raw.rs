@@ -21,7 +21,7 @@ pub enum RawEvent {
         index: u8,
         value: i16,
     },
-    Touch {time:SampleTime,pad:u8,finger:u8,active:bool,x:f32,y:f32},
+    Touch {time:SampleTime,pad:u8,finger:u8,active:bool,x:f32,y:f32,pressure:f32},
     Gyro {
         time: SampleTime,
         value: [f32; 3],
@@ -183,7 +183,7 @@ pub(crate) unsafe fn capture(event: &sdl3::sys::events::SDL_Event) -> bool {
     } else if [SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN.0,SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION.0,SDL_EVENT_GAMEPAD_TOUCHPAD_UP.0].contains(&ty) {
         let e=unsafe{event.gtouchpad};
         if (0..2).contains(&e.touchpad)&&(0..2).contains(&e.finger) {
-            capture.push(e.which.into(),RawEvent::Touch{time:time(e.timestamp,0),pad:e.touchpad as u8,finger:e.finger as u8,active:ty!=SDL_EVENT_GAMEPAD_TOUCHPAD_UP.0,x:e.x,y:e.y});
+            capture.push(e.which.into(),RawEvent::Touch{time:time(e.timestamp,0),pad:e.touchpad as u8,finger:e.finger as u8,active:ty!=SDL_EVENT_GAMEPAD_TOUCHPAD_UP.0,x:e.x,y:e.y,pressure:e.pressure});
         }
     } else if ty == SDL_EVENT_GAMEPAD_REMOVED.0 {
         let e = unsafe { event.gdevice };

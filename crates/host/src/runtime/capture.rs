@@ -164,6 +164,7 @@ impl PollDriver {
 
 struct Shared {
     audio_gate: Arc<AtomicBool>,
+    steam_feedback: AtomicBool,
     light_error: AtomicBool,
     power: Mutex<Option<motion_core::sdl::PowerInfo>>,
     driver: PollDriver,
@@ -190,6 +191,7 @@ impl Shared {
                 ..Default::default()
             }),
             audio_gate: Default::default(),
+            steam_feedback: AtomicBool::new(false),
             light_error: AtomicBool::new(false),
             power: Mutex::default(),
             feedback: Mutex::default(),
@@ -290,6 +292,7 @@ impl Worker {
             *self.shared.power.lock().unwrap() = power;
         }
         let watermark = Sdl::now_ns();
+        self.sdl.steam_feedback(self.shared.steam_feedback.load(Ordering::Acquire));
         let stages = self.sdl.poll_timed()?;
         let mut events = Samples::new();
         let (mut excess, captured) = self.sdl.drain_capture_batch()?;
@@ -590,9 +593,9 @@ impl Capture {
     pub fn power(&self) -> Option<motion_core::sdl::PowerInfo> {
         self.shared.power.lock().ok()?.clone()
     }
-    pub fn select(&self, id: u32, path:String, gyro: bool, sensors: bool, mode:motion_core::sdl::FlydigiInput) -> Result<(Device, Option<Vec<u8>>)> {
+    pub fn select(&self, id: u32, path:String, gyro: bool, sensors: bool, mode:motion_core::sdl::FlydigiInput, steam_plugin:bool) -> Result<(Device, Option<Vec<u8>>)> {
         self.call(move |worker| {
-            let device = worker.sdl.select_input(id, Some(&path), gyro, sensors, mode)?;
+            let device = worker.sdl.select_input(id, Some(&path), gyro, sensors, mode, steam_plugin)?;
             worker.indicators = Default::default();
             worker.shared.light_error.store(false, Ordering::Release);
             worker.shared.feedback.lock().unwrap().indicators = None;
@@ -621,6 +624,14 @@ impl Capture {
         self.current = Samples::new().into_iter();
         self.last_poll = Instant::now();
         Ok(snapshot)
+    }
+
+    pub fn steam_feedback(&self, active:bool) {
+        self.shared.steam_feedback.store(active,Ordering::Release);
+    }
+
+    pub fn configure_steam(&self, settings:Option<motion_core::touchpad::steam::Settings>, emit:bool) -> Result<()> {
+        self.post(move |worker| {worker.sdl.configure_steam(settings,emit);Ok(())})
     }
 
     pub fn set_sensors(&self, enabled: bool, gyro: bool) -> Result<()> {

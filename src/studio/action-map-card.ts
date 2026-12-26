@@ -2,6 +2,7 @@ import {t} from '../i18n';
 import type {Profile} from '../types';
 import {dualShockLabels} from './controller-layout';
 import {controllerShell, GENERIC_PATHS} from './controller-artwork';
+import {steamCardArtwork} from './steam-controller-artwork';
 import {buildActionMapData, guideRows, type ActionMapCardLayout, type ActionMapCardOptions,
   type ActionMapGroup, type ActionMapRow} from './action-map-data';
 export {buildActionMapData, type ActionMapCardLayout, type ActionMapCardOptions,
@@ -32,6 +33,7 @@ function textMetrics(size: number, weight: number) {
 }
 
 function controllerArtworkSvg(layout: ActionMapCardLayout, bound: Set<string>, palette: Record<string, string>): string {
+  if (layout === 'steam') return steamCardArtwork(bound, palette);
   const ps = layout === 'ps';
   const face = ps ? dualShockLabels : {north:'Y',east:'B',south:'A',west:'X'};
 

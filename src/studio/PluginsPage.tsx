@@ -105,7 +105,7 @@ function PluginRow({id,item,manager,open}:{id:PluginId;item?:PluginStatus;manage
         {enabled&&<button type="button" className={'primary-btn '+p.primary} disabled={busy} onClick={open}>{labels.open}</button>}
       </div>
     </div>
-    {confirm&&<Dialog title="卸载插件" description={id==='flydigi'?'已保存的飞智反馈会继续随游戏配置生效。如需关闭，请先在控制中心停用效果。':id==='dualsense'?'卸载后停止灯光控制。手柄音频和游戏配置保持不变。':id==='filters'?'已保存的滤波器会继续运行，仍可在体感设置中停用或删除。':id==='overlay'?'卸载将关闭桌面悬浮窗、OBS 源和游戏内快捷面板。显示设置会保留。':
+    {confirm&&<Dialog title="卸载插件" description={id==='steamcontroller'?'卸载后使用通用 SDL 输入，保留已保存的双板设置和按键绑定。':id==='flydigi'?'已保存的飞智反馈会继续随游戏配置生效。如需关闭，请先在控制中心停用效果。':id==='dualsense'?'卸载后停止灯光控制。手柄音频和游戏配置保持不变。':id==='filters'?'已保存的滤波器会继续运行，仍可在体感设置中停用或删除。':id==='overlay'?'卸载将关闭桌面悬浮窗、OBS 源和游戏内快捷面板。显示设置会保留。':
         labels.purge?'默认保留插件数据，重新安装后可以继续使用。':'卸载后会移除侧栏入口，已导出的采样文件会保留。'} onClose={()=>ask(false)}
       onSubmit={()=>{ask(false);void run(clear?'remove_data':'remove',id)}}
       actions={<><button type="button" autoFocus className="secondary-btn" onClick={()=>ask(false)}>取消</button>

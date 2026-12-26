@@ -1,3 +1,4 @@
+import {hasSteamKeys, isTriton, steamExtra, steamLabel} from './steam-controller';
 import type { Device, FlydigiInput } from '../types';
 import type { OverlayDevice } from '../controller-overlay';
 import { t } from '../i18n';
@@ -6,6 +7,7 @@ import { padInputLabel } from './controller-catalog';
 export type ControllerLayout = 'xbox' | 'ps';
 export type ControllerIdentity = Pick<OverlayDevice, 'name' | 'vendor' | 'product'> & {
   buttons?: readonly string[];
+  steam_controller?:boolean;
   inputPending?: boolean;
   apex_input?: {native?: {compatible:boolean}|null; sdl_available?:boolean};
 };
@@ -23,6 +25,7 @@ export function editorController(device:Device|null, mode:FlydigiInput, previous
 }
 
 export function controllerModel(device: ControllerIdentity) {
+  if (isTriton(device)) return 'steamController';
   const { vendor, product, name } = device;
   if ((vendor === 0x054c && [0x0ce6, 0x0df2].includes(product)) || /dualsense/i.test(name)) return 'dualSense';
   if ((vendor === 0x054c && [0x05c4, 0x09cc, 0x0ba0].includes(product)) || /dualshock\s*4/i.test(name)) return 'dualShock4';
@@ -64,7 +67,7 @@ export function apexKeyName(input:string) {
 }
 
 export function controllerInputLabel(input: string, layout: ControllerLayout, split = false, device?:ControllerIdentity|null) {
-  const physical = hasApexKeys(device) && apexKeyName(input);
+  const physical = (hasSteamKeys(device) && steamLabel(input)) || (hasApexKeys(device) && apexKeyName(input));
   if (physical) return physical;
   const label = t(padInputLabel(input, split));
   if (layout === 'xbox') return label;
@@ -74,10 +77,11 @@ export function controllerInputLabel(input: string, layout: ControllerLayout, sp
 }
 
 export const extensionControls = ['left_paddle1', 'left_paddle2', 'right_paddle1', 'right_paddle2',
-  'misc1', 'misc2', 'misc3', 'misc4', 'misc5', 'misc6'] as const;
+  'misc1', 'misc2', 'misc3', 'misc4', 'misc5', 'misc6', 'cap_l', 'cap_r', 'grip_l', 'grip_r'] as const;
 type Extension = typeof extensionControls[number];
 export const extensionLegends: Record<Extension, string> = {
   left_paddle1: 'LP1', left_paddle2: 'LP2', right_paddle1: 'RP1', right_paddle2: 'RP2',
+  cap_l:'LS Touch', cap_r:'RS Touch', grip_l:'Grip L', grip_r:'Grip R',
   misc1: 'EXT1', misc2: 'EXT2', misc3: 'EXT3', misc4: 'EXT4', misc5: 'EXT5', misc6: 'EXT6',
 };
 
@@ -86,10 +90,11 @@ export function isExtension(input:string): input is Extension {
 }
 
 export function extensionLegend(input:Extension, device?:ControllerIdentity|null) {
-  return (hasApexKeys(device) && apexKeyName(input)) || extensionLegends[input];
+  return (hasSteamKeys(device) && steamLabel(input)) || (hasApexKeys(device) && apexKeyName(input)) || extensionLegends[input];
 }
 
 export function unavailableExtension(input:string,device?:ControllerIdentity|null) {
+  if(steamExtra(input))return !hasSteamKeys(device);
   if(!hasApexKeys(device)||!isExtension(input)||!device?.buttons||device.inputPending)return false;
   // Discovery may list a native-only collection before the first EF report.
   if(!device.apex_input?.native && device.apex_input?.sdl_available===false)return false;
@@ -108,14 +113,15 @@ export function extensionWarning(inputs:readonly string[],device?:ControllerIden
 export function extensionInfo(input:Extension,device?:ControllerIdentity|null) {
   const common=t(padInputLabel(input));
   const physical=controllerInputLabel(input,'xbox',false,device);
-  const mode=device?.apex_input?.native?t('飞智原生输入'):
+  const mode=hasSteamKeys(device)?'Steam Controller 2':device?.apex_input?.native?t('飞智原生输入'):
     !device||device.inputPending||device.apex_input?.sdl_available===false?'':'SDL';
   return [physical,physical!==common&&t('通用名称')+' · '+common,t('内部键值')+' · '+input,
     mode&&t('输入方式')+' · '+mode,extensionWarning([input],device)].filter(Boolean).join('\n');
 }
 
 export function visibleExtensions(device:ControllerIdentity|null|undefined, used:(key:string)=>boolean){
-  if(!hasApexKeys(device))return extensionControls;
+  if(hasSteamKeys(device))return extensionControls.filter(key=>!['misc2','misc5','misc6'].includes(key)||used(key)&&key!=='misc2');
+  if(!hasApexKeys(device))return extensionControls.filter(key=>!steamExtra(key)||used(key));
   // Keep bindings from other controllers editable, even when this pad lacks their buttons.
   return (['right_paddle1','left_paddle1','right_paddle2','left_paddle2','misc2','misc3','misc4','misc5','misc1','misc6'] as const)
     .filter(key=>{

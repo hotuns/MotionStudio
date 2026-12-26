@@ -6,7 +6,7 @@ import type {Entry,Gyro} from '../types';
 import {actionMapImageUrl,buildActionMapSvg} from './action-map-card';
 import s from './Lab.module.css';
 
-type Panel={key:string;entry:Entry;language:Language;revision:number;layers:string[];sony:boolean};
+type Panel={key:string;entry:Entry;language:Language;revision:number;layers:string[];sony:boolean;steam?:boolean};
 export default function QuickPanel({map}:{map:boolean}){
   useLanguage();
   const [data,setData]=useState<Panel>();
@@ -34,7 +34,7 @@ export default function QuickPanel({map}:{map:boolean}){
   },[]);
   useEffect(()=>{
     if(!map||!data)return;
-    const svg=buildActionMapSvg(data.entry.profile,{layout:data.sony?'ps':'xbox',theme:'dark',
+    const svg=buildActionMapSvg(data.entry.profile,{layout:data.steam?'steam':data.sony?'ps':'xbox',theme:'dark',
       style:'controller',showOutputs:true,layerName:data.layers.join(' · ')});
     // The Studio image policy allows inline SVG data, but blocks blob URLs.
     setUrl(actionMapImageUrl(svg));

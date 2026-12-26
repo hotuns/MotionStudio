@@ -307,7 +307,7 @@ impl SdlBackend {
         for touchpad in 0..pad.num_touchpads.min(2) {
             for (finger,contact) in read_touchpad_fingers(self.raw_selected.unwrap(),i32::from(touchpad)).into_iter().enumerate() {
                 let (x,y)=contact.unwrap_or((0.,0.));
-                out.push(RawEvent::Touch{time,pad:touchpad as u8,finger:finger as u8,active:contact.is_some(),x,y});
+                out.push(RawEvent::Touch{time,pad:touchpad as u8,finger:finger as u8,active:contact.is_some(),x,y,pressure:0.});
             }
         }
         out

@@ -1,3 +1,4 @@
+import {hasSteamKeys,steamTouchGroups} from './steam-controller';
 import {hasDelay} from '../mapping-triggers';
 import {useStickZones} from './StickZones';
 import {useMemo, useState} from 'react';
@@ -101,7 +102,7 @@ export function SimpleMappingView({
   baseProfile,
   layerId,
   layerName,
-  entries,
+  entries: sourceEntries,
   device,
   status,
   blocked,
@@ -129,10 +130,16 @@ export function SimpleMappingView({
 }: Props) {
   const layout = useControllerLayout(device);
   const [requested, setSelected] = useState<string | null>(initialTouch ? 'touchpad' : initialStick ? initialStick+'_stick_inner' : null);
+  const steam=hasSteamKeys(device);
+  const entries=useMemo(()=>steam?sourceEntries.map(entry=>entry.controls.includes('misc2')
+    ?{...entry,controls:[...new Set(entry.controls.map(key=>key==='misc2'?'touchpad':key))]}:entry):sourceEntries,[sourceEntries,steam]);
+  const touchControl=(key:string)=>steam&&key==='misc2'?'touchpad':physicalControl(key);
   const zones = profile.touchpad?.zones;
   const grouped = zones?.enabled && !(profile.virtual_gamepad==='dualsense' && profile.touchpad?.passthrough);
   const touchGroups: {name:string; status?:string; options:typeof touchpadSubInputs}[] = [];
-  if (grouped) {
+  if (steam && (profile.touchpad?.steam || !grouped && !(profile.virtual_gamepad==='dualsense' && profile.touchpad?.passthrough))) {
+    touchGroups.push(...steamTouchGroups(profile.touchpad?.steam));
+  } else if (grouped) {
     const swipeZones:string[] = [];
     zones.modes.forEach((mode,i)=>{
       const name=t(labels[zoneInputs[i]]);
@@ -143,7 +150,7 @@ export function SimpleMappingView({
     if(swipeZones.length) touchGroups.push({name:swipeZones.join(' / '),options:touchpadSubInputs.slice(3)});
   } else touchGroups.push({name:'',options:touchpadSubInputs});
   const availableTouch = touchGroups.flatMap(g=>g.options.map(([id])=>id));
-  const selected = requested && physicalControl(requested)==='touchpad' && !availableTouch.includes(requested)
+  const selected = requested && touchControl(requested)==='touchpad' && !availableTouch.includes(requested)
     ? availableTouch[0] ?? 'touchpad' : requested;
   const [hovered, setHovered] = useState<string | null>(null);
   const [assigningIndex, setAssigningIndex] = useState<number | null>(null);
@@ -173,7 +180,7 @@ export function SimpleMappingView({
     () => extensionControls.some(control => (counts.get(control) ?? 0) > 0),
     [counts],
   );
-  const extensionsVisible = showExtensions || hasMappedExtensions || (selected !== null && (extensionControls as readonly string[]).includes(selected));
+  const extensionsVisible = steam || showExtensions || hasMappedExtensions || (selected !== null && (extensionControls as readonly string[]).includes(selected));
 
   const pressed = [...pressedControllerButtons(status)];
   const controlName = (control: string) =>
@@ -224,7 +231,7 @@ export function SimpleMappingView({
     };
   }
 
-  const physical = selected ? physicalControl(selected) : null;
+  const physical = selected ? touchControl(selected) : null;
   const selectedStick = physical && padLayout.sticks.includes(physical) ? physical : null;
   const selectedTrigger = physical && padLayout.triggers.includes(physical) ? physical : null;
   const selectedTouchpad = physical === 'touchpad';
@@ -238,14 +245,14 @@ export function SimpleMappingView({
     for (const entry of entries) {
       if (!entry.controls.includes(physical)) continue;
       for (const input of entryInputs(entry)) {
-        if (physicalControl(input) !== physical) continue;
+        if (touchControl(input) !== physical) continue;
         const items = byInput.get(input);
         if (items) items.push(entry);
         else byInput.set(input, [entry]);
       }
     }
     return byInput;
-  }, [entries, physical]);
+  }, [entries, physical, steam]);
 
   const selectedEntries = useMemo(() => {
     if (!selected) return [];
@@ -375,7 +382,7 @@ export function SimpleMappingView({
     <div className={styles.workspace} data-pad-zone="mapping-simple">
       <div className={styles.stage} data-assigning={!!activeAssigning}>
         <div className={styles.stageTop}>
-          <ControllerLayoutPicker />
+          <ControllerLayoutPicker device={device} />
           {layerName && (
             <span className={styles.layerBadge}>
               <strong translate="no">{layerName}</strong>
@@ -416,6 +423,11 @@ export function SimpleMappingView({
             controlHints={controlHints}
             showAllControls
             showBindingCounts={false}
+            selectedPad={selectedTouchpad&&selected?(selected.startsWith('touch2')||selected==='misc2'?1:0):undefined}
+            onSelectPad={locked||!steam?undefined:side=>{
+              const first=availableTouch.find(key=>key.startsWith(side?'touch2':'touch1')||key===(side?'misc2':'touchpad'));
+              setSelected(first??'touchpad');
+            }}
             selectedControl={physical ?? selected}
             onSelectControl={locked ? undefined : handleSelectControl}
             onHoverControl={setHovered}

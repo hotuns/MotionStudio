@@ -1258,3 +1258,86 @@ mod tests {
         assert_eq!(m.len(), n, "duplicate pairs in resolve_mapping output");
     }
 }
+
+// Studio: selected Steam / PCM pins and scales from FlexInput v0.19.0.
+pub const CAPACITIVE_PINS: [&str; 8] = [
+    "btn_misc3", "btn_misc4", "btn_misc5", "btn_misc6",
+    "btn_cap_l", "btn_cap_r", "btn_grip_l", "btn_grip_r",
+];
+
+/// The sensors the raw Steam Controller reader publishes: stick caps and grips,
+/// under their own names.
+pub const STEAM_RAW_CAPACITIVE_MASK: u8 = 0b1111_0000;
+
+
+pub const TOUCH_CLICK_AT_PINS: [&str; 2] = ["__touch1_click_at", "__touch2_click_at"];
+
+/// Cards reading a pad's press own its click (left then right): 1 while any
+/// does, and how many of their click points the press is past. The pad plays
+/// its click feedback as that count goes up and down instead of at its own
+/// click, which then stays quiet.
+pub const PAD_CLICK_CARD_PINS: [[&str; 2]; 2] = [
+    ["pad_click_cards_l", "pad_click_passed_l"],
+    ["pad_click_cards_r", "pad_click_passed_r"],
+];
+
+pub const WIDE_HZ: (f32, f32) = (40.0, 2000.0);
+
+/// How a pad reads a frequency pin's 0–1 as a pitch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PitchScale {
+    /// A DualSense's actuators: straight across
+    /// [`haptic_pcm::FREQ_MIN_HZ`](crate::haptic_pcm::FREQ_MIN_HZ)..`FREQ_MAX_HZ`.
+    DualSense,
+    /// A Switch Pro's HD rumble: its frequency table, [`SWITCH_HD_HZ`].
+    Switch,
+    /// [`WIDE_HZ`], evenly by octave.
+    Wide,
+}
+
+impl PitchScale {
+    /// The pitch at `v` (0–1).
+    pub fn hz(self, v: f32) -> f32 {
+        use crate::haptic_pcm::{FREQ_MAX_HZ, FREQ_MIN_HZ};
+        let v = v.clamp(0.0, 1.0);
+        match self {
+            PitchScale::DualSense => FREQ_MIN_HZ + (FREQ_MAX_HZ - FREQ_MIN_HZ) * v,
+            PitchScale::Switch => SWITCH_HD_HZ.0 * 2f32.powf(v * 126.0 / 32.0),
+            PitchScale::Wide => WIDE_HZ.0 * (WIDE_HZ.1 / WIDE_HZ.0).powf(v),
+        }
+    }
+
+    /// The 0–1 that plays `hz`, held to the scale's ends.
+    pub fn value(self, hz: f32) -> f32 {
+        use crate::haptic_pcm::{FREQ_MAX_HZ, FREQ_MIN_HZ};
+        match self {
+            PitchScale::DualSense => ((hz - FREQ_MIN_HZ) / (FREQ_MAX_HZ - FREQ_MIN_HZ)).clamp(0.0, 1.0),
+            PitchScale::Switch => switch_hd_freq(hz),
+            PitchScale::Wide => ((hz.max(1.0) / WIDE_HZ.0).ln() / (WIDE_HZ.1 / WIDE_HZ.0).ln()).clamp(0.0, 1.0),
+        }
+    }
+
+    /// `v` on this scale, as the same pitch on `to`.
+    pub fn to(self, v: f32, to: PitchScale) -> f32 {
+        if self == to { v } else { to.value(self.hz(v)) }
+    }
+
+    /// The scale a pad with `pad_pins` reads its frequency pin `pin` on, or `None`
+    /// for a pin that carries no pitch (a trigger's effect rate is a byte).
+    pub fn of_pin<'a>(pin: &str, pad_pins: impl IntoIterator<Item = &'a str>) -> Option<PitchScale> {
+        if !pin.ends_with("_freq") {
+            return None;
+        }
+        if pin.starts_with("grip") || pin.starts_with("tp_") {
+            Some(PitchScale::Wide)
+        } else if pin.starts_with("ds_") {
+            Some(PitchScale::DualSense)
+        } else if pin.starts_with("hd") {
+            // The Switch Pro layout's legacy pin tells its pads apart.
+            let switch = pad_pins.into_iter().any(|p| p == "hd_rumble_l");
+            Some(if switch { PitchScale::Switch } else { PitchScale::DualSense })
+        } else {
+            None
+        }
+    }
+}

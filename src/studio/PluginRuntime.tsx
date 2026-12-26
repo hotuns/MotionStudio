@@ -11,6 +11,7 @@ type Modules={
   curvescan:typeof import('./CurveScan').CurveScan;
   training:typeof import('./Training').Training;
   filters:typeof import('./FilterLab').FilterLab;
+  steamcontroller:typeof import('./SteamControllerCenter').SteamControllerCenter;
   flydigi:typeof import('./FlydigiCenter').FlydigiCenter;
   dualsense:typeof import('./DualSenseCenter').DualSenseCenter;
   overlay:typeof import('./OverlayPlugin').OverlayPlugin;
@@ -69,6 +70,10 @@ export function PluginRuntime<T extends PluginId>({id,hash,surface,manage,childr
       if(import.meta.env.DEV && id==='dualsense'){
         void import('./DualSenseCenter').then(({DualSenseCenter})=>{
           if(!disposed)set({component:DualSenseCenter as Modules[T]});
+        },()=>{if(!disposed)set(null);});
+      }else if(import.meta.env.DEV && id==='steamcontroller'){
+        void import('./SteamControllerCenter').then(({SteamControllerCenter})=>{
+          if(!disposed)set({component:SteamControllerCenter as Modules[T]});
         },()=>{if(!disposed)set(null);});
       }else if(import.meta.env.DEV && id==='flydigi'){
         void import('./FlydigiCenter').then(({FlydigiCenter})=>{

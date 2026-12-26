@@ -1,3 +1,4 @@
+import {steamExtra, steamLabel} from './steam-controller';
 import {buttonNames, inputs, labels, swipeInputs, triggerStageInputs} from '../types';
 
 export const imuOptions:[string,string,number][]=[
@@ -47,6 +48,7 @@ export const motionPadOutputs: Record<string,string> = {
 };
 
 export const padInputLabel = (input: string, split = false): string =>
+  steamExtra(input) ? steamLabel(input) || labels[input] || input :
   split && input === 'touchpad' ? '触摸板 1 按下' :
   split && input === 'misc2' ? '触摸板 2 按下' :
   input === 'left_stick' ? '左摇杆' : input === 'right_stick' ? '右摇杆' :
@@ -67,6 +69,6 @@ const controllerOrder = [...new Set([
 export function controllerGroups(allowed: readonly string[], split = false) {
   const order = [...controllerOrder, ...allowed.filter(id => !controllerOrder.includes(id))];
   return controllerCategories.map(category => ({...category,
-    values: order.filter(id => allowed.includes(id) && controllerCategory(id, split) === category.id),
+    values: order.filter(id => (split || !steamExtra(id)) && allowed.includes(id) && controllerCategory(id, split) === category.id),
   })).filter(group => group.values.length > 0);
 }

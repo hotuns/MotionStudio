@@ -8,6 +8,7 @@ import { verifySdlLinkage } from './verify-sdl-linkage.mjs';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const {version}=JSON.parse(readFileSync(resolve(root,'package.json'),'utf8'));
 const sha=path=>createHash('sha256').update(readFileSync(path)).digest('hex');
+const flexinput=JSON.parse(readFileSync(resolve(root,'vendor/flexinput/manifest.json'),'utf8'));
 const sdl=resolve(root,'src-tauri/resources/SDL3.dll');
 const sdlManifest=JSON.parse(readFileSync(resolve(root,'vendor/sdl3/manifest.json'),'utf8'));
 const release=process.argv.includes('--release');
@@ -63,8 +64,9 @@ const engine=stageBinary(builtEngine,'motion-engine.exe');
 const probe=stageBinary(builtProbe,'motion-probe.exe');
 const manifestPath=resolve(root,release?'src-tauri/resources/runtime-manifest.json':'target/studio-dev-runtime/runtime-manifest.json');
 const manifest=JSON.stringify({
-  version,engine:'motion-engine',flexinputCommit:'c69f53ad3bca4ed34ef5f2d63509addaa7c767be',
-  inputProvider:{crate:'flexinput-devices',backend:'SDL3',timestampedEvents:true,touchEvents:true,sdlRuntime:'shared verified DLL',...sdlLinkage},
+  version,engine:'motion-engine',flexinputCommit:flexinput.commit,
+  flexinputModules:Object.fromEntries(Object.entries(flexinput.modules).map(([id,{version,commit}])=>[id,{version,commit}])),
+  inputProvider:{crate:'flexinput-devices',backend:'SDL3',selectedHidPlugin:'steamcontroller',timestampedEvents:true,touchEvents:true,sdlRuntime:'shared verified DLL',...sdlLinkage},
   physicalProcessing:{crate:'flexinput-engine',entry:'eval_graph_tick / device_cal',sharedStickInput:true},
   flydigiInput:{experimental:true,interface:'37d7:2502 / ffa0',reports:'EF',transport:'verified shared SDL HID API',default:'SDL if motion available'},
   jsmImport:{format:'Studio profile',triggerParser:'FlexInput JSM Config'},
@@ -75,7 +77,7 @@ const manifest=JSON.stringify({
   audioHaptics:{virtualTarget:'DualSense USB/IP',physicalTargets:['APEX 6 Pro','APEX 6 Pro Phantom Blade Zero'],experimental:true,pcm:'48000 Hz s16 4ch -> 1000 Hz stereo',packetMs:8,queueMs:40,preview:{rumble:true,stereo:true,frequencyHz:[40,300],durationMs:[500,3000]},transport:'verified shared SDL HID API',adaptiveTriggers:false,speakerForwarding:false},
   dualsenseFeedback:{adaptiveTriggers:'raw 11-byte effects to selected SDL gamepad',speaker:'front USB PCM to matching WASAPI endpoint or Bluetooth stereo Opus',usbGripWaveform:'rear USB PCM channels to matching physical four-channel WASAPI endpoint',bluetoothGripWaveform:'3 kHz signed stereo, single 0x36 or paired 0x39 with Opus',gripRumble:'rear USB PCM channel amplitudes to selected DualSense via SDL rumble'},
   peripheralRouting:{feedback:'native poll_outputs -> selected SDL DeviceBackend::send',touchpad:'native eval_graph_tick / route_touchpad'},
-  hidmaestro:{sdkVersion:'2.0.1',driverVersion:'2.0.0.2201',client:'FlexInput c69f53ad',payloads:JSON.parse(readFileSync(resolve(root,'vendor/flexinput/manifest.json'),'utf8')).files.filter(f=>/^crates\/hidmaestro\/driver\/.*\.(dll|inf)$/.test(f.path)).map(f=>({name:f.path.split('/').at(-1),sha256:f.vendoredSha256}))},
+  hidmaestro:{sdkVersion:'2.0.1',driverVersion:'2.0.0.2201',client:'FlexInput c69f53ad',payloads:flexinput.files.filter(f=>/^crates\/hidmaestro\/driver\/.*\.(dll|inf)$/.test(f.path)).map(f=>({name:f.path.split('/').at(-1),sha256:f.vendoredSha256}))},
   sdlVersion:sdlManifest.version,sdlPatch:null,
   sdlSource:{repository:sdlManifest.repository,tag:sdlManifest.tag,branch:sdlManifest.branch,
     commit:sdlManifest.commit,workflowRun:sdlManifest.workflowRun,modified:sdlManifest.modified},

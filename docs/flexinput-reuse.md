@@ -1167,3 +1167,86 @@ The pinned geometry helper does not arbitrate a shared physical switch.
 Studio assigns it to the latest active contact on press and keeps the
 owner until switch release, independently of contact release.
 No changes to vendor sources, SDL event ordering or sensor timestamps.
+
+## Steam Controller 2 and selective FlexInput 0.19.0 modules
+
+The repository pin stays at FlexInput 0.16.9
+`c69f53ad3bca4ed34ef5f2d63509addaa7c767be`. The following source modules use
+FlexInput 0.19.0 `c44a509694f5adf7471744f5c63107453d1b3200`. Each entry in the vendor
+manifest records its source blob, SHA-256 and local adaptation. The initial
+hashes remain available on the file entry. The module pin takes precedence
+over the base commit for those files only.
+
+- `crates/devices/src/steam_controller.rs` keeps the native report parser,
+  pad stabilization, pressure click hysteresis, separate reader and keeper,
+  receiver interface selection and stale handle recovery. A selected path
+  adapter in `steam_controller/studio.rs` taps Slot::take before held buttons
+  or ImuAverage. The generic sampled provider retains the base layout API.
+  MS uses the selected path exclusively and checks VID, PID, usage and Puck
+  slot. A link-down or full bounded queue ends the session. Both workers
+  observe cancellation, including on a silent read. Neither a second SDL
+  gamepad nor an all-device native discovery worker is started for it.
+- `crates/devices/src/steam_haptics.rs` supplies trackpad tones, press and
+  release, trigger edges, ordinary rumble and paired 0x88 grip streams.
+  The output worker is restricted to the selected path, discards queued
+  clicks on stop and uses a bounded nonblocking channel. Studio gates the
+  worker on an active mapping and the device plugin. Movement ticks are
+  short pulses on the original pad tone pins. HD mode assigns the game's
+  two rumble magnitudes to preset carriers, with no audio device takeover.
+  Standalone FlexInput raises setting 68 while simulating trigger clicks.
+  Studio binds the two hardware switches, so its headless worker leaves
+  setting 68 alone. It uses the original trigger_edges press, release,
+  rest and rearm points for feedback. The keeper can start on a link
+  announcement even if the first full state packet is still pending.
+- `crates/core/src/automap.rs` takes only the capacitive, click and pitch
+  definitions used by those modules. `crates/core/src/haptic_pcm.rs` retains
+  the Studio amplitudes accessor. `crates/core/src/touchzones.rs` provides
+  the independent swipe names. Studio routes one instance per pad of the
+  existing 0.16.9 `crates/engine/src/eval/modules/touch_zones.rs` evaluator.
+  Pointer and scroll still use `crates/engine/src/eval/trackpad.rs`.
+  Each physical pad can instead use its own zone layout or supply the
+  same-side trigger using the larger of physical travel and pad pressure.
+- The Studio-owned `crates/devices/src/raw.rs` and `sdl_raw.rs` seams retain
+  pressure in touch events. The new native adapter uses the same SDL clock
+  as the existing FIFO. The SDL 3.5 source at
+  `e21b424c76b3c27cf07b420cfd565292c876d554` in
+  `src/joystick/hidapi/SDL_hidapi_steam_triton.c` defines digital trigger
+  switches and the two IMU tick formats. Studio unwraps 16-bit ticks in
+  32 microseconds and 32-bit ticks in microseconds. Repeated IMU stamps
+  do not suppress button or pressure changes. No second SDL library.
+- `crates/engine/src/eval/modules/jsm/names.rs` and `jsm/parse.rs` at
+  0.19.0 inform the Studio import adapter for LTOUCH, RTOUCH and per-side
+  MOUSE mode. The shared controller map keeps its existing Misc indices.
+  Calibration already uses the selected device path, keeping distinct USB,
+  BLE and receiver paths separate. No change to gyro filtering, defaults,
+  HIDMaestro, the USB/IP composite, or virtual output lifetime.
+
+Validation uses recorded-format synthetic packets, input/gesture tests,
+offline plugin provisioning and a mocked browser UI. Device firmware, Puck
+re-enumeration, Steam Input coexistence and actual haptics need hardware.
+
+### Steam Controller artwork and preview
+
+FlexInput 0.19.0 at `c44a509694f5adf7471744f5c63107453d1b3200` supplies
+`app/assets/SC/sc2.svg` and `app/assets/models/Steam Controller/`.
+Run `node scripts/import-controller-models.mjs <extracted-root> --steam`
+against that revision. The separate `steam-controller.manifest.json` pins
+the original SVG, OBJ files, metadata, colors and notices by SHA-256 along
+with the generated paths and GLB. The five earlier models keep their base pin.
+
+The importer splits the compound front-view path into interactive contours.
+Studio adds shoulder and trigger targets, live input feedback and leader
+anchors for the editor and exported maps. The 3D importer follows
+`crates/ui/src/model/obj.rs` for SDL part aliases and pad tilts,
+`crates/ui/src/canvas/viewer/controller3d.rs` for sensor and paddle names,
+and `crates/ui/src/model/callback.rs` for touch placement and motion.
+The WebView uses Three.js materials and baked button strokes in place of
+the upstream shader and `crates/ui/src/model/texture.rs` glyph atlas.
+SC2 uses one independent contact per pad. The two PlayStation contacts
+continue to share a single surface. Identification uses the physical
+Valve product IDs independently of the native plugin's active state.
+
+The converted 3D model retains CC BY-NC-SA 4.0. Original Valve, FlickStick
+Videos and ceski credits and license terms ship in `licenses/Steam-Controller/`.
+The GLB also carries attribution and the list of changes. See
+`THIRD_PARTY_NOTICES.md` before redistribution.

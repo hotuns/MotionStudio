@@ -6,9 +6,9 @@ import {
   actionMapImageUrl,
   buildActionMapSvg,
   renderActionMapPng,
+  type ActionMapCardLayout,
   type ActionMapCardOptions,
 } from './action-map-card';
-import type {ControllerLayout} from './controller-layout';
 import {Dialog, Toggle} from './Controls';
 import {SegmentedControl} from './SegmentedControl';
 import styles from './ActionMapShareDialog.module.css';
@@ -16,7 +16,7 @@ import styles from './ActionMapShareDialog.module.css';
 export type ActionMapShareDialogProps = {
   profile: Profile;
   layerId: string;
-  initialLayout: ControllerLayout;
+  initialLayout: ActionMapCardLayout;
   split?: boolean;
   onClose: () => void;
 };
@@ -24,14 +24,14 @@ export type ActionMapShareDialogProps = {
 type Preferences = Required<Pick<ActionMapCardOptions, 'style' | 'scope' | 'layout' | 'theme' | 'showOutputs'>>;
 const preferenceKey = 'motion-studio.share-map.v1';
 
-function preferences(initialLayout: ControllerLayout): Preferences {
+function preferences(initialLayout: ActionMapCardLayout): Preferences {
   const defaults: Preferences = {style:'guide', scope:'current', layout:initialLayout,
     theme:document.documentElement.dataset.theme === 'light' ? 'light' : 'dark', showOutputs:false};
   try {
     const saved = JSON.parse(localStorage.getItem(preferenceKey) ?? '{}');
     if (saved.style === 'controller') defaults.style = saved.style;
     if (saved.scope === 'all') defaults.scope = saved.scope;
-    if (saved.layout === 'xbox' || saved.layout === 'ps') defaults.layout = saved.layout;
+    if (initialLayout !== 'steam' && (saved.layout === 'xbox' || saved.layout === 'ps')) defaults.layout = saved.layout;
     if (saved.theme === 'light' || saved.theme === 'dark') defaults.theme = saved.theme;
     defaults.showOutputs = saved.showOutputs === true;
   } catch { /* The dialog also works with unavailable or stale browser storage. */ }
@@ -74,7 +74,12 @@ export function ActionMapShareDialog({
     setOptions(next);
     setError('');
     setStatus('');
-    try { localStorage.setItem(preferenceKey,JSON.stringify(next)); } catch { /* Session only. */ }
+    try {
+      // Editing an SC2 card must not overwrite the user's other gamepad layout.
+      const saved = JSON.parse(localStorage.getItem(preferenceKey) ?? '{}');
+      const layout = initialLayout === 'steam' || next.layout === 'steam' ? saved?.layout : next.layout;
+      localStorage.setItem(preferenceKey,JSON.stringify({...next,layout}));
+    } catch { /* Session only. */ }
   }
 
   async function handleCopy() {
@@ -176,7 +181,7 @@ export function ActionMapShareDialog({
         <fieldset disabled={!!busy} className={styles.controls}>
           <Choice label="图片样式" value={style} items={[["guide","动作速查图"],["controller","手柄分布图"]]}
             onChange={style => update({style})}/>
-          <Choice label="手柄布局" value={layout} items={[["xbox","Xbox"],["ps","PlayStation"]]}
+          <Choice label="手柄布局" value={layout} items={[["xbox","Xbox"],["ps","PlayStation"],["steam","SC2"]]}
             onChange={layout => update({layout})}/>
           <Choice label="图片主题" value={theme} items={[["light","浅色"],["dark","深色"]]}
             onChange={theme => update({theme})}/>

@@ -111,6 +111,8 @@ pub fn input(name: &str) -> Option<&'static str> {
         "RDOWN" => "right_stick_down",
         "RLEFT" => "right_stick_left",
         "RRIGHT" => "right_stick_right",
+        "LTOUCH" => "cap_l",
+        "RTOUCH" => "cap_r",
         "CAPTURE" => "touchpad",
         "MIC" | "MISC1" => "misc1",
         "MISC2" => "misc2",
@@ -776,6 +778,12 @@ fn convert_files(files: &[JsmFile]) -> Result<JsmImport> {
             let v = s.value.as_str();
             let g = &mut p.gyro;
             let note = match s.key.as_str() {
+                "LEFT_TOUCHPAD_MODE" | "RIGHT_TOUCHPAD_MODE" if v == "MOUSE" => {
+                    let side = usize::from(s.key == "RIGHT_TOUCHPAD_MODE");
+                    p.touchpad.steam.get_or_insert_with(Default::default).modes[side] =
+                        crate::touchpad::steam::Mode::Mouse;
+                    Some("SC2 双板鼠标模式下，左板负责滚动，右板负责移动指针。")
+                }
                 "GYRO_SPACE" => {
                     g.motion.space = match v {
                         "LOCAL" => Space::PitchYaw,

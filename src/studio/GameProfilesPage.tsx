@@ -90,6 +90,7 @@ function RelatedSettings({profile,tab,uiMode,onTab,onUiMode}:{profile:Profile;ta
 }
 
 type Props = Omit<ActionMappingsProps, 'view' | 'touchOnly' | 'onClearTouch'> & {
+  onSteamController?:()=>void;
   onDualSense?:(panel:'feedback'|'triggers'|'touch',side?:'left'|'right')=>void;
   onDefaults: () => void;
   undoDefaults?: () => void;
@@ -313,7 +314,10 @@ export function GameProfilesPage(props: Props) {
               <h2>触摸板设置</h2>
               {props.onDualSense&&<button className="secondary-btn" type="button" onClick={()=>props.onDualSense?.('touch')}>DualSense 控制中心</button>}
             </div>
-            <TouchpadSettings profile={profile} device={device} status={status} update={onUpdate}/>
+            {props.onSteamController?<div className="studio-actions">
+              <span className={styles.hint}>左右触摸板可以独立设置工作模式、分区和按压力度。</span>
+              <button type="button" className="secondary-btn" onClick={props.onSteamController}>Steam Controller 2 控制中心</button>
+            </div>:<TouchpadSettings profile={profile} device={device} status={status} update={onUpdate}/>}
             <div className="studio-actions">
               <span className={styles.hint}>设置好分区和模式后，请到「按键映射」选择触摸板并绑定动作。</span>
               <button type="button" className="secondary-btn" onClick={()=>{setMappingTouch(true);onTab('actions');}}>前往按键映射</button>

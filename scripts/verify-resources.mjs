@@ -23,7 +23,24 @@ if(modelManifest.commit!==manifest.commit||modelManifest.repository!==manifest.r
 for(const model of modelManifest.models){
   if(!/^[a-z0-9-]+\.glb$/.test(model.filename)||sha(resolve(modelRoot,model.filename))!==model.sha256)throw new Error('Controller model integrity check failed: '+model.filename);
 }
+const steamAssets=JSON.parse(readFileSync(resolve(modelRoot,'steam-controller.manifest.json'),'utf8'));
+if(steamAssets.commit!==manifest.modules.steamController.commit || steamAssets.repository!==manifest.repository
+  || steamAssets.model.license!=='CC BY-NC-SA 4.0'
+  || sha(resolve(modelRoot,'steam-controller.glb'))!==steamAssets.model.sha256
+  || sha(resolve(modelRoot,'steam-controller.artwork.json'))!==steamAssets.artwork.sha256)
+  throw new Error('Steam Controller artwork or model integrity check failed');
+for(const file of ['license.txt','license_attribution.txt']){
+  if(sha(resolve(root,'licenses/Steam-Controller',file))!==steamAssets.model.inputHashes[file])
+    throw new Error('Steam Controller license missing or changed: '+file);
+}
 for(const entry of manifest.files){
+  if(entry.module){
+    const pin=manifest.modules?.[entry.module];
+    if(!pin || !/^\d+\.\d+\.\d+$/.test(pin.version) || !/^[0-9a-f]{40}$/.test(pin.commit)
+      || !/^[0-9a-f]{40}$/.test(entry.upstreamBlob) || !/^[0-9a-f]{64}$/.test(entry.upstreamSha256)
+      || entry.modified!==(entry.vendoredSha256!==entry.upstreamSha256) || (entry.modified&&!entry.patch))
+      throw new Error('Incomplete FlexInput module provenance: '+entry.path);
+  }
   const file=resolve(vendorRoot,entry.path);
   if(!file.startsWith(vendorRoot+'/')&&!file.startsWith(vendorRoot+'\\'))throw new Error('Invalid vendor path');
   if(sha(file)!==entry.vendoredSha256)throw new Error('Vendored source integrity check failed: '+entry.path);

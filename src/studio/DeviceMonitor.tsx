@@ -61,7 +61,7 @@ export function DeviceMonitor({ device, status, summary }: { device: Device; sta
         <p className="studio-muted" role="status">{mode}</p>
       </div>
       <div className={styles.previewControls}>
-      {!following && <ControllerLayoutPicker/>}
+      {!following && <ControllerLayoutPicker device={device}/>}
       {device.gyro && <SegmentedControl value={following} compact aria-label="手柄预览视角">
         <button type="button" aria-pressed={following} disabled={!pose || !!failure}
           onClick={() => setFollow(true)}>跟随姿态</button>

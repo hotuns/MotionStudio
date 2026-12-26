@@ -1,0 +1,69 @@
+.seam { fill: color-mix(in srgb, var(--text-muted) 55%, transparent); }
+.indicator, .grip {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: .22;
+  stroke-linecap: round;
+}
+.grip { stroke: var(--live-input); stroke-width: .45; }
+.key {
+  color: var(--text-strong);
+  --face: var(--bg-panel, var(--bg-input));
+  --edge: var(--text-muted);
+}
+.key[role='button'] { cursor: pointer; }
+.key:focus-visible { outline: none; }
+.surface, .cross, .well, .cap, .arm {
+  fill: var(--face, var(--bg-input));
+  stroke: var(--edge, var(--text-muted));
+  stroke-linejoin: round;
+  stroke-width: .117;
+}
+.well { fill: var(--bg-1-5); stroke: var(--text-muted); }
+.arm { fill: transparent; stroke: transparent; }
+.key[data-input$='_stick_click'] .surface {
+  fill: color-mix(in srgb, var(--edge) 12%, var(--bg-input));
+}
+.key[data-bound='true'] {
+  --face: color-mix(in srgb, var(--accent) 8%, var(--bg-input));
+  --edge: color-mix(in srgb, var(--accent) 48%, var(--text-muted));
+}
+.key[role='button']:hover, .key:focus-visible, .key[data-selected='true'] {
+  --edge: var(--accent);
+  --face: color-mix(in srgb, var(--edge) 17%, var(--bg-input));
+  color: var(--edge);
+}
+.key[data-pressed='true'], .cap[data-contact='true'] {
+  --edge: var(--live-input);
+  --face: color-mix(in srgb, var(--edge) 24%, var(--bg-input));
+  color: var(--edge);
+}
+.key[data-bound='true'] .arm,
+.key[role='button']:hover .arm, .key:focus-visible .arm,
+.key[data-selected='true'] .arm, .key[data-pressed='true'] .arm {
+  fill: var(--face);
+  stroke: var(--edge);
+}
+.key text {
+  font: 600 1.36px system-ui, sans-serif;
+  text-anchor: middle;
+  dominant-baseline: central;
+  user-select: none;
+  pointer-events: none;
+  fill: currentColor;
+}
+.key .face { font-size: 1.76px; }
+.icon, .rim {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: .13;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.rim { stroke: var(--edge); stroke-width: .082; opacity: .52; }
+.logo { fill: currentColor; pointer-events: none; }
+.meter, .dot { fill: var(--live-input); pointer-events: none; }
+.dot { stroke: var(--bg-input); stroke-width: .12; }
+.count circle { fill: var(--accent); }
+.count text { fill: var(--btn-primary-text, #fff); }

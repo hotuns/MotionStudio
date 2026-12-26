@@ -332,6 +332,7 @@ mod tests {
             hide_target: None,
             hide_interfaces: vec![],
             flydigi_input: Default::default(),
+            steam_controller: false,
             mouse_display_sync: false,
             io_rates: Default::default(),
             bias: [0.; 3],

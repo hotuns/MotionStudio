@@ -1,6 +1,7 @@
 //! Thin Studio DTO/lifecycle adapter over the pinned FlexInput SDL provider.
 //! The selected DLL is preloaded by absolute path before delayed Rust SDL calls.
 mod apex_input;
+pub mod steam;
 pub use apex_input::{ApexInput, FlydigiInput};
 use crate::engine::InputEvent;
 use crate::profile::BUTTONS;
@@ -115,6 +116,7 @@ pub struct PowerInfo {
 }
 
 pub struct Sdl {
+    steam: Option<steam::Input>,
     native: Option<apex_input::Session>,
     // Drop SDL handles before releasing the wrapper's DLL reference.
     backend: SdlBackend,
@@ -276,6 +278,7 @@ impl Sdl {
             SDL_SetEventEnabled(SDL_EVENT_JOYSTICK_UPDATE_COMPLETE.0, false);
         }
         let mut this = Self {
+            steam: None,
             native: None,
             backend,
             raw_batch: std::collections::VecDeque::with_capacity(32),
@@ -345,14 +348,23 @@ impl Sdl {
         Ok(devices)
     }
     pub fn select(&mut self, id: u32, require_gyro: bool, sensors: bool) -> Result<Device> {
-        self.select_input(id, None, require_gyro, sensors, FlydigiInput::Sdl)
+        self.select_input(id, None, require_gyro, sensors, FlydigiInput::Sdl, false)
     }
-    pub fn select_input(&mut self, id:u32, path:Option<&str>, require_gyro:bool, sensors:bool, mode:FlydigiInput) -> Result<Device> {
+    pub fn select_input(&mut self, id:u32, path:Option<&str>, require_gyro:bool, sensors:bool, mode:FlydigiInput, steam_plugin:bool) -> Result<Device> {
         let mut device = self
             .devices()?
             .into_iter()
             .find(|d| d.id == id && path.is_none_or(|p| d.path.eq_ignore_ascii_case(p)))
             .context("Selected input is unavailable")?;
+        if steam_plugin && steam::supported(&device) {
+            if let Some(session) = steam::Input::open(&mut device, sensors) {
+                self.steam = Some(session);
+                self.selected = Some(id);
+                return Ok(device);
+            }
+            // Unavailable or inaccessible HID collection: keep the selected
+            // SDL interface usable, without advertising native capabilities.
+        }
         if let Some(candidate) = device.apex_input {
             if candidate.use_native(mode) {
                 let result = self.haptic_factory(&device).and_then(|open| open())
@@ -384,7 +396,14 @@ impl Sdl {
         self.selected = Some(id);
         Ok(device)
     }
+    pub fn steam_feedback(&mut self, active:bool) {
+        if let Some(steam)=&mut self.steam {steam.set_active(active);}
+    }
+    pub fn configure_steam(&mut self, settings:Option<crate::touchpad::steam::Settings>, emit:bool) {
+        if let Some(steam) = &mut self.steam { steam.configure(settings,emit); }
+    }
     pub fn set_sensors(&mut self, enabled: bool, require_gyro: bool) -> Result<()> {
+        if let Some(steam) = &mut self.steam {steam.sensors = enabled;return Ok(());}
         if let Some(native) = &mut self.native { native.sensors = enabled; return Ok(()); }
         self.backend
             .set_event_sensors(enabled, require_gyro)
@@ -392,6 +411,7 @@ impl Sdl {
     }
     // Called on the SDL owner only. Never probe another interface or open a second pad.
     pub fn power_info(&self, bluetooth: bool) -> Option<PowerInfo> {
+        if self.steam.is_some() {return None;}
         if let Some(native) = &self.native { return Some(native.power()); }
         use flexinput_devices::sdl_sys::{gamepad, joystick, power};
         let id = self.selected?;
@@ -427,12 +447,17 @@ impl Sdl {
         false
     }
     pub fn feedback(&mut self, plan: &crate::feedback::FeedbackPlan) {
+        if let Some(steam) = &mut self.steam {
+            if let Some(levels) = plan.rumble {steam.rumble(levels);}
+            return;
+        }
         if plan.clear_lightbar {
             self.backend.event_cancel_lightbar();
         }
         self.backend.event_feedback(&plan.pins());
     }
     pub fn stop_feedback(&mut self) {
+        if let Some(steam) = &mut self.steam {steam.stop();return;}
         self.backend.event_stop_feedback();
     }
     #[cfg(windows)]
@@ -448,6 +473,7 @@ impl Sdl {
         Ok(())
     }
     pub fn snapshot(&self) -> Vec<InputEvent> {
+        if let Some(steam) = &self.steam {return steam.snapshot().into_iter().map(input_event).collect();}
         if let Some(native) = &self.native { return native.snapshot().into_iter().map(input_event).collect(); }
         self.backend
             .event_snapshot()
@@ -456,6 +482,7 @@ impl Sdl {
             .collect()
     }
     pub fn is_connected(&self) -> bool {
+        if let Some(steam) = &self.steam {return steam.connected();}
         if let Some(native) = &self.native { return native.connected; }
         self.backend.event_connected()
     }
@@ -470,6 +497,11 @@ impl Sdl {
         self.poll_timed().map(|_| ())
     }
     pub fn poll_timed(&mut self) -> Result<[std::time::Duration; 3]> {
+        if let Some(steam) = &mut self.steam {
+            let start = std::time::Instant::now();
+            steam.poll(&mut self.raw_batch);
+            return Ok([start.elapsed(),Default::default(),Default::default()]);
+        }
         let mut timing = self.backend.update_events_timed().map_err(event_error)?;
         if let Some(native) = &mut self.native {
             let start = std::time::Instant::now();
@@ -490,6 +522,7 @@ impl Sdl {
     pub fn drain_capture_batch(&mut self) -> Result<(usize, impl Iterator<Item = InputEvent> + '_)> {
         let lost = match self.native.as_ref() {
             Some(_) => 0,
+            None if self.steam.is_some() => 0,
             None => match self.backend.take_raw_batch(&mut self.raw_batch) {
             Ok(()) => 0,
             Err(error) if self.raw_batch.is_empty() => self.selected
@@ -784,6 +817,7 @@ impl Sdl {
                     x,
                     y,
                     time,
+                    ..
                 } = event
                 {
                     Some((*pad, *finger, *active, *x, *y, time.host_ns))
@@ -835,6 +869,7 @@ fn input_event(event: RawEvent) -> InputEvent {
             active,
             x,
             y,
+            pressure,
         } => InputEvent::Touch {
             time: convert(time),
             pad,
@@ -842,6 +877,7 @@ fn input_event(event: RawEvent) -> InputEvent {
             active,
             x,
             y,
+            pressure,
         },
         RawEvent::Accel { time, value } => InputEvent::Accel {
             time: convert(time),

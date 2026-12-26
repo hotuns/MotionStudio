@@ -16,6 +16,7 @@ import {
 } from '../types';
 import padLayout from '../virtual-gamepad-layout.json';
 import {ActionMapShareDialog} from './ActionMapShareDialog';
+import {isTriton} from './steam-controller';
 import {Dialog} from './Controls';
 import {actionTemplates, type PresetAction} from './action-templates';
 import {ChordModifiers, inputConflict, triggerNames} from './BindingFields';
@@ -1285,7 +1286,7 @@ export function GameActionsView({
         <ActionMapShareDialog
           profile={baseProfile}
           layerId={layerId}
-          initialLayout={layout}
+          initialLayout={isTriton(device) ? 'steam' : layout}
           split={split}
           onClose={() => setSharingImage(false)}
         />

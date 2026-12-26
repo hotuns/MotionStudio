@@ -45,6 +45,7 @@ fn time(ms: u64) -> SampleTime {
 fn touch(ms: u64, pad: u8, finger: u8, position: Option<[f32; 2]>) -> InputEvent {
     let [x, y] = position.unwrap_or([0.; 2]);
     InputEvent::Touch {
+        pressure: 0.,
         time: time(ms),
         pad,
         finger,

@@ -49,6 +49,7 @@ fn time(ms: u64) -> SampleTime {
 }
 fn touch(e: &mut Engine, ms: u64, pad: u8, finger: u8, active: bool, x: f32, y: f32) {
     e.process(&InputEvent::Touch {
+        pressure: 0.,
         time: time(ms),
         pad,
         finger,
@@ -153,6 +154,7 @@ fn split_pads_reuse_native_left_scroll_right_pointer_and_middle_chord() {
 fn snapshots_and_enabling_a_held_contact_wait_for_neutral_without_a_fake_tap() {
     let mut e = Engine::new(profile()).unwrap();
     e.process_snapshot(&InputEvent::Touch {
+        pressure: 0.,
         time: time(1),
         pad: 0,
         finger: 0,

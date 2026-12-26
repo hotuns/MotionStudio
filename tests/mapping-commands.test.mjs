@@ -332,6 +332,28 @@ const {actionMapImageUrl, buildActionMapData, buildActionMapSvg} = await import(
   'data:text/javascript;base64,' + Buffer.from(cardCompiled.outputFiles[0].text).toString('base64')
 );
 
+test('Steam Controller cards keep the SC2 outline and distinguish both trackpads', () => {
+  const p = makeProfile('none');
+  for (const input of ['touch2_zone_1', 'left_paddle1', 'left_shoulder', 'south']) {
+    p.actions.push({name:input, input, output:'key:A', trigger:'down', threshold:.5});
+  }
+  const opts = {layout:'steam', split:true, theme:'dark', style:'controller', showOutputs:true};
+  const data = buildActionMapData(p, opts);
+  assert.ok(data.boundControls.has('misc2'));
+  assert.ok(!data.boundControls.has('touchpad'));
+  assert.ok(data.groups.find(group=>group.id==='center').rows.some(row=>row.controls.includes('misc2')));
+  const svg = buildActionMapSvg(p, opts);
+  assert.match(svg,/M21\.538,16\.55/);
+  assert.match(svg,/M20\.122,30\.424/);
+  assert.match(svg,/M37\.495,31\.574/);
+  assert.match(svg,/Steam Controller 2/);
+  assert.match(svg,/L4/);
+  assert.doesNotMatch(svg,/PlayStation|NaN|undefined/);
+  for(const {anchor} of data.groups.filter(g=>g.anchor)){
+    assert.ok(anchor[0]>0 && anchor[0]<1120 && anchor[1]>0 && anchor[1]<700);
+  }
+});
+
 test('action-map share card groups actions, chords, and gyro controls into a valid SVG', () => {
   const p = makeProfile('none');
   p.name = 'Silksong';

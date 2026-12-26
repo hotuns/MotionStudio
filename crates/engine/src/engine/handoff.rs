@@ -29,7 +29,9 @@ impl PressHandoff {
                         || action.trigger == Trigger::Long && action.sustain)
                     && !action_condition(action)
                         .iter()
-                        .any(|input| input.starts_with("touch_swipe_") || input.starts_with("touch_zone_"))
+                        .any(|input| crate::touchpad::SWIPE_PINS.contains(input)
+                            || crate::touchpad::steam::PINS.contains(input)
+                            || crate::touchpad::zones::PINS.contains(input))
             })
             .filter_map(|(index, (action, _))| {
                 let pins = engine.action_pins[index].selected(&engine.action_states[index]);

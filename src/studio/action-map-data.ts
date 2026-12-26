@@ -6,12 +6,14 @@ import {padOutputLabel} from '../trigger-output';
 import {chordParts, gyroInputLabel, type Action, type GamepadTarget, type Profile, type ProfileLayer, type TriggerSettings} from '../types';
 import {motionPadOutputs} from './controller-catalog';
 import {controllerInputLabel, dualShockLabels, type ControllerLayout} from './controller-layout';
+import {steamLabel} from './steam-controller';
+import {steamAnchors, steamCardPoint} from './steam-controller-artwork';
 import {buildMappingOverview, overviewGroups, physicalControl} from './controller-mapping-overview';
 import {actionOutputLabel} from './GamepadBindingEditor';
 import {cameraControlEntries, groupGameActions} from './mapping-commands';
 
 export type ActionMapCardTheme = 'dark' | 'light';
-export type ActionMapCardLayout = ControllerLayout;
+export type ActionMapCardLayout = ControllerLayout | 'steam';
 
 const cardTriggerNames: Record<NonNullable<TriggerSettings['trigger']>, string> = {
   down: '普通按压',
@@ -69,7 +71,8 @@ const xbox: Record<string,string> = {
   left_trigger:'LT', right_trigger:'RT', back:'View', start:'Menu', guide:'Home',
 };
 
-function keyLabel(key: string, layout: ControllerLayout, split = false) {
+function keyLabel(key: string, layout: ActionMapCardLayout, split = false) {
+  if (layout === 'steam') return steamLabel(key) || xbox[key] || controllerInputLabel(key, 'xbox', true);
   return (layout === 'ps' ? dualShockLabels : xbox)[key] ?? controllerInputLabel(key, layout, split);
 }
 
@@ -132,7 +135,13 @@ function collectRows(profile: Profile, options: ActionMapCardOptions) {
     extra: Partial<Pick<ActionMapRow,'group'|'passthrough'|'activation'>> = {}, source = output) {
     const parts = chordParts(input);
     if (!parts.length) return;
-    const controls = parts.map(part => split && part === 'misc2' ? 'touchpad' : physicalControl(part));
+    const controls = parts.map(part => {
+      if (layout === 'steam') {
+        if (/^touch2(?:_|$)/.test(part)) return 'misc2';
+        return physicalControl(part);
+      }
+      return split && part === 'misc2' ? 'touchpad' : physicalControl(part);
+    });
     const keys = parts.map(key);
     rows.push({action, keys, controls, badge: keys.join(' + '), triggerTag: tag,
       output: showOutputs && output && output !== action ? output : undefined,
@@ -237,17 +246,20 @@ export function guideRows(rows: ActionMapRow[]) {
   return lines;
 }
 
-function locations(rows: ActionMapRow[], layout: ControllerLayout) {
+function locations(rows: ActionMapRow[], layout: ActionMapCardLayout) {
   const groups: ActionMapGroup[] = overviewGroups.map(group => {
     const swap = layout === 'ps' && (group.id === 'dpad' || group.id === 'left_stick');
-    const anchor = swap ? overviewGroups.find(g => g.id === (group.id === 'dpad' ? 'left_stick' : 'dpad'))?.anchor : group.anchor;
+    const anchor = layout === 'steam' && group.anchor ? steamCardPoint(steamAnchors[group.id])
+      : swap ? overviewGroups.find(g => g.id === (group.id === 'dpad' ? 'left_stick' : 'dpad'))?.anchor : group.anchor;
     return {id:group.id, title:t(group.name), rows:[], anchor:anchor ?? undefined,
       side:group.side === 'extra' ? 'bottom' : group.side};
   });
   groups.push({id:'special',title:t('组合键与特殊动作'),side:'bottom',rows:[]});
   for (const row of rows) {
-    const group = row.controls.length > 1 ? 'special' : overviewGroups.find(g =>
-      g.controls.some(c => c === row.controls[0]))?.id ?? 'motion';
+    // Keep the right pad distinct for coloring but list it with the left pad.
+    const center = layout === 'steam' && ['misc1','misc2'].includes(row.controls[0]);
+    const group = row.controls.length > 1 ? 'special' : center ? 'center'
+      : overviewGroups.find(g => g.controls.some(c => c === row.controls[0]))?.id ?? 'motion';
     groups.find(g => g.id === group)!.rows.push(row);
   }
   return groups.filter(g => g.rows.length).sort((a,b) => (a.anchor?.[1] ?? Infinity) - (b.anchor?.[1] ?? Infinity));
@@ -264,7 +276,7 @@ export function buildActionMapData(base: Profile, options: ActionMapCardOptions)
   }) : [];
   const boundControls = new Set(rows.flatMap(row => row.controls));
   const groups = locations(rows, options.layout);
-  const layout = options.layout === 'ps' ? 'PlayStation' : 'Xbox';
+  const layout = options.layout === 'steam' ? 'Steam Controller 2' : options.layout === 'ps' ? 'PlayStation' : 'Xbox';
   return {
     title:base.name.trim() || 'Motion Studio', subtitle:main.name + '  ·  ' + layout,
     target:t(cardGamepadNames[base.virtual_gamepad]), hint:main.hint, gyroSummary:main.gyroSummary,

@@ -1,5 +1,7 @@
+import {isTriton} from './steam-controller';
+import {SteamControllerFace} from './SteamControllerFace';
+import {controlInteraction, type SharedControlProps} from './controller-interaction';
 import {GENERIC_PATHS,controllerShell} from './controller-artwork';
-import type {KeyboardEvent} from 'react';
 import {detectedLayout, visibleExtensions, extensionLegend, extensionInfo, controllerInputLabel, type ControllerIdentity, type ControllerLayout} from './controller-layout';
 import { buttonNames } from '../types';
 import type {OverlayDevice,OverlayStatus} from '../controller-overlay';
@@ -12,19 +14,12 @@ type ControllerStatusSvgProps = {
   device?: (Pick<OverlayDevice,'buttons'> & ControllerIdentity) | null
   layout?: ControllerLayout
   showAllControls?: boolean
-  status?: Pick<OverlayStatus,'buttons'|'axes'> | null
+  status?: Pick<OverlayStatus,'buttons'|'axes'|'touches'> | null
   selectedControl?: string | null
+  selectedPad?: 0|1
+  onSelectPad?: (side:0|1)=>void
   onSelectControl?: (control: string) => void
   onHoverControl?: (control: string | null) => void
-}
-
-type SharedControlProps = {
-  bound?: boolean
-  onSelect?: () => void
-  onHover?: (hovered: boolean) => void
-  pressed?: boolean
-  selected?: boolean
-  title?: string
 }
 
 type ButtonBubbleProps = SharedControlProps & {
@@ -77,15 +72,6 @@ const BINDING_BADGES: ReadonlyArray<readonly [string, number, number]> = [
 const join = (...parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(' ')
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
-
-function controlInteraction(onSelect?: () => void, title?: string, onHover?: (hovered: boolean) => void) {
-  const hoverProps = onHover ? {onMouseEnter: () => onHover(true), onMouseLeave: () => onHover(false)} : {};
-  if (!onSelect) return hoverProps;
-  return {role: 'button', tabIndex: 0, 'aria-label': title, onClick: onSelect, ...hoverProps,
-    onKeyDown: (event: KeyboardEvent<SVGGElement>) => {
-      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(); }
-    }};
-}
 
 function ShellArtwork({ps}: {ps: boolean}) {
   return (
@@ -287,6 +273,8 @@ export default function Controller({
   device,
   status,
   selectedControl,
+  selectedPad,
+  onSelectPad,
   onSelectControl,
   onHoverControl,
 }: ControllerStatusSvgProps) {
@@ -294,7 +282,8 @@ export default function Controller({
   // different inputs produced by a physical trigger, stick or touchpad.
   const pressed = pressedControllerButtons(status);
   const [leftStickX, leftStickY, rightStickX, rightStickY, leftTrigger, rightTrigger] = status?.axes ?? [0, 0, 0, 0, 0, 0];
-  const isPs = (layout ?? detectedLayout(device)) === 'ps';
+  const steam = isTriton(device);
+  const isPs = !steam && (layout ?? detectedLayout(device)) === 'ps';
   const mapping = (control: string, fallbackTitle?: string): SharedControlProps => ({
     bound: bindingCounts?.has(control),
     selected: control === selectedControl,
@@ -306,7 +295,9 @@ export default function Controller({
   const dpadTransform = isPs ? 'translate(-132 -158)' : undefined;
   return (
     <div className={styles.visualizer}>
-      <svg
+      {steam ? <SteamControllerFace status={status} pressed={pressed} mapping={mapping}
+        interactive={!!onSelectControl} selectedPad={selectedPad} onSelectPad={onSelectPad}
+        counts={showBindingCounts ? bindingCounts : undefined} /> : <svg
         className={styles.controllerSvg}
         viewBox="0 0 1117 700"
         role={onSelectControl ? "group" : "img"}
@@ -502,7 +493,7 @@ export default function Controller({
             <text x={x} y={y}>{count}</text>
           </g>
         })}</g>}
-      </svg>
+      </svg>}
       {!showAllControls && extensions.length > 0 && <div className={styles.extensions}>
         {extensions.map(control => {
           const props = mapping(control);

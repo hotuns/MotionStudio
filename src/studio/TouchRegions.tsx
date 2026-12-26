@@ -16,8 +16,8 @@ const initial:TouchZones={enabled:false,columns:[0.5],rows:[],modes:['touch','mo
 const edges=(n:number)=>Array.from({length:n-1},(_,i)=>Math.round((i+1)*100/n)/100);
 const pct=(v:number)=>v*100+'%';
 
-export function TouchRegions({value=initial,onChange,touches}:{
-  value?:TouchZones;onChange:(v:TouchZones)=>void;touches?:TouchContact[][];
+export function TouchRegions({value=initial,onChange,touches,side}:{
+  side?:0|1;value?:TouchZones;onChange:(v:TouchZones)=>void;touches?:TouchContact[][];
 }) {
   const [selected,select]=useState(0);
   const index=Math.min(value.modes.length-1,selected);
@@ -26,7 +26,7 @@ export function TouchRegions({value=initial,onChange,touches}:{
   const cols=xs.length-1,rows=ys.length-1;
   const title=inputLabel(zoneInputs[index]);
   return <>
-    <Toggle label="自定义触摸分区" value={value.enabled} onChange={enabled=>onChange({...value,enabled})}/>
+    {side===undefined&&<Toggle label="自定义触摸分区" value={value.enabled} onChange={enabled=>onChange({...value,enabled})}/>}
     {value.enabled&&<div className={s.editor}>
       <div className={s.row}>
         <label>分区布局 <select value={cols+'x'+rows} onChange={e=>{
@@ -75,7 +75,7 @@ export function TouchRegions({value=initial,onChange,touches}:{
           {Object.entries(names).map(([id,name])=><option key={id} value={id}>{t(name)}</option>)}
         </select></label>
       </div>
-      <span>{t(hints[mode])}</span>
+      <span>{mode==='mouse'&&side!==undefined?t(side===0?'左板单指滚动，按下为鼠标右键。':'右板单指移动，按下为鼠标左键。'):t(hints[mode])}</span>
       <span>分区代替整板绑定。手指跨区时保持原模式，抬手后重新选择。</span>
     </div>}
   </>;

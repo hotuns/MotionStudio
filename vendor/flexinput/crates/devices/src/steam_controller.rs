@@ -8,15 +8,19 @@
 //! waits as long as the puck takes, while the reader goes on. SDL is told to leave
 //! the pad alone (`sdl_backend`'s `try_init`).
 //!
-//! What comes out is what SDL made of the same reports: the same pins, scales and
-//! frame, its button mapping and its trigger arithmetic, under the id SDL gave the
-//! pad, `sdl:generic:<USB serial>`, so a saved patch and calibration carry over.
-//! Where SDL's C casts wrap (a stick at full down, a trigger under zero), the
-//! values here clamp. Report layouts and bits are SDL's
+//! What comes out is what SDL made of the same reports: its scales and frame, its
+//! button mapping (menu buttons aside) and its trigger arithmetic, under the id
+//! SDL gave the pad, `sdl:generic:<USB serial>`, so a saved patch and calibration
+//! carry over. Where SDL's C casts wrap (a stick at full down, a trigger under
+//! zero), the values here clamp. Report layouts and bits are SDL's
 //! (`SDL_hidapi_steam_triton.c`, `steam/controller_structs.h`).
+//!
+//! The one thing not taken from SDL is what the spare controls are CALLED: they
+//! come out under names of their own (`BUTTON_PINS`), since SDL's Misc slots are
+//! an artefact of how SDL numbers the buttons of a pad it reads.
 
 use std::ffi::CString;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
@@ -72,6 +76,17 @@ const STALL_REOPEN: Duration = Duration::from_secs(2);
 /// A slot with no pad on it is opened again this often: a handle opened before
 /// HidHide cloaked the dongle would never see a pad arrive.
 const IDLE_REOPEN: Duration = Duration::from_secs(5);
+/// How long a slot is chased after its handle dies. Hiding a Steam Controller is
+/// a SET of nodes (a puck's pad slots and the pad's own collections) and FlexInput
+/// replugs them in software the first time it hides the pad — a devnode disable and
+/// re-enable (`replug_devnode`) — which closes every handle on it. The node is back
+/// inside a second; giving the slot up on the spot takes the pad out of
+/// FlexInput's list for the whole 2 s discovery poll as well, and a pad missing
+/// from that list is what put it into a hide/unhide/replug cycle in front of the
+/// user. Past this the pad is treated as unplugged, as before.
+const GONE_RETRY: Duration = Duration::from_millis(1500);
+/// And how often the dead node is opened again inside that window.
+const GONE_POLL: Duration = Duration::from_millis(150);
 /// More than any poll gap should see.
 const MAX_SAMPLES: usize = 256;
 
@@ -107,10 +122,14 @@ mod bit {
     pub const LEFT_GRIP_TOUCH: u32 = 0x2000_0000;
 }
 
-/// Each button pin and its bit, as SDL mapped them: its driver sends Menu as
-/// Back and View as Start, and its Triton gamepad mapping puts the Steam (QAM)
-/// button, the right pad's click and the stick and grip touches on Misc1–6, the
-/// back buttons on the paddles, and the left pad's click on the touchpad button.
+/// Each button pin and its bit. The menu buttons keep SDL's pairing — its driver
+/// sends View as Start and Menu as Back — and so does the left pad's click, which
+/// is the touchpad button on every pad. The rest of the pad's controls are named
+/// for what they are: SDL put them on its Misc slots, a vocabulary that only fits
+/// a pad read through SDL and whose slots mean other things on other pads. So
+/// here the three-dot button is Capture, the way a Switch Pro names its own; the
+/// right trackpad's click is the second touchpad button; and the stick caps and
+/// the grips are named after what they sense.
 const BUTTON_PINS: [(&str, u32); 26] = [
     ("btn_south", bit::A),
     ("btn_east", bit::B),
@@ -131,12 +150,12 @@ const BUTTON_PINS: [(&str, u32); 26] = [
     ("btn_paddle_r1", bit::R4),
     ("btn_paddle_l2", bit::L5),
     ("btn_paddle_r2", bit::R5),
-    ("btn_misc1", bit::QAM),
-    ("btn_misc2", bit::RIGHT_PAD_CLICK),
-    ("btn_misc3", bit::LEFT_STICK_TOUCH),
-    ("btn_misc4", bit::RIGHT_STICK_TOUCH),
-    ("btn_misc5", bit::LEFT_GRIP_TOUCH),
-    ("btn_misc6", bit::RIGHT_GRIP_TOUCH),
+    ("btn_capture", bit::QAM),
+    ("btn_touchpad2", bit::RIGHT_PAD_CLICK),
+    ("btn_cap_l", bit::LEFT_STICK_TOUCH),
+    ("btn_cap_r", bit::RIGHT_STICK_TOUCH),
+    ("btn_grip_l", bit::LEFT_GRIP_TOUCH),
+    ("btn_grip_r", bit::RIGHT_GRIP_TOUCH),
     ("btn_touchpad", bit::LEFT_PAD_CLICK),
 ];
 
@@ -153,13 +172,17 @@ struct Imu {
 impl Imu {
     /// As SDL handed it over (its frame, rad/s and m/s²), then as the SDL path
     /// normalized it: gyro `[x, z, −y]` of ±2000 °/s, accel `[x, z, −y]` of ±2 g.
-    fn normalized(&self) -> [f32; 6] {
+    fn axes(&self) -> ([f32; 3], [f32; 3]) {
         const GYRO: f32 = 2000.0 * (std::f32::consts::PI / 180.0);
         const ACCEL: f32 = 2.0 * 9.806_65;
         let g = self.gyro.map(f32::from);
         let a = self.accel.map(f32::from);
         let gyro = [g[0] / 32768.0 * GYRO, g[2] / 32768.0 * GYRO, -g[1] / 32768.0 * GYRO];
         let accel = [a[0] / 32768.0 * ACCEL, a[2] / 32768.0 * ACCEL, -a[1] / 32768.0 * ACCEL];
+        (gyro, accel)
+    }
+    fn normalized(&self) -> [f32; 6] {
+        let (gyro, accel) = self.axes();
         let mut out = [0.0; 6];
         out[..3].copy_from_slice(&sdl_gyro_normalized(gyro));
         out[3..].copy_from_slice(&sdl_accel_normalized(accel));
@@ -414,13 +437,11 @@ struct Tracking {
 }
 
 impl Tracking {
-    /// A pad's press: its pressure over the force it clicks at, the set one or
-    /// its own click's once seen (until then the sensor's whole scale), and 1
-    /// from there on.
-    fn press(&self, i: usize, pressure: f32) -> f32 {
+    /// Where a pad clicks on its pressure's scale: the set force, else its own
+    /// click's once seen.
+    fn click_at(&self, i: usize) -> Option<f32> {
         let set = self.config.click_force[i];
-        let force = if set > 0.0 { Some(set) } else { self.pads[i].own_force };
-        (pressure / force.unwrap_or(1.0).max(0.01)).clamp(0.0, 1.0)
+        if set > 0.0 { Some(set) } else { self.pads[i].own_force }
     }
 
     fn process(&mut self, r: &mut Report, now: Instant) {
@@ -507,6 +528,9 @@ struct Slot {
     state: Mutex<SlotState>,
     /// The reader has ended: the slot is gone.
     ended: AtomicBool,
+    /// How many times the reader has opened the slot. The keeper's handle is as old
+    /// as the count it was opened at: once the reader opens again, it does too.
+    opened: AtomicU32,
 }
 
 /// What the reader has made of the reports so far.
@@ -529,11 +553,21 @@ struct SlotState {
     reports: u32,
     /// The trackpads' tracking, applied to each report as it comes.
     tracking: Tracking,
+    // Only the selected Studio session has this pre-aggregation FIFO.
+    studio: Option<studio::Sender>,
 }
 
 impl Slot {
     fn new(path: String, serial: String, interface: i32, pid: u16) -> Self {
-        Self { path, serial, interface, pid, state: Mutex::default(), ended: AtomicBool::new(false) }
+        Self {
+            path,
+            serial,
+            interface,
+            pid,
+            state: Mutex::default(),
+            ended: AtomicBool::new(false),
+            opened: AtomicU32::new(0),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, SlotState> {
@@ -549,10 +583,24 @@ impl Slot {
         let Some(input) = parse(buf) else { return };
         let mut s = self.lock();
         match input {
-            Input::Link(up) => s.connected = up,
+            Input::Link(up) => {
+                if !up && s.studio.is_some() { self.ended.store(true, Ordering::Release); }
+                s.connected = up;
+            }
             Input::State(mut r) => {
                 s.tracking.process(&mut r, Instant::now());
                 s.connected = true;
+                if s.studio.is_some() {
+                    if r.imu.stamp != s.imu_stamp {
+                        s.imu_stamp = r.imu.stamp;
+                        s.imu_moved = Some(Instant::now());
+                    }
+                    if !s.studio.as_ref().unwrap().push(r, buf[0] == REPORT_STATE_TIMESTAMP) {
+                        s.connected = false;
+                        self.ended.store(true, Ordering::Release);
+                    }
+                    return;
+                }
                 s.held |= r.buttons;
                 s.reports += 1;
                 if r.imu.stamp != s.imu_stamp {
@@ -580,14 +628,30 @@ fn open_path(path: &str) -> Option<HidDevice> {
 }
 
 /// The slot's reader: reads, and nothing else, until the slot is gone.
+///
+/// A handle that dies, or a node that will not open, is chased for [`GONE_RETRY`]
+/// with the pad marked away: the software replug of a pad FlexInput has just hidden
+/// closes every handle on it for a second, and the slot that survives it keeps its
+/// tracking and its threads.
 fn read(slot: Arc<Slot>) {
     let mut buf = [0u8; 64];
     // Opened again for silence since the last report.
     let mut reopened = false;
-    'open: while let Some(dev) = open_path(&slot.path) {
+    // When the handle last died, while the node is being opened again.
+    let mut gone: Option<Instant> = None;
+    'open: while !slot.ended.load(Ordering::Relaxed) {
+        let Some(dev) = open_path(&slot.path) else {
+            if !chase_gone(&slot, &mut gone) {
+                break 'open;
+            }
+            continue 'open;
+        };
+        gone = None;
+        slot.opened.fetch_add(1, Ordering::Relaxed);
         let opened = Instant::now();
         let mut last = opened;
         loop {
+            if slot.ended.load(Ordering::Acquire) { break 'open; }
             match dev.read_timeout(&mut buf, 100) {
                 Ok(0) => {
                     if !slot.connected() {
@@ -614,7 +678,13 @@ fn read(slot: Arc<Slot>) {
                     reopened = false;
                     slot.take(&buf[..n]);
                 }
-                Err(_) => break 'open,
+                // The handle died: the node is disabled (the software replug's
+                // disable) or gone. The pad goes away now, and the node is opened
+                // again for as long as the slot is chased.
+                Err(_) => {
+                    slot.lock().connected = false;
+                    continue 'open;
+                }
             }
         }
     }
@@ -622,20 +692,52 @@ fn read(slot: Arc<Slot>) {
     slot.ended.store(true, Ordering::Relaxed);
 }
 
+/// A node that will not open: mark the pad away, and keep trying for
+/// [`GONE_RETRY`]; false when that runs out and the slot is given up on, which is
+/// what an unplug looks like.
+fn chase_gone(slot: &Arc<Slot>, gone: &mut Option<Instant>) -> bool {
+    let now = Instant::now();
+    match gone {
+        None => {
+            slot.lock().connected = false;
+            *gone = Some(now);
+        }
+        Some(since) if now.duration_since(*since) >= GONE_RETRY => return false,
+        Some(_) => {}
+    }
+    std::thread::sleep(GONE_POLL);
+    true
+}
+
 /// The slot's keeper: while a pad is on it, lizard mode off every
 /// [`LIZARD_EVERY`], and the IMU on as the pad comes and whenever its readings
 /// stop. Each waits on the pad's answer, which the puck can hold for seconds;
 /// the reader goes on meanwhile.
+///
+/// Its handle goes when the reader's does. The reader opens again when its
+/// handle stops delivering - HidHide cloaking the dongle under a handle opened
+/// before, which then reads nothing and says nothing - and a write through the
+/// keeper's old handle can go the same way: the pad, told nothing, turned lizard
+/// mode back on mid-game until the puck was plugged in again. Opened again with
+/// the reader's, the keeper sends both settings at once.
 fn keep(slot: Arc<Slot>) {
     let mut dev: Option<HidDevice> = None;
+    // The reader's open count the handle was opened at.
+    let mut dev_opened = 0;
     let mut lizard_sent: Option<Instant> = None;
     let mut imu_sent: Option<Instant> = None;
     while !slot.ended.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(100));
+        if slot.ended.load(Ordering::Acquire) { return; }
         let (connected, imu_moved) = {
             let s = slot.lock();
             (s.connected, s.imu_moved)
         };
+        let reader_opened = slot.opened.load(Ordering::Relaxed);
+        if dev.is_some() && reader_opened != dev_opened {
+            dev = None;
+            (lizard_sent, imu_sent) = (None, None);
+        }
         if !connected {
             (lizard_sent, imu_sent) = (None, None);
             continue;
@@ -650,14 +752,16 @@ fn keep(slot: Arc<Slot>) {
         }
         if dev.is_none() {
             dev = open_path(&slot.path);
+            dev_opened = reader_opened;
         }
         let Some(d) = dev.as_ref() else { continue };
+        if slot.ended.load(Ordering::Acquire) { return; }
         let mut ok = true;
         if lizard_due {
             lizard_sent = Some(now);
             ok = send_setting(d, SETTING_LIZARD_MODE, LIZARD_MODE_OFF, "lizard mode off");
         }
-        if ok && imu_due {
+        if ok && imu_due && !slot.ended.load(Ordering::Acquire) {
             imu_sent = Some(Instant::now());
             ok = send_setting(d, SETTING_IMU_MODE, IMU_RAW, "IMU on");
         }
@@ -783,7 +887,9 @@ impl SteamControllerBackend {
                 dev_id,
                 haptics,
                 spike: SpikeFilter::new(),
-                capacitive_mask: flexinput_core::automap::capacitive_misc_mask(VALVE, slot.pid),
+                // The pad's own names for its stick caps and grips: the same
+                // sensors SDL marks on its Misc slots.
+                capacitive_mask: flexinput_core::automap::STEAM_RAW_CAPACITIVE_MASK,
                 samples: Vec::new(),
                 slot,
             });
@@ -824,7 +930,7 @@ impl DeviceBackend for SteamControllerBackend {
     fn poll(&mut self) -> Vec<(String, String, Signal)> {
         let mut out = Vec::new();
         for pad in &mut self.pads {
-            let (report, buttons, imu, reports, own_force, pressure, press) = {
+            let (report, buttons, imu, reports, own_force, pressure, click_at) = {
                 let mut s = pad.slot.lock();
                 if !s.connected {
                     continue;
@@ -838,8 +944,8 @@ impl DeviceBackend for SteamControllerBackend {
                     let touched = s.report.buttons & [bit::LEFT_PAD_TOUCH, bit::RIGHT_PAD_TOUCH][i] != 0;
                     if touched { f32::from(s.report.pressure[i]) / 32768.0 } else { 0.0 }
                 });
-                let press = [0, 1].map(|i| s.tracking.press(i, pressure[i]));
-                (s.report, buttons, s.imu, std::mem::take(&mut s.reports), own_force, pressure, press)
+                let click_at = [0, 1].map(|i| s.tracking.click_at(i));
+                (s.report, buttons, s.imu, std::mem::take(&mut s.reports), own_force, pressure, click_at)
             };
             let dev = pad.dev_id.as_str();
             if reports > 0 {
@@ -857,14 +963,20 @@ impl DeviceBackend for SteamControllerBackend {
             }
             // Its touch fields are its two trackpads, not two fingers on one.
             out.push((dev.to_owned(), flexinput_core::automap::TOUCH_PADS_PIN.into(), Signal::Float(2.0)));
-            // The trackpads' press; and their pressure and where their own click
-            // sets, for the Calibration window.
+            // The trackpads' press over the sensor's whole range, and where each
+            // clicks on it (a press card's default threshold); and for the
+            // Calibration window the same pressure and where their own click sets.
             for i in 0..2 {
-                use flexinput_core::automap::{TOUCH_OWN_FORCE_PINS, TOUCH_PRESSURE_PINS, TOUCH_RAW_PRESSURE_PINS};
-                out.push((dev.to_owned(), TOUCH_PRESSURE_PINS[i].into(), Signal::Float(press[i])));
+                use flexinput_core::automap::{
+                    TOUCH_CLICK_AT_PINS, TOUCH_OWN_FORCE_PINS, TOUCH_PRESSURE_PINS, TOUCH_RAW_PRESSURE_PINS,
+                };
+                out.push((dev.to_owned(), TOUCH_PRESSURE_PINS[i].into(), Signal::Float(pressure[i].clamp(0.0, 1.0))));
                 out.push((dev.to_owned(), TOUCH_RAW_PRESSURE_PINS[i].into(), Signal::Float(pressure[i])));
                 if let Some(f) = own_force[i] {
                     out.push((dev.to_owned(), TOUCH_OWN_FORCE_PINS[i].into(), Signal::Float(f)));
+                }
+                if let Some(f) = click_at[i] {
+                    out.push((dev.to_owned(), TOUCH_CLICK_AT_PINS[i].into(), Signal::Float(f)));
                 }
             }
             // Each report since the last poll through the spike filter as one,
@@ -986,16 +1098,21 @@ mod tests {
         out.iter().find(|(_, p, _)| p == name).map(|(_, _, s)| *s)
     }
 
-    // SDL's mapping: Misc1–6 and the paddles, the left pad's click on the
-    // touchpad button, Menu as Back.
+    // SDL's pairing of the menu buttons and the left pad's click on the touchpad
+    // button, and the pad's own names for everything SDL put on a Misc slot.
     #[test]
-    fn buttons_land_on_sdls_pins() {
+    fn buttons_land_on_their_own_pins() {
         let out = pins(&Report::default(), bit::QAM | bit::RIGHT_PAD_CLICK | bit::L4 | bit::R5 | bit::LEFT_PAD_CLICK
-            | bit::MENU | bit::RIGHT_GRIP_TOUCH | bit::DPAD_UP | bit::DPAD_RIGHT);
-        for (name, want) in [("btn_misc1", true), ("btn_misc2", true), ("btn_paddle_l1", true), ("btn_paddle_r2", true),
-                             ("btn_paddle_r1", false), ("btn_touchpad", true), ("btn_back", true), ("btn_start", false),
-                             ("btn_misc6", true), ("btn_misc5", false), ("dpad_up", true)] {
+            | bit::MENU | bit::RIGHT_GRIP_TOUCH | bit::DPAD_UP | bit::DPAD_RIGHT | bit::LEFT_STICK_TOUCH);
+        for (name, want) in [("btn_capture", true), ("btn_touchpad2", true), ("btn_paddle_l1", true),
+                             ("btn_paddle_r2", true), ("btn_paddle_r1", false), ("btn_touchpad", true),
+                             ("btn_back", true), ("btn_start", false), ("btn_grip_r", true),
+                             ("btn_cap_l", true), ("btn_grip_l", false), ("dpad_up", true)] {
             assert_eq!(pin(&out, name), Some(Signal::Bool(want)), "{name}");
+        }
+        // No Misc slots: the pad names these controls itself.
+        for name in ["btn_misc1", "btn_misc2", "btn_misc3", "btn_misc4", "btn_misc5", "btn_misc6"] {
+            assert_eq!(pin(&out, name), None, "{name}");
         }
         let half = std::f32::consts::FRAC_1_SQRT_2;
         assert_eq!(pin(&out, "dpad"), Some(Signal::Vec2(Vec2::new(half, half))));
@@ -1074,21 +1191,19 @@ mod tests {
         assert!(t.pads[0].own_force.is_some_and(|f| (f - 0.7).abs() < 1e-3), "{:?}", t.pads[0].own_force);
     }
 
-    // The press is 1 at the click: the set force, else the pad's own once seen,
-    // else the sensor's whole scale.
+    // A pad clicks at the set force, else at its own once seen, else nowhere yet.
     #[test]
-    fn the_press_reaches_one_where_the_pad_clicks() {
+    fn a_pad_clicks_at_its_set_force_else_its_own() {
         let mut t = Tracking { config: TrackingConfig { click_force: [0.4, 0.0], ..Default::default() }, ..Default::default() };
-        assert!((t.press(0, 0.2) - 0.5).abs() < 1e-6);
-        assert_eq!(t.press(0, 0.6), 1.0, "past the click, held at 1");
-        assert!((t.press(1, 0.2) - 0.2).abs() < 1e-6, "the right pad's force is its own");
+        assert_eq!(t.click_at(0), Some(0.4));
+        assert_eq!(t.click_at(1), None, "the right pad's force is its own, and none seen");
         assert!(t.config.set("tp_click_force_r", 0.8));
-        assert!((t.press(1, 0.2) - 0.25).abs() < 1e-6);
+        assert_eq!(t.click_at(1), Some(0.8));
         t.config.click_force = [0.0; 2];
-        assert!((t.press(0, 0.2) - 0.2).abs() < 1e-6, "no click seen yet");
-        t.pads[0].own_force = Some(0.8);
-        assert!((t.press(0, 0.2) - 0.25).abs() < 1e-6);
-        assert!((t.press(1, 0.2) - 0.2).abs() < 1e-6, "each pad its own");
+        assert_eq!(t.click_at(0), None, "no click seen yet");
+        t.pads[0].own_force = Some(0.3);
+        assert_eq!(t.click_at(0), Some(0.3));
+        assert_eq!(t.click_at(1), None, "each pad its own");
     }
 
     // Click stabilisation holds the pointer as the press builds, then goes on
@@ -1146,3 +1261,6 @@ mod tests {
         assert!(!slot.connected());
     }
 }
+
+/// Studio selected-path, timestamped event adapter.
+pub mod studio;

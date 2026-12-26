@@ -7,7 +7,7 @@ import {editingProfile,layerSettingOverridden} from '../layers';
 import layout from '../virtual-gamepad-layout.json';
 
 export function physicalControl(input:string):string {
-  if(input==='touch1'||input==='touch2'||input.startsWith('touch_swipe_')||input.startsWith('touch_zone_'))return 'touchpad';
+  if(/^touch[12]_(zone|swipe)_/.test(input)||input==='touch1'||input==='touch2'||input.startsWith('touch_swipe_')||input.startsWith('touch_zone_'))return 'touchpad';
   return ['left_stick','right_stick','left_trigger','right_trigger'].find(control=>input.startsWith(control+'_'))??input;
 }
 type Origin={id:string;index:number;layerId:string;controls:string[]};

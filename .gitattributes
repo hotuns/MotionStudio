@@ -6,4 +6,5 @@
 *.glb binary
 *.icns binary
 vendor/flexinput/** -text
+licenses/Steam-Controller/** -text -whitespace
 src-tauri/drivers/usbip/** binary

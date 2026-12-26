@@ -1,4 +1,5 @@
 import {useSyncExternalStore} from 'react';
+import {isTriton} from './steam-controller';
 import {detectedLayout, type ControllerIdentity, type ControllerLayout} from './controller-layout';
 import styles from './ControllerStatusSvg.module.css';
 
@@ -22,11 +23,12 @@ function preference(): Preference {
 
 export function useControllerLayout(device?: ControllerIdentity | null) {
   const choice = useSyncExternalStore(subscribe, preference);
-  return choice === 'auto' ? detectedLayout(device) : choice;
+  return choice === 'auto' || isTriton(device) ? detectedLayout(device) : choice;
 }
 
-export function ControllerLayoutPicker() {
+export function ControllerLayoutPicker({device}: {device?: ControllerIdentity | null}) {
   const choice = useSyncExternalStore(subscribe, preference);
+  if (isTriton(device)) return <span className={styles.layoutPicker}>Steam Controller 2</span>;
   return <label className={styles.layoutPicker}>
     <span>按键布局</span>
     <select value={choice} onChange={event => {

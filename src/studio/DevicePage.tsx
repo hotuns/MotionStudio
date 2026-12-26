@@ -19,7 +19,7 @@ import type {controllerHiding} from '../controller-visibility';
 import styles from './DevicePage.module.css';
 import motionStyles from './MotionControls.module.css';
 
-export default function DevicePage({ apexMode, onApexMode, components, checking, onAuthorize, onInterfaces, hiding, hideBlocked, hideDriver, onHiding, onAdvanced, onExport, close, center, flydigi, snapshot, devicePath, device, active, busy, canObserve, canSelect, canScan, calibration, revealCalibration, onSelect, onObserve, onStop, onRefresh, onSettings, onOpen, onFeedback, labEnabled, onLab }: {
+export default function DevicePage({ apexMode, onApexMode, components, checking, onAuthorize, onInterfaces, hiding, hideBlocked, hideDriver, onHiding, onAdvanced, onExport, close, center, steamController, flydigi, snapshot, devicePath, device, active, busy, canObserve, canSelect, canScan, calibration, revealCalibration, onSelect, onObserve, onStop, onRefresh, onSettings, onOpen, onFeedback, labEnabled, onLab }: {
   apexMode?:FlydigiInput;
   onApexMode?:(value:FlydigiInput)=>void;
   hiding?:ReturnType<typeof controllerHiding>;
@@ -33,6 +33,7 @@ export default function DevicePage({ apexMode, onApexMode, components, checking,
   onExport: () => void;
   close: ReactNode;
   center?: () => void;
+  steamController?: () => void;
   flydigi?: () => void;
   snapshot: Snapshot | null;
   devicePath: string;
@@ -153,6 +154,7 @@ export default function DevicePage({ apexMode, onApexMode, components, checking,
           <button type="button" aria-pressed={view==='diagnostics'} onClick={()=>setView('diagnostics')}>输入诊断</button>
         </SegmentedControl>
         <div className={styles.connectionActions}>
+          {steamController&&<button type="button" className="secondary-btn" onClick={steamController}>Steam Controller 2 控制中心</button>}
           {flydigi&&<button type="button" className="secondary-btn" onClick={flydigi}>飞智控制中心</button>}
           {center && <button type="button" className="secondary-btn" onClick={center}>DualSense 控制中心</button>}
           {active

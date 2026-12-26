@@ -1,7 +1,7 @@
 import {Dialog} from './Controls';
 import styles from './ReleaseNotesDialog.module.css';
 
-export const RELEASE_NOTES_VERSION = '0.38.4';
+export const RELEASE_NOTES_VERSION = '0.39.0';
 const RELEASE_NOTES_STORAGE_KEY = 'motion-studio-seen-release-notes';
 
 export function hasSeenReleaseNotes(): boolean {
@@ -35,10 +35,10 @@ export function ReleaseNotesDialog({onClose}: {onClose: () => void}) {
     >
       <div className={styles.content}>
         <section className={styles.highlights}>
-          <h3>按需恢复默认设置</h3>
+          <h3>内置 Steam Controller 2 控制中心</h3>
           <ul>
-            <li>在配置编辑中恢复单个按键、当前模块或整份配置。恢复先写入草稿，继续编辑或保存前可撤销。</li>
-            <li>修复在按键映射中修改动作名称时可能白屏的问题。</li>
+            <li>在「设备输入」选择手柄，打开控制中心，分别设置左右触摸板，再到「按键映射」绑定触摸和按下。</li>
+            <li>可用摇杆触摸或握把感应开启体感，在「手柄实验室」检查双板压力和电容感应。</li>
           </ul>
         </section>
       </div>

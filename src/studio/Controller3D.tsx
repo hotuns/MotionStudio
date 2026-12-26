@@ -11,6 +11,7 @@ import {loadParts,updateParts,type Part} from './controller-model-animation';
 import styles from './DevicePage.module.css';
 
 const models = {
+  steamController: new URL('./controller-models/steam-controller.glb', import.meta.url).href,
   xboxOne: new URL('./controller-models/xbox-one.glb', import.meta.url).href,
   xbox360: new URL('./controller-models/xbox-360.glb', import.meta.url).href,
   dualSense: new URL('./controller-models/dualsense.glb', import.meta.url).href,

@@ -14,14 +14,14 @@
     }
   },
   "lab": {
-    "version": "1.2.0",
+    "version": "1.3.0",
     "api": 1,
     "minHost": "0.34.0",
     "maxHost": "1.0.0",
     "entry": "src/studio/ControllerLab.tsx",
     "global": "MSControllerLab",
     "component": "ControllerLab",
-    "notes": "新增频率与抖动分析，分别查看输入轮询、映射计算和输出提交的实际频率与间隔。"
+    "notes": "手柄体检支持 SC2 双板实时压力、压力峰值和电容感应。"
   },
   "curvescan": {
     "version": "1.1.0",
@@ -53,6 +53,16 @@
     "component": "DualSenseCenter",
     "notes": "为 DualSense 和 DualSense Edge 设置灯光、玩家指示灯、手柄音频和游戏反馈。"
   },
+  "steamcontroller": {
+    "version": "1.0.0",
+    "api": 1,
+    "minHost": "0.39.0",
+    "maxHost": "1.0.0",
+    "entry": "src/studio/SteamControllerCenter.tsx",
+    "global": "MSSteamController",
+    "component": "SteamControllerCenter",
+    "notes": "Steam Controller 2 的双触摸板、压力、摇杆触摸、握把感应与触觉反馈。"
+  },
   "flydigi": {
     "version": "1.2.1",
     "api": 1,
@@ -64,7 +74,7 @@
     "notes": "支持八爪鱼 4、5 自适应扳机和八爪鱼 6 Pro 四音圈反馈。"
   },
   "overlay": {
-    "version": "1.0.5",
+    "version": "1.0.6",
     "api": 1,
     "minHost": "0.38.0",
     "maxHost": "1.0.0",

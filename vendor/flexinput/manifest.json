@@ -23,9 +23,14 @@
     },
     {
       "path": "crates/core/src/automap.rs",
-      "upstreamSha256": "86803ff7e8167c4cb5186a63534b7a75243f9777adb00d522ee5384e903a40a2",
-      "vendoredSha256": "86803ff7e8167c4cb5186a63534b7a75243f9777adb00d522ee5384e903a40a2",
-      "modified": false
+      "upstreamSha256": "8a4e4e0951baf2c81dd1d078d74c76286f0106910c9ad122af71b24ff210a3cd",
+      "vendoredSha256": "8429b4d06c426bf11f70ecbb36f990846722645ca10ed06e8177300b32bc001a",
+      "modified": true,
+      "baseUpstreamSha256": "86803ff7e8167c4cb5186a63534b7a75243f9777adb00d522ee5384e903a40a2",
+      "baseVendoredSha256": "86803ff7e8167c4cb5186a63534b7a75243f9777adb00d522ee5384e903a40a2",
+      "module": "steamController",
+      "upstreamBlob": "082aa7512ffc1d27dd1a328497f2c96b50704b89",
+      "patch": "Backport the SC2 capacitance mask, pressure click state and wide pitch scale into the base automap bus."
     },
     {
       "path": "crates/core/src/busmap.rs",
@@ -47,10 +52,14 @@
     },
     {
       "path": "crates/core/src/haptic_pcm.rs",
-      "upstreamSha256": "b5c757f601d20f01de2bfb7ec1800cebc4f1991c56f2b64e0bca084aa4df74d3",
-      "vendoredSha256": "c3273df3332c8c4f14b457f5384ce71934fb7167fb987561b865e3f85492aec9",
+      "upstreamSha256": "4cd272feb13880e8d3956cf865e14bdc2672213c7e5f9341ef93ce4a24fcaa89",
+      "vendoredSha256": "94e283f581309608c47ce328d4ac329b95704d484c579846b5858ec95f59e189",
       "modified": true,
-      "patch": "Expose existing grip amplitudes without pitch estimation for SDL rumble output."
+      "patch": "Keep the existing Studio grip amplitudes accessor on the new PCM analyzer.",
+      "baseUpstreamSha256": "b5c757f601d20f01de2bfb7ec1800cebc4f1991c56f2b64e0bca084aa4df74d3",
+      "baseVendoredSha256": "c3273df3332c8c4f14b457f5384ce71934fb7167fb987561b865e3f85492aec9",
+      "module": "steamController",
+      "upstreamBlob": "76ab2770012d038cb4ca866e4564fcf5b4f385f8"
     },
     {
       "path": "crates/core/src/imu.rs",
@@ -138,9 +147,13 @@
     },
     {
       "path": "crates/core/src/touchzones.rs",
-      "upstreamSha256": "8805697696e63c3010d0d1ea4c1c1ecfb5b59521f0693dd1b1a0998dc32e6052",
-      "vendoredSha256": "8805697696e63c3010d0d1ea4c1c1ecfb5b59521f0693dd1b1a0998dc32e6052",
-      "modified": false
+      "upstreamSha256": "a21f13ae0fcddda3759787675d865b7e5f7bc32e7d7d30ee2315f2255ff1a497",
+      "vendoredSha256": "a21f13ae0fcddda3759787675d865b7e5f7bc32e7d7d30ee2315f2255ff1a497",
+      "modified": false,
+      "baseUpstreamSha256": "8805697696e63c3010d0d1ea4c1c1ecfb5b59521f0693dd1b1a0998dc32e6052",
+      "baseVendoredSha256": "8805697696e63c3010d0d1ea4c1c1ecfb5b59521f0693dd1b1a0998dc32e6052",
+      "module": "steamController",
+      "upstreamBlob": "b933d70de4a3098d24c4461f419c7ba53926a36d"
     },
     {
       "path": "crates/engine/Cargo.toml",
@@ -822,10 +835,11 @@
     },
     {
       "path": "crates/devices/src/raw.rs",
-      "vendoredSha256": "8bdaf98d2cae7d2f061bd90e7131eaa84155819c43ca0b9e8067825cd4b36c15",
+      "vendoredSha256": "42708011b236087ba6bb288094297ad855954ce5e7a86567349700e6eaa2a2dd",
       "added": true,
       "modified": true,
-      "patch": "Timestamped SDL touch down/motion/up DTOs added to the existing selected-device FIFO; gyro sample/order/overflow contracts unchanged. RawDevice carries the optional Windows container ID during discovery. Exchange the timestamped FIFO under a single lock. Count discarded raw events and expose explicit overflow acknowledgement for the selected device. The guard stays sticky until acknowledged or reselected."
+      "patch": "Studio raw event FIFO including touch pressure, original host clock and sensor timestamp.",
+      "baseVendoredSha256": "8bdaf98d2cae7d2f061bd90e7131eaa84155819c43ca0b9e8067825cd4b36c15"
     },
     {
       "path": "crates/devices/src/raw_hid.rs",
@@ -845,10 +859,11 @@
     },
     {
       "path": "crates/devices/src/sdl_raw.rs",
-      "vendoredSha256": "5555a6d82e1fb1271e40f3b7fd2a16be1144e944fe0869868fe5126bb5ac84d0",
+      "vendoredSha256": "c73ea09eafc7a0fe73bdeb7062aaf4e36ba4690051710595cf491d988e4f1a2f",
       "added": true,
       "modified": true,
-      "patch": "Expose original DeviceBackend::send and LedOut::due on the selected OpenPad; cancellation drops pending colors. Surface capabilities and reuse original read_touchpad_fingers for snapshots. No sampled input poll or extra handles. Expose FIFO dequeue separately from the existing SDL update for the I/O deadline loop. Read the pinned SDL container ID property from the existing discovery handle. Stage paired event rumble with shared signal conversion for a single SDL write. Time update, flush and IMU watchdog stages of the existing event pump. Expose batch exchange for the selected SDL raw FIFO."
+      "patch": "Studio selected SDL lifecycle and snapshot support including touch pressure.",
+      "baseVendoredSha256": "5555a6d82e1fb1271e40f3b7fd2a16be1144e944fe0869868fe5126bb5ac84d0"
     },
     {
       "path": "crates/devices/src/spike.rs",
@@ -859,19 +874,27 @@
     },
     {
       "path": "crates/devices/src/steam_controller.rs",
-      "upstreamSha256": "16fce4edc7af2b90fab4c0744fe0e1433b82e4767128181a36e80570fddf472e",
-      "vendoredSha256": "5fe20763584826ff81d2aa2eed80874d26a994c8957d10f8da4c10269baae662",
+      "upstreamSha256": "bd2aa7059f661a80fa9ed23ed82c9aa3af68b8bec4bf1d1102391ebd347b797c",
+      "vendoredSha256": "d239af980037e73e4706bbf87e8b0e03cb5b4ae205be6d648dfdf8c16330c7cd",
       "upstreamGitBlob": "4b527f3f9d7e2d51353b8955b0e0c24e9c4bd43d",
       "modified": true,
-      "patch": "Studio headless provider: remove audio/network/radio startup dependencies; add timestamped event seam before aggregation, selected-device sensor lifecycle, shared SDL linkage and safe test gates. Native parsers remain available but the live provider is SDL."
+      "patch": "Use the base headless layout API. Expose unaveraged IMU axes and selected-path raw frames before merging. Stop the reader and keeper on cancellation.",
+      "baseUpstreamSha256": "16fce4edc7af2b90fab4c0744fe0e1433b82e4767128181a36e80570fddf472e",
+      "baseVendoredSha256": "5fe20763584826ff81d2aa2eed80874d26a994c8957d10f8da4c10269baae662",
+      "module": "steamController",
+      "upstreamBlob": "0becaa127b53cca50a86aeea08e7e5e356cd24c5"
     },
     {
       "path": "crates/devices/src/steam_haptics.rs",
-      "upstreamSha256": "b776776e740b08d334a78e9d4060821a6fa8918512ca832869ce2994dfc74ccb",
-      "vendoredSha256": "b654106cef3cda4a6c66564b867bdd0b623d579c65d6fcfb3c69cf8fb1e6edbb",
+      "upstreamSha256": "90a2b52207494c60c59bfe2ec61f22308b8c1c5c5fb52d56079ed3c150a4ca0b",
+      "vendoredSha256": "2efc250ddea19c111bd1d4828fa17f02037727dd3da7901a18e88ab5131864e9",
       "upstreamGitBlob": "8ebd0b6d3fd33663dc6996dd9c4a981034ccb85e",
       "modified": true,
-      "patch": "Studio headless provider: remove audio/network/radio startup dependencies; add timestamped event seam before aggregation, selected-device sensor lifecycle, shared SDL linkage and safe test gates. Native parsers remain available but the live provider is SDL."
+      "patch": "Keep the headless test gate. Limit output to the selected path and bound queued feedback. Discard pending clicks on shutdown. Preserve physical trigger switches by leaving setting 68 unmodified.",
+      "baseUpstreamSha256": "b776776e740b08d334a78e9d4060821a6fa8918512ca832869ce2994dfc74ccb",
+      "baseVendoredSha256": "b654106cef3cda4a6c66564b867bdd0b623d579c65d6fcfb3c69cf8fb1e6edbb",
+      "module": "steamController",
+      "upstreamBlob": "c4932e5123ec7dda5c997a220c49109a10d54e24"
     },
     {
       "path": "crates/modules/Cargo.toml",
@@ -1186,7 +1209,33 @@
       "vendoredSha256": "e670725f6c66dfa59b0e2808b9568c2c8861e5304d1e3f2e8147304b029be12f",
       "modified": true,
       "patch": "Expose native priority, engine kick and consumption, fixed step limits, sample settings and I/O wait backoff for the typed event host."
+    },
+    {
+      "path": "crates/devices/src/steam_controller/studio.rs",
+      "vendoredSha256": "42bb85277a2547d28216ce78ad1f27ea2e5546c5d54da0fe7a5ee4225b7f5146",
+      "modified": true,
+      "patch": "Studio adapter for a single verified SC2 slot, pre-aggregation report FIFO, touch pressure and feedback lifecycle."
     }
   ],
-  "port": "Motion Studio headless adapter with native SDL raw events, physical-source processing, optional JSM aim/Flick evaluation and native gamepad devices. Studio owns the editable configuration, bindings and output lifecycle."
+  "port": "Motion Studio headless adapter with native SDL raw events, physical-source processing, optional JSM aim/Flick evaluation and native gamepad devices. Studio owns the editable configuration, bindings and output lifecycle.",
+  "modules": {
+    "steamController": {
+      "version": "0.19.0",
+      "commit": "c44a509694f5adf7471744f5c63107453d1b3200",
+      "dependencies": [
+        "flexinput-core/automap",
+        "flexinput-core/haptic_pcm",
+        "flexinput-core/touchzones",
+        "flexinput-devices/raw",
+        "hidapi",
+        "SDL3 shared"
+      ],
+      "validation": [
+        "synthetic Triton reports",
+        "dual-pad routing and JSM import",
+        "bundled plugin lifecycle",
+        "headless UI"
+      ]
+    }
+  }
 }

@@ -119,14 +119,15 @@ pub async fn quick_view(
     let state = state.inner().clone();
     background(move||{
         if !state.overlay_plugin.active() { return Ok(Value::Null); }
-        let (id,layers,revision,sony)={
+        let (id,layers,revision,sony,steam)={
             let snapshot=state.client.snapshot.lock().map_err(text)?;
             let status=&snapshot.status;
             if !status.emitting||status.state!="running"||!snapshot.engine_ready{return Ok(Value::Null)}
             (status.profile_id.clone().ok_or("Missing profile")?,status.active_layers.clone(),status.revision,
-                status.device.as_ref().is_some_and(|d|d.vendor==0x54c))
+                status.device.as_ref().is_some_and(|d|d.vendor==0x54c),
+                status.device.as_ref().is_some_and(motion_core::sdl::steam::supported))
         };
-        let key=json!([id,revision,if map{layers.clone()}else{vec![]}]).to_string();
+        let key=json!([id,revision,if map{layers.clone()}else{vec![]},sony,steam]).to_string();
         if known.as_deref()==Some(&key){return Ok(json!({"key":key}))}
         let mut entry=state.store.load(&id).map_err(text)?;
         if map{
@@ -134,7 +135,7 @@ pub async fn quick_view(
             entry.profile=motion_core::layers::resolve(&entry.profile,&active).map_err(text)?;
         }
         let language=state.settings.lock().map_err(text)?.language;
-        Ok(json!({"key":key,"entry":entry,"revision":revision,"layers":layers,"sony":sony,"language":language}))
+        Ok(json!({"key":key,"entry":entry,"revision":revision,"layers":layers,"sony":sony,"steam":steam,"language":language}))
     }).await
 }
 

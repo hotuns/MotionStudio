@@ -29,6 +29,7 @@ pub const BUTTONS: &[&str] = &[
     "misc4",
     "misc5",
     "misc6",
+    "cap_l", "cap_r", "grip_l", "grip_r",
 ];
 pub const BUTTON_PINS: &[&str] = &[
     "btn_south",
@@ -57,6 +58,7 @@ pub const BUTTON_PINS: &[&str] = &[
     "btn_misc4",
     "btn_misc5",
     "btn_misc6",
+    "btn_cap_l", "btn_cap_r", "btn_grip_l", "btn_grip_r",
 ];
 pub const AXES: &[&str] = &[
     "left_stick_x",
@@ -131,7 +133,7 @@ pub fn input_pin(input: &str) -> Option<&str> {
         .or_else(|| {
             STICK_ZONE_PINS.iter().any(|pins| pins.contains(&input)).then_some(input)
         })
-        .or_else(|| (crate::touchpad::SWIPE_PINS.contains(&input) || crate::touchpad::zones::PINS.contains(&input)).then_some(input))
+        .or_else(|| (crate::touchpad::SWIPE_PINS.contains(&input) || crate::touchpad::steam::PINS.contains(&input) || crate::touchpad::zones::PINS.contains(&input)).then_some(input))
         .or(match input {
             "touch1" => Some("touch1_active"),
             "touch2" => Some("touch2_active"),
