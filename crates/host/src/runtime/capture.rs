@@ -24,7 +24,7 @@ use std::{
 // FlexInput's own raw FIFO holds 4096 events. Also bound empty timer polls
 // beyond the stale-input window (800 polls at 8 kHz in 100 ms).
 const MAX_EVENTS: usize = 4096;
-const MAX_POLLS: usize = 1024;
+pub(super) const MAX_POLLS: usize = 1024;
 // Only discovery and explicit setup wait for a device reply.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
 // Device callbacks and delayed hotplug checks still need SDL updates while

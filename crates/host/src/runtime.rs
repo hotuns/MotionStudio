@@ -4022,12 +4022,17 @@ mod tests {
         runtime.input(down(), false).unwrap();
         let serial = runtime.status.input_serial;
         assert!(!held.borrow().is_empty());
-        for _ in 0..514 {
-            runtime.sdl.as_ref().unwrap().simulate_poll(&[down()], None);
+        let capture = runtime.sdl.as_ref().unwrap();
+        for _ in 0..capture::MAX_POLLS {
+            capture.simulate_poll(&[down()], None);
         }
-        assert!(runtime.sdl.as_ref().unwrap().overflowed());
+        assert!(!capture.overflowed());
+        capture.simulate_poll(&[down()], None);
+        assert!(capture.overflowed());
+        // Include a further poll arriving before the recovery baseline.
+        capture.simulate_poll(&[down()], None);
         runtime.begin_input_resync().unwrap();
-        assert_eq!(runtime.health.dropped_events, 514);
+        assert_eq!(runtime.health.dropped_events, (capture::MAX_POLLS + 2) as u64);
         assert_eq!(runtime.health.overflows, 1);
         assert!(held.borrow().is_empty());
         let mut schedule = io_schedule::IoSchedule::output_only(now);
