@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import {build} from 'esbuild';
 import {resolve} from 'node:path';
 import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
 // Render the shell without mounting effects or opening a native WebView.
@@ -307,15 +308,16 @@ test('HidHide advanced rules lock during a session and XInput companions require
   assert.match(renderVisibility(false,true),/安装隐藏驱动/);
 });
 
+const registeredPlugins=Object.keys(JSON.parse(readFileSync(new URL('../src/plugins.json',import.meta.url),'utf8')));
 for(const mode of ['simple','pro']){
   test(mode+' mode has one settings entry for three sections and all registered plugins',()=>{
-    for(const page of ['settings','components','plugins','training','lab','filters','overlay','dualsense']){
+    for(const page of ['settings','components','plugins',...registeredPlugins]){
       const html=render(page,mode);
       const sidebar=html.match(/<nav\b.*?<\/nav>/s)[0];
       assert.equal(sidebar.match(/aria-label="系统设置"/g)?.length,1);
       assert.match(sidebar,/aria-current="page" aria-label="系统设置"/);
       assert.doesNotMatch(sidebar,/组件管理|系统集成|更新诊断|体感训练场|手柄实验室|悬浮显示/);
-      const tab=['training','lab','filters','overlay','dualsense'].includes(page)?'plugins':page;
+      const tab=registeredPlugins.includes(page)?'plugins':page;
       assert.equal(html.match(/role="tab"/g).length,3);
       assert.equal(html.match(/aria-selected="true"/g).length,1);
       assert.ok(html.includes('id="system-tab-'+tab+'" aria-selected="true"'));
@@ -329,7 +331,13 @@ for(const mode of ['simple','pro']){
         assert.doesNotMatch(html,/体感训练场|从文件安装|id="system-tab-integration"/);
       }
       if(page==='plugins')assert.match(html,/体感训练场.*从文件安装.*在线安装/s);
-      if(page==='plugins')assert.match(html,/手柄实验室.*从文件安装.*在线安装.*悬浮显示与 OBS.*从文件安装.*在线安装/s);
+      if(page==='plugins'){
+        for(const title of ['手柄实验室','悬浮显示与 OBS','Steam Controller 2 控制中心']){
+          assert.ok(html.includes(title));
+        }
+        assert.equal(html.match(/在线安装/g)?.length,1,'only training needs an online install');
+        assert.equal(html.match(/重新安装/g)?.length,registeredPlugins.length-1,'bundled plugins can be restored offline');
+      }
       if(tab==='plugins'&&page!==tab)assert.match(html,/返回插件列表/);
     }
   });
@@ -356,7 +364,11 @@ test('sidebar pin requires an installed, enabled, registered plugin in either mo
     for(const change of [{installed:false},{enabled:false},{pinned:false},{id:'unknown'}]){
       assert.doesNotMatch(sidebar({...item,...change}),/体感训练场/);
     }
-    assert.match(render('plugins',mode,'zh-CN',[item]),/取消固定.*停用.*进入训练场/s);
+    const installed=render('plugins',mode,'zh-CN',[item]);
+    assert.match(installed,/取消固定.*卸载插件.*进入训练场/s);
+    assert.doesNotMatch(installed,/>停用<\/button>/);
+    const sc2={...item,id:'steamcontroller'};
+    assert.match(render('steamcontroller',mode,'zh-CN',[sc2]),/aria-current="page" aria-label="Steam Controller 2 控制中心"/);
     assert.match(render('plugins',mode,'zh-CN',[{...item,pinned:false}]),/固定到侧栏/);
   }
 });
@@ -379,7 +391,9 @@ test('sidebar keeps plugin management accessible without pins and groups seconda
   assert.match(sidebar,/配置编辑.*游戏与配置.*自动切换.*全局输出.*前往插件管理.*支持开发.*全局搜索.*系统设置.*更多.*收起侧栏/s);
   assert.match(render('profiles','simple','en'),/aria-current="page" aria-label="Games &amp; profiles"/);
   assert.doesNotMatch(sidebar,/配置管理|图文教程|快速上手/);
-  assert.match(sidebar,/aria-keyshortcuts="Control\+B"/);
+  assert.doesNotMatch(sidebar,/aria-keyshortcuts="Control\+B"/);
+  const enabled=render('games','pro','zh-CN',[],undefined,{shortcutsEnabled:true});
+  assert.match(enabled,/aria-keyshortcuts="Control\+B"/);
 });
 
 test('the closed picker shows the edited game and profile, leaving a different live profile in the footer',()=>{
