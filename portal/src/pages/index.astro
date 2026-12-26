@@ -89,8 +89,9 @@ const tabs = [
           PITCH <b id="tilt">12°</b>
         </div>
         <div class="switcher" hidden>
-          {['DualSense', 'Xbox One', 'Switch Pro'].map((n, i) => (
-            <button aria-pressed={i === 0 ? 'true' : 'false'}>{n}</button>
+          {[['dualsense','DualSense'], ['xbox-one','Xbox One'], ['switch-pro','Switch Pro'], ['steam-controller','SC2']].map(([model, label], i) => (
+            <button data-model={model} title={label === 'SC2' ? 'Steam Controller 2' : label}
+              aria-pressed={i === 0 ? 'true' : 'false'}>{label}</button>
           ))}
         </div>
         <button id="reset" hidden title="复位视角">
@@ -150,6 +151,13 @@ const tabs = [
         </a>
       ))}
     </div>
+    <a class="box split" href="/docs/steam-controller-2/">
+      <div>
+        <div class="eyebrow">设备指南 / Steam Controller 2</div>
+        <h3>左板分区，右板控鼠，握住手柄开启体感</h3>
+      </div>
+      <span class="link">查看 SC2 设置 <Arrow size={16} /></span>
+    </a>
     <a class="box split" href="/changelog/">
       <div>
         <div class="eyebrow">更新日志 / {releases[0].id}</div>
@@ -396,6 +404,9 @@ const tabs = [
   .start {
     border-top: 1px solid var(--line);
   }
+  .start .box + .box {
+    margin-top: 16px;
+  }
   .steps {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -471,7 +482,7 @@ const tabs = [
       background: radial-gradient(ellipse at 50% 74%, var(--wash), transparent 58%);
     }
     .switcher button {
-      padding: 5px 12px;
+      padding: 5px clamp(5px, 2vw, 12px);
     }
     .readout b {
       font-size: 14px;

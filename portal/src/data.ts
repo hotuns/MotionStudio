@@ -188,6 +188,19 @@ export const controllers = pads('tbody tr')
           .replace(/[^\w\u4e00-\u9fff-]/g, ''),
     };
   });
-if (controllers.length < 30 || new Set(controllers.map((c) => c.id)).size !== controllers.length)
+// The existing Markdown quick reference only covers domestic controllers.
+controllers.unshift({
+  id: 'steam-controller-2',
+  name: 'Valve Steam Controller 2（SC2）',
+  brand: 'Valve',
+  mode: '2026 款 · USB / Puck 接收器 / 蓝牙',
+  how: '在「设备输入」选择 Steam Controller 2，打开控制中心并点击「观察输入」。确认显示「原生 HID」后，选择游戏配置，分别设置两块触摸板。',
+  buttons: 'L4、R4、L5、R5、三点键、扳机点击、双触摸板、摇杆触摸和握把感应。',
+  gyro: '支持',
+  links: [{ name: 'Valve 连接与配对', url: 'https://help.steampowered.com/zh-cn/faqs/view/33E8-5EDF-24E6-4CFB' }],
+  connections: ['USB', '2.4G', '蓝牙'],
+  extra: true,
+});
+if (controllers.length < 31 || new Set(controllers.map((c) => c.id)).size !== controllers.length)
   throw Error('Controller guide extraction failed');
 export const brands = [...new Set(controllers.map((c) => c.brand))];

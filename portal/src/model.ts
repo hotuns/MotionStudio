@@ -51,11 +51,12 @@ async function start() {
     const id = ++ticket;
     if (!models.has(index)) {
       const model = (
-        await loader.loadAsync('/models/' + ['dualsense', 'xbox-one', 'switch-pro'][index] + '.glb')
+        await loader.loadAsync('/models/' + buttons[index].dataset.model + '.glb')
       ).scene;
       model.traverse((n) => {
-        if (n.name.startsWith('touch_point')) n.visible = false;
+        if (n.name.startsWith('touch_point') || n.name.endsWith('_gripsense')) n.visible = false;
         if (n instanceof T.Mesh) {
+          if (buttons[index].dataset.model === 'steam-controller') return;
           const part = n.parent?.name || '';
           const m = (n.material = n.material.clone());
           m.roughness = 0.52;
@@ -75,6 +76,7 @@ async function start() {
     group.clear();
     group.add(models.get(index)!);
     buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === index)));
+    host.setAttribute('aria-label', buttons[index].title + ' 三维演示，拖动或按方向键旋转，按 Home 复位');
     resize();
     poster.hidden = true;
   }

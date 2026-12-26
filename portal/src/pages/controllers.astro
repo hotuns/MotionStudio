@@ -4,14 +4,14 @@ import { controllers, brands } from '../data';
 import Chevron from '@lucide/astro/icons/chevron-down';
 ---
 
-<Layout title="手柄支持库" desc="查询国产手柄连接模式、切换组合键、独立扩展键与原始体感支持情况。">
+<Layout title="手柄支持库" desc="查询 Steam Controller 2 和国产手柄的连接模式、独立扩展键与原始体感支持情况。">
   <div class="wrap page">
     <div class="head">
       <div class="eyebrow">Controller library / Windows</div>
       <h1>手柄支持库</h1>
       <p>
         选对连接模式，才能用上独立背键和体感。这里整理了 {brands.length}{' '}
-        个国产品牌的切换方法，未收录的型号也可以尝试
+        个品牌的连接方法，未收录的型号也可以尝试
         <a href="/docs/connect/" class="link">
           连接与检测
         </a>
@@ -49,7 +49,7 @@ import Chevron from '@lucide/astro/icons/chevron-down';
     <div class="split count">
       <strong role="status">共 {controllers.length} 组</strong>
       <small>
-        以 v0.26.0 随附驱动为准。「支持」表示已有驱动逻辑，未逐台实测。筛选仅列出有支持依据的模式。
+        SC2 功能从 v0.39.0 开始提供。国产手柄速查以 v0.26.0 为准。「支持」表示已有驱动逻辑，未逐台实测。
       </small>
     </div>
     <div class="list">
@@ -80,7 +80,7 @@ import Chevron from '@lucide/astro/icons/chevron-down';
             <Chevron size={18} />
           </summary>
           <div class="details">
-            <h3>切换方法</h3>
+            <h3>{c.id === 'steam-controller-2' ? '连接方法' : '切换方法'}</h3>
             <p>{c.how}</p>
             {c.mode.includes('第三方') && (
               <p>
@@ -109,12 +109,15 @@ import Chevron from '@lucide/astro/icons/chevron-down';
             <h3>扩展键</h3>
             <p>{c.buttons}</p>
             <h3>如何确认</h3>
-            <p>
+            {c.id === 'steam-controller-2' ? <p>
+              在「手柄实验室 → 手柄体检」分别轻触、按下两块板，查看压力和电容感应。不同固件和无线连接仍需实测。
+              <a class="link" href="/docs/steam-controller-2/">查看双板设置和按键示例 →</a>
+            </p> : <p>
               重新检测后，点左上角手柄卡片。在「实时输入」中转动手柄观察体感读数。
               {c.buttons.includes('手势')
                 ? '逐个按扩展键，确认能触发各自绑定的滑动动作。'
                 : '在「输入诊断 → 扩展按键」逐个按键。若背键只复制 A 键，就无法独立分配动作。'}
-            </p>
+            </p>}
             <div class="row">
               {c.links.map((link) => (
                 <a href={link.url} target="_blank" rel="noreferrer">

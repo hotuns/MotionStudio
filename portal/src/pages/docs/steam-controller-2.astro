@@ -1,0 +1,192 @@
+---
+import Layout from '../../Layout.astro';
+import { art, faces, padCenters, stickCenters } from '../../../../src/studio/steam-controller-artwork';
+const examples = [
+  {
+    part: 'left', label: '左触摸板', title: '把一块板分成两个按键',
+    steps: [
+      '在「双板设置」选左触摸板，将工作模式改为「自定义触摸分区」。先试左右两区，都选「按键」。',
+      '点「前往按键映射」，再点手柄图的左板。把一区按下设为打开地图，二区按下设为打开背包，选用游戏对应的按键。',
+      '想轻触就触发？在相应分区改绑「触摸」。手指落下时确定分区，跨过分隔线不会换区，抬起再触摸才会切换。',
+    ],
+  },
+  {
+    part: 'right', label: '右触摸板', title: '滑动移动指针，按下确认',
+    steps: [
+      '在「双板设置」选右触摸板，把工作模式改为「鼠标」。单指滑动移动指针，按下相当于鼠标左键。',
+      '左板可以保留快捷键，也可以选「滚动」。选滚动时单指滑动滚动页面，按下相当于鼠标右键。',
+      '保存后启动映射。先在游戏菜单里试用。如果游戏不允许鼠标和手柄混用，可改用「四向滑动」绑定手柄按键。',
+    ],
+  },
+  {
+    part: 'stick', label: '摇杆触摸', title: '拇指搭上右摇杆就开启体感',
+    steps: [
+      '在控制中心点「观察输入」。轻触右摇杆顶部，确认「右摇杆触摸」亮起，无需按下 R3。',
+      '在游戏配置的体感设置中开启体感，把启停键设为「右摇杆触摸」，选择按住时开启。',
+      '保存后启动映射。拇指搭上摇杆时用手腕微调，抬起拇指后再调整握姿。R3 仍可绑定其他动作。',
+    ],
+  },
+  {
+    part: 'grip', label: '握把感应', title: '握住手柄启用另一套操作',
+    steps: [
+      '观察输入时分别握住两侧，确认「左握把感应」和「右握把感应」能独立亮起、熄灭。',
+      '想让拇指离开摇杆也能瞄准，可以用握把感应作为体感启停键。要切换一组按键，则在配置层里把握把感应设为切换键。',
+      'L4、L5、R4、R5 是独立的实体背键。到「按键映射」里的扩展键区域为它们分配跳跃、蹲下等动作。',
+    ],
+  },
+];
+---
+
+<Layout title="Steam Controller 2 设置指南" desc="在 Motion Studio 中连接第二代 Steam Controller，分别配置左右触摸板、按压力度、独立背键、摇杆触摸与握把体感。">
+  <article class="wrap page sc2">
+    <div class="head">
+      <div class="eyebrow"><a href="/docs/">使用文档</a> · Motion Studio v0.39.0 起</div>
+      <h1>Steam Controller 2</h1>
+      <p>左板打开地图和背包，右板控制鼠标，拇指搭上摇杆就能用体感瞄准。先选一个部位，看看怎么设置。</p>
+    </div>
+
+    <section class="box demo" data-part="left" aria-label="SC2 操作示例">
+      <figure>
+        <svg viewBox="6.7 13.7 50.6 37.2" role="img" aria-label="Steam Controller 2 正面，两个摇杆下方是独立的左右触摸板">
+          <path d={art.shell} class="shell"/>
+          <path d={art.seam} class="seam"/>
+          <path d={art.view + art.menu + art.dpad + art.quick + art.guide} class="button"/>
+          <path d={art.dots + art.logo} fill-rule="evenodd" class="ink"/>
+          {faces.map(([,label,x,y]) => <g>
+            <circle class="button" cx={x} cy={y} r="1.44"/>
+            <text x={x} y={y}>{label}</text>
+          </g>)}
+          {stickCenters.map((x,i) => <g>
+            <circle class="button" cx={x} cy="26.841" r="3.67"/>
+            <circle class:list={['cap', i && 'stick']} cx={x} cy="26.841" r="2.207"/>
+            <circle class="rim" cx={x} cy="26.841" r="1.76"/>
+          </g>)}
+          <path class="track left" d={art.leftPad}/>
+          <path class="track right" d={art.rightPad}/>
+          {padCenters.map((x,i) => <g transform={'translate(' + x + ' 36.11) rotate(' + (i ? -10 : 10) + ')'}>
+            <rect class="rim" x="-4.62" y="-4.62" width="9.24" height="9.24" rx="1.27"/>
+            <text class={i ? 'right-label' : 'left-label'}>{i ? 'R' : 'L'}</text>
+          </g>)}
+          <g class="split-left" transform="translate(22.39 36.11) rotate(10)">
+            <path d="M0 -5.1V5.1"/><text x="-2.48">1</text><text x="2.48">2</text>
+          </g>
+          <path class="grip" d="M11.96 31Q7 48 14.63 47.24M52.04 31Q57 48 49.37 47.24"/>
+        </svg>
+        <figcaption>操作示意 · 仅在本页预览</figcaption>
+      </figure>
+      <div>
+        <div class="choices" role="group" aria-label="选择手柄部位">
+          {examples.map((e,i) => <button type="button" data-select={e.part}
+            aria-pressed={i === 0 ? 'true':'false'} aria-controls={'example-'+e.part}>{e.label}</button>)}
+        </div>
+        <div aria-live="polite">
+          {examples.map((e,i) => <div id={'example-'+e.part} data-example={e.part} hidden={i!==0}>
+            <h2>{e.title}</h2>
+            <ol>{e.steps.map(step => <li>{step}</li>)}</ol>
+          </div>)}
+        </div>
+      </div>
+    </section>
+
+    <section class="how">
+      <h2>第一次连接</h2>
+      <ol>
+        <li><strong>选择设备。</strong>用 USB 数据线、Puck 接收器或蓝牙连接 2026 款 Steam Controller。在「设备输入」选中这只手柄，打开内置的「Steam Controller 2 控制中心」。初代 Steam Controller 和 Steam Deck 沿用通用输入。</li>
+        <li><strong>确认原生输入。</strong>点「观察输入」，检查顶部是否显示「原生 HID」。分别轻触左右板，再逐渐按下。两边的触点、压力和按下状态应该各自响应。也可以在「手柄实验室 → 手柄体检」检查压力峰值与电容感应。</li>
+        <li><strong>选择游戏配置。</strong>切回基础层，从「触摸板」进入控制中心。第一次修改时，这份配置会从通用设置切换到 SC2 独立双板设置。分别检查左右两边的模式。</li>
+        <li><strong>绑定并保存。</strong>需要自定义动作时，点「前往按键映射」，在手柄图上选择对应的板。保存配置，先启动映射，再打开游戏。</li>
+      </ol>
+      <a class="link" href="https://help.steampowered.com/zh-cn/faqs/view/33E8-5EDF-24E6-4CFB">Valve 官方配对与连接说明 ↗</a>
+    </section>
+
+    <section class="how">
+      <h2>每块板都能单独设置</h2>
+      <dl>
+        <dt>按键 / 自定义触摸分区</dt><dd>整块板或每个按键区都可分别绑定「触摸」和「按下」。只需要按下时执行动作，就让「触摸」保持未绑定。</dd>
+        <dt>四向滑动</dt><dd>在按键映射里给上、下、左、右滑分别分配动作。同一块板上的滑动区共用一组方向绑定，左右板可以设成不同动作。</dd>
+        <dt>滚动 / 鼠标</dt><dd>左板负责滚动和右键，右板负责移动指针和左键。也可以只在其中一块板上使用鼠标功能。</dd>
+        <dt>压力控制 LT / RT</dt><dd>使用虚拟手柄输出时，左板控制 LT，右板控制 RT。板上压力和同侧实体扳机取较大值。可用来控制油门或刹车。</dd>
+        <dt>关闭</dt><dd>停用这块板的映射，保留另一块板的功能。</dd>
+      </dl>
+    </section>
+
+    <section class="how">
+      <h2>压力和触觉反馈</h2>
+      <p>在有「按下阈值」的模式下，调低阈值可以用更轻的力触发。调到零表示使用手柄默认点击信号。先观察自己轻放拇指时的压力，再把阈值设在这个读数以上。</p>
+      <p>两块板可以分别启用「按下与释放反馈」和「滑动刻度反馈」。还可以开启「扳机段落反馈」和「握把高清震动」。这些开关默认关闭，启动映射后才生效。握把震动还需要游戏回传震动信号。</p>
+    </section>
+
+    <section class="box help">
+      <h2>控制中心只显示「通用 SDL 输入」？</h2>
+      <p>此时原生接口尚未就绪，SC2 专属设置不会生效。停止观察或映射，检查是否有其他程序占用手柄接口，重新连接后在「设备输入」里选中实体手柄。若通过接收器或蓝牙连接，可先用 USB 数据线对照检查。不同固件及无线连接下的原生输入和反馈仍需实机验证。</p>
+      <p>想回到原来的配置？在控制中心点「恢复通用触摸板设置」，再保存。已有动作绑定会保留。</p>
+      <div class="row">
+        <a class="link" href="/download/">下载 Motion Studio →</a>
+        <a href="/docs/mapping/">按键映射 →</a>
+        <a href="/docs/gyro/">体感瞄准 →</a>
+      </div>
+    </section>
+  </article>
+</Layout>
+
+<script>
+  const demo = document.querySelector<HTMLElement>('.demo[data-part]')!;
+  const buttons = demo.querySelectorAll<HTMLButtonElement>('[data-select]');
+  const examples = demo.querySelectorAll<HTMLElement>('[data-example]');
+  for (const button of buttons) {
+    button.onclick = () => {
+      demo.dataset.part = button.dataset.select;
+      buttons.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+      examples.forEach(e => e.hidden = e.dataset.example !== demo.dataset.part);
+    };
+  }
+</script>
+
+<style>
+  .head h1 { margin-top: 10px; }
+  .demo { display:grid; grid-template-columns: 45fr 55fr; align-items:center; gap:clamp(18px,3.8vw,52px); }
+  figure { margin:0; text-align:center; }
+  figure svg { display:block; width:100%; max-width:430px; margin:auto; }
+  .shell, .cap { fill:var(--raised); stroke:var(--sub); stroke-width:.14; }
+  .seam { fill:var(--line); }
+  .button, .track { fill:var(--bg); stroke:var(--sub); stroke-width:.11; }
+  .rim { fill:none; stroke:var(--sub); stroke-width:.07; opacity:.65; }
+  .ink { fill:var(--text); }
+  text { fill:var(--text); font: 600 1.65px var(--sans); text-anchor:middle; dominant-baseline:central; }
+  .grip { fill:none; stroke:var(--line); stroke-width:.68; stroke-linecap:round; }
+  [data-part='grip'] .grip { stroke:var(--accent); }
+  [data-part='left'] .left, [data-part='right'] .right, [data-part='stick'] .stick {
+    fill:color-mix(in srgb,var(--accent) 30%,var(--bg)); stroke:var(--accent); stroke-width:.25;
+  }
+  .split-left, [data-part='left'] .left-label { display:none; }
+  [data-part='left'] .split-left { display:block; }
+  .split-left path { stroke:var(--accent); stroke-width:.16; }
+  figcaption { font-size:13px; color:var(--sub); margin-top:8px; }
+  .choices { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:24px; }
+  .choices button { padding:9px 3px; background:var(--raised); color:var(--sub); border:1px solid var(--line); border-radius:9px; font-size:14px; }
+  .choices button[aria-pressed='true'] { background:var(--wash); color:var(--accent); border-color:var(--accent); }
+  .demo h2, .help h2 { font-size:clamp(20px,2vw,25px); }
+  ol { margin:1.1em 0 0; padding-left:1.46em; }
+  li { padding-left:.3em; color:var(--sub); }
+  li + li, p + p { margin-top:12px; }
+  li::marker { color:var(--accent); font-weight:700; }
+  strong, dt { font-weight:650; color:var(--text); }
+  .how { margin:56px auto; max-width:860px; }
+  .how h2 { margin-bottom:22px; font-size:clamp(23px,3vw,30px); }
+  .how a { display:inline-block; margin-top:16px; }
+  dl { display:grid; grid-template-columns:minmax(180px,25%) 1fr; margin:0; }
+  dt, dd { margin:0; padding:18px 0; border-bottom:1px solid var(--line); }
+  dd { color:var(--sub); }
+  .help p, .help .row { margin-top:16px; }
+  @media(max-width:850px) {
+    .demo { grid-template-columns:1fr; }
+    figure svg { max-width:300px; }
+    .choices { margin-bottom:18px; }
+  }
+  @media(max-width:540px) {
+    .choices { grid-template-columns:1fr 1fr; }
+    dl { display:block; }
+    dt { border:0; padding-bottom:0; }
+    dd { padding-top:6px; }
+  }
+</style>

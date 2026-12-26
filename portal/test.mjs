@@ -36,6 +36,9 @@ try {
   const go = (path) => p.goto(base + path);
   await go('/');
   await p.waitForSelector('#reset');
+  await p.click('[data-model="steam-controller"]');
+  await p.waitForSelector('[data-model="steam-controller"][aria-pressed=true]');
+  assert.match(await p.getAttribute('#model', 'aria-label'), /Steam Controller 2/);
   await p.locator('.switcher button').nth(1).click();
   await p.waitForSelector('.switcher button:nth-child(2)[aria-pressed=true]');
   await p.locator('#model').press('ArrowLeft');
@@ -83,6 +86,23 @@ try {
   await p.click('[type=reset]');
   await p.waitForSelector('details:nth-child(33):visible');
   assert((await p.locator('details:visible').count()) >= 33);
+  await p.fill('#query', 'SC2');
+  await p.check('#gyro');
+  await p.check('#extra');
+  assert.equal(await p.locator('details:visible').count(), 1);
+  await p.click('#steam-controller-2 summary');
+  await p.click('#steam-controller-2 a[href="/docs/steam-controller-2/"]');
+  await p.waitForURL('**/docs/steam-controller-2/');
+  for (const part of ['right', 'stick', 'grip', 'left']) {
+    await p.click('[data-select="' + part + '"]');
+    assert.equal(await p.locator('[data-example]:visible').count(), 1);
+    assert.equal(await p.locator('[data-example]:visible').getAttribute('data-example'), part);
+    assert.equal(await p.locator('.demo').getAttribute('data-part'), part);
+  }
+  await p.keyboard.press('Control+k');
+  await p.fill('#finder input', 'SC2');
+  assert.equal(await p.locator('#hits a').first().getAttribute('href'), '/docs/steam-controller-2/');
+  await p.keyboard.press('Escape');
   await go('/changelog/#v0.24.0');
   await p.waitForSelector('details[id="v0.24.0"][open]');
   await p.fill('#changes', 'v0.26.0');

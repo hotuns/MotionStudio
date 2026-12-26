@@ -1,6 +1,7 @@
 import { chapters, controllers, releases } from '../data';
 export function GET() {
   return Response.json([
+    ['Steam Controller 2（SC2）· 双触摸板与握把感应', '/docs/steam-controller-2/', 'SC2 Steam Controller 2026 Valve Steam 手柄 二代 蒸汽手柄 原生 HID 蓝牙 Puck 压力扳机 L4 R4 L5 R5 触摸分区 体感 触觉反馈', '专题教程'],
     ['触摸板分区 · 分别绑定触摸和按下', '/docs/touchpad/', '触控板 按键映射 体感 鼠标 自定义触摸分区 按下 滑动 触摸区 双指', '专题教程'],
     ...chapters.map((c) => [
       c.name + ' · ' + c.heading,
