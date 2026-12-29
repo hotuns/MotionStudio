@@ -310,6 +310,75 @@ impl Settings {
     }
 }
 
+/// Live inputs for the optional left-stick counter-steer boost. The Engine
+/// computes `factor` from the active profile's threshold and cached
+/// `stick_curves.left` shape; this hook only checks the final screen yaw
+/// direction and applies it through the native post-curve `transform`, so the
+/// acceleration curve and the speed it reads never see it.
+#[derive(Clone, Copy, Debug)]
+pub struct OppositeGain {
+    /// Processed left stick x after calibration and deadzones (right positive).
+    pub stick_x: f32,
+    /// Multiplier earned by the processed direction-pin amplitude at this
+    /// sample; 1 when disabled, below threshold, or on a flat curve point.
+    pub factor: f32,
+    /// Active-profile `left_stick_opposite_gain.suppress_accel` snapshot.
+    /// `true` (default, v3): an activated half-axis excludes acceleration via
+    /// `factor / accel_gain_x`. `false` (v2 stacking): only `factor` is applied
+    /// and the accelerated rate stays underneath it.
+    pub suppress_accel: bool,
+}
+impl Default for OppositeGain {
+    fn default() -> Self {
+        Self { stick_x: 0.0, factor: 1.0, suppress_accel: true }
+    }
+}
+impl OppositeGain {
+    /// Final post-acceleration, post-after_builtin horizontal adjustment.
+    ///
+    /// The v2 factor alone multiplies the already accelerated half-axis. In v3,
+    /// while the boost actually activates on the side of the turn (`factor`
+    /// strictly above 1 and the processed stick opposing the final screen yaw),
+    /// remove the actual x acceleration multiplier reported by the native
+    /// sample (`factor / accel_gain_x`). The final boosted axis is therefore
+    /// the unaccelerated base sensitivity times `factor`, independent of the
+    /// acceleration curve. The ratio may legitimately be below 1 and is never
+    /// clamped. Pitch (`rate.y`) is never compensated and keeps its normal
+    /// acceleration. Below threshold, at `factor == 1`, centred stick, same
+    /// direction and zero output the original rate (and acceleration) stays.
+    /// A non-finite `accel_gain_x`, or `|accel_gain_x| <= 1e-6`, divides by 1.
+    ///
+    /// `suppress_accel = false` restores the v2 stacking behavior only while
+    /// the same activation condition holds: `x *= factor` on the accelerated
+    /// rate (acceleration x gain). Inactive samples and pitch are identical
+    /// for both switch values; `accel_gain_x` is not read at all.
+    ///
+    /// For the `after_builtin` path the native multiplier is measured before
+    /// the user script. A linear script keeps the compensation exact (the
+    /// script and `factor / gx` commute); a non-linear script is only a
+    /// post-compensation approximation because `gx` is not its actual input
+    /// scaling. The snapshot in the integration tests pins that approximation.
+    pub fn scale(self, rate: Vec2, accel_gain_x: f32) -> Vec2 {
+        let k = if self.factor > 1.0
+            && crate::motion_config::left_stick_opposes_turn(self.stick_x, rate.x)
+        {
+            if !self.suppress_accel {
+                self.factor
+            } else {
+                let gx = if accel_gain_x.is_finite() && accel_gain_x.abs() > 1e-6 {
+                    accel_gain_x
+                } else {
+                    1.0
+                };
+                self.factor / gx
+            }
+        } else {
+            1.0
+        };
+        Vec2::new(rate.x * k, rate.y)
+    }
+}
+
 #[path = "button_stability.rs"]
 mod button_stability;
 pub(crate) struct JsmAim {
@@ -458,6 +527,7 @@ impl JsmAim {
         tracking: [bool; 2],
         active: bool,
         filters: Option<(&mut FilterChain, SampleTime)>,
+        opposite: OppositeGain,
     ) -> Vec2 {
         let mut gyro = self.observe(raw, accel, dt);
         let s = &self.settings;
@@ -499,7 +569,7 @@ impl JsmAim {
                 &self.actions,
                 !active,
                 gain,
-                std::convert::identity,
+                |rate, accel_gain_x| opposite.scale(rate, accel_gain_x),
             );
         };
 
@@ -539,13 +609,18 @@ impl JsmAim {
             &self.actions,
             !active,
             gain,
-            |rate| {
-                if after {
+            |rate, accel_gain_x| {
+                let rate = if after {
                     s.script_axis.select(rate, filter_screen_rate(chain, Stage::AfterBuiltin, sample, rate))
                         * Vec2::from(s.aim.min_sens)
                 } else {
                     rate
-                }
+                };
+                // Counter-steer adjusts the final horizontal output, after any
+                // after_builtin script and base sensitivity, and never pitch.
+                // gx is the multiplier the native sample actually applied to x
+                // (unit base sensitivity in this after_builtin path).
+                opposite.scale(rate, accel_gain_x)
             },
         )
     }
@@ -691,5 +766,76 @@ impl JsmAim {
         } else {
             aimed.mouse
         }
+    }
+}
+
+#[cfg(test)]
+mod opposite_gain_scale_tests {
+    use super::*;
+
+    fn close(actual: f32, expected: f32) {
+        assert!((actual - expected).abs() < 1e-4, "{actual} != {expected}");
+    }
+
+    #[test]
+    fn active_opposing_factor_excludes_gx_and_allows_a_ratio_below_one() {
+        // factor 1.1 < gx 1.5: factor/gx = .7333 is kept, never clamped to 1.
+        let out = OppositeGain { stick_x: -0.68, factor: 1.1, suppress_accel: true }.scale(Vec2::new(100., 25.), 1.5);
+        close(out.x, 100. * 1.1 / 1.5);
+        assert!(out.x < 100., "compensated x can be lower than the accelerated input");
+        assert_eq!(out.y, 25., "y is never compensated");
+        // factor 1.2, gx 1.5 -> .8 -> 80; y untouched.
+        let out = OppositeGain { stick_x: 0.68, factor: 1.2, suppress_accel: true }.scale(Vec2::new(-100., -25.), 1.5);
+        close(out.x, -80.);
+        assert_eq!(out.y, -25.);
+    }
+
+    #[test]
+    fn factor_one_same_direction_zero_stick_and_zero_rate_keep_the_accelerated_rate() {
+        let rate = Vec2::new(100., 25.);
+        // factor exactly 1 (threshold / flat curve): no compensation.
+        assert_eq!(OppositeGain { stick_x: -0.68, factor: 1.0, suppress_accel: true }.scale(rate, 1.5), rate);
+        // Same direction: stick right with rightward yaw.
+        assert_eq!(OppositeGain { stick_x: 0.68, factor: 1.2, suppress_accel: true }.scale(rate, 1.5), rate);
+        // Centred stick and zero rate.
+        assert_eq!(OppositeGain { stick_x: 0.0, factor: 2.0, suppress_accel: true }.scale(rate, 1.5), rate);
+        assert_eq!(OppositeGain { stick_x: -0.68, factor: 2.0, suppress_accel: true }.scale(Vec2::new(0., 25.), 1.5), Vec2::new(0., 25.));
+        assert_eq!(OppositeGain { stick_x: -0.68, factor: 2.0, suppress_accel: true }.scale(Vec2::ZERO, 1.5), Vec2::ZERO);
+    }
+
+    #[test]
+    fn non_finite_or_tiny_gx_divides_by_one() {
+        let g = OppositeGain { stick_x: -0.68, factor: 1.2, suppress_accel: true };
+        let rate = Vec2::new(100., 25.);
+        for gx in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, 1e-7, -1e-7] {
+            let out = g.scale(rate, gx);
+            close(out.x, 120.);
+            assert_eq!(out.y, 25., "gx {gx}");
+        }
+    }
+
+    #[test]
+    fn suppress_accel_false_stacks_factor_on_the_accelerated_rate_only_when_active() {
+        let g = |stick_x: f32, factor: f32, suppress_accel: bool| OppositeGain { stick_x, factor, suppress_accel };
+        let rate = Vec2::new(2.25, 25.);
+        // Active opposing boost: default divides by gx 1.5 -> 2.25 * 1.2/1.5 = 1.8;
+        // switch off keeps the accelerated rate and only multiplies by 1.2 -> 2.7.
+        close(g(-0.68, 1.2, true).scale(rate, 1.5).x, 1.8);
+        close(g(-0.68, 1.2, false).scale(rate, 1.5).x, 2.7);
+        assert_eq!(g(-0.68, 1.2, true).scale(rate, 1.5).y, 25.);
+        assert_eq!(g(-0.68, 1.2, false).scale(rate, 25.).y, 25., "pitch is never touched");
+        // Inactive cases are identical for both switch values: factor == 1,
+        // same direction, centred stick, zero rate. The accelerated rate stays.
+        for (stick_x, factor) in [(-0.68, 1.0), (0.68, 1.2), (0.0, 2.0), (-0.68, 2.0)] {
+            let input = if stick_x == -0.68 && factor == 2.0 { Vec2::new(0., 25.) } else { rate };
+            assert_eq!(g(stick_x, factor, true).scale(input, 1.5), input, "{stick_x} {factor}");
+            assert_eq!(g(stick_x, factor, false).scale(input, 1.5), input, "{stick_x} {factor}");
+        }
+        // gx is ignored entirely when the switch is off, even if non-finite/tiny.
+        for gx in [f32::NAN, f32::INFINITY, 0.0, 1e-7] {
+            close(g(-0.68, 1.2, false).scale(rate, gx).x, 2.7);
+        }
+        // The other opposing side is symmetric.
+        close(g(0.68, 1.2, false).scale(Vec2::new(-2.25, 0.), 1.5).x, -2.7);
     }
 }

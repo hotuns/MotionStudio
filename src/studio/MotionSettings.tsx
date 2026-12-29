@@ -5,7 +5,7 @@ import {MotionOutputDrawer} from './MotionOutputDrawer';
 import {StudioIcon} from './StudioIcon';
 import {Range, Toggle} from './Controls';
 import {usesJsmAim} from '../motion-presets';
-import type {ImuFilter, FilterStatus, Gyro, Profile} from '../types';
+import type {ImuFilter, FilterStatus, Gyro, LeftStickOppositeGain, Profile} from '../types';
 import {useLanguage} from '../i18n';
 import styles from './MotionControls.module.css';
 import {FilterAxisChoice, MotionControlModeChoice, MotionPostureControls, MotionBehavior, AccelerationSettings, StabilitySettings, MotionChoice, MotionOutputChoice, MotionCalibrationSettings} from './AdvancedMotion';
@@ -57,6 +57,11 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
   const masterMode: 'off' | 'always' | 'hold' | 'toggle' = !gyro.enabled ? 'off' : activation;
   const passTouch=profile.virtual_gamepad==='dualsense' && !!profile.touchpad?.passthrough;
   const steering=gyro.motion.mode==='steering';
+  const oppositeBoost=gyro.motion.left_stick_opposite_gain??{enabled:false,max_gain:2,threshold:0.5,suppress_accel:true};
+  const setOppositeBoost=(change:Partial<LeftStickOppositeGain>)=>update(draft=>{
+    const motion=draft.gyro.motion;
+    motion.left_stick_opposite_gain={...{enabled:false,max_gain:2,threshold:0.5,suppress_accel:true},...motion.left_stick_opposite_gain,...change};
+  });
   const boundInputs=[
     ...(activation!=='always'?gyroInputs(gyro.activation):[]),
     ...gyroInputs(gyro.pause_input??''),
@@ -170,6 +175,22 @@ export const MotionSettings = memo(function MotionSettings({profile,profileId,up
                 <Range label="垂直灵敏度比例" value={gyro.vertical_ratio} min={0.1} max={2} step={0.05} unit="×"
                   onChange={value => setGyro('vertical_ratio', value)}/>
               )}
+              {jsm && <>
+                <Toggle label="左摇杆反向增益" settingPath="gyro.motion.left_stick_opposite_gain.enabled"
+                  value={oppositeBoost.enabled} onChange={enabled => setOppositeBoost({enabled})}
+                  help="左摇杆推向陀螺仪转向的反方向时，只有推过触发阈值才开始提高该方向的水平转向灵敏度；俯仰和左摇杆原有映射不变。"/>
+                <Range label="反向增益强度" settingPath="gyro.motion.left_stick_opposite_gain.max_gain"
+                  value={oppositeBoost.max_gain} min={1} max={3} step={0.05} unit="×"
+                  onChange={max_gain => setOppositeBoost({max_gain})}
+                  help="与左摇杆反向转动的最大灵敏度倍率。超过触发阈值时从 1× 起，沿左摇杆响应曲线连续升到满杆的该倍率。"/>
+                <Range label="反向增益触发阈值" settingPath="gyro.motion.left_stick_opposite_gain.threshold"
+                  value={Math.round((oppositeBoost.threshold??0.5)*100)} min={0} max={95} step={5} unit="%"
+                  onChange={percent => setOppositeBoost({threshold:percent/100})}
+                  help="阈值比较的是处理后左摇杆方向键的值，与移动键使用同一 0–100% 标度（默认50%）；严格超过阈值且与陀螺转向相反时才触发，阈值处为1×，沿左摇杆响应曲线连续升到满杆的最大增益。"/>
+                <Toggle label="反向增益时关闭该侧加速度" settingPath="gyro.motion.left_stick_opposite_gain.suppress_accel"
+                  value={oppositeBoost.suppress_accel??true} onChange={suppress_accel => setOppositeBoost({suppress_accel})}
+                  help="开启后，反向增益生效的那一侧水平转向不再叠加速度曲线，只保留基础灵敏度与增益倍率；关闭则照旧叠加速度与增益。"/>
+              </>}
             </div>
             {jsm && gyro.motion.edge.mode !== 'off' && (
               <p className={settingStyles.notice}>此配置的边缘自动转身只在旧版角速度瞄准下生效。</p>

@@ -325,11 +325,26 @@ impl JsmGyroClock {
     }
 }
 
-#[derive(Default)]
 struct GyroAim {
     velocity: Vec2,
     midi_dps: glam::Vec3,
     curve_dps: f32,
+    /// Actual acceleration multiplier applied to the x camera rate on this
+    /// sample (relative to the base `min_sens.0`; the bezier callback's raw
+    /// multiplier in the gain branch). 1.0 means no acceleration on x. Exposed
+    /// to the post-filter transform so Studio can exclude an active boosted
+    /// half-axis from acceleration; other consumers ignore it.
+    accel_gain_x: f32,
+}
+impl Default for GyroAim {
+    fn default() -> Self {
+        Self {
+            velocity: Vec2::ZERO,
+            midi_dps: glam::Vec3::ZERO,
+            curve_dps: 0.0,
+            accel_gain_x: 1.0,
+        }
+    }
 }
 
 /// The aiming state of one JSM Config node.
@@ -558,17 +573,24 @@ impl Aim {
         projected: (f32, f32), dt: f32, gyro: Gyro, actions: &HashSet<GyroAction>,
         blocked: bool, transform: impl FnOnce(Vec2) -> Vec2,
     ) -> Vec2 {
-        self.sample_projected_motion_with_gain(s, p, c, projected, dt, gyro, actions, blocked, None, transform)
+        self.sample_projected_motion_with_gain(s, p, c, projected, dt, gyro, actions, blocked, None, |value, _accel_gain_x| transform(value))
     }
 
     /// Optional user gain at the native sensitivity stage, before braking and base axis scaling.
+    /// The transform receives the retained camera velocity plus the actual x
+    /// acceleration multiplier applied to this sample (`accel_gain_x`), so a
+    /// caller can compensate a specific output half without changing the
+    /// native speed history or the y axis.
     pub fn sample_projected_motion_with_gain(
         &mut self, s: &Settings, p: &pad::Settings, c: &super::cc::Settings,
         projected: (f32, f32), dt: f32, gyro: Gyro, actions: &HashSet<GyroAction>,
-        blocked: bool, gain: Option<&dyn Fn(f32) -> f32>, transform: impl FnOnce(Vec2) -> Vec2,
+        blocked: bool, gain: Option<&dyn Fn(f32) -> f32>, transform: impl FnOnce(Vec2, f32) -> Vec2,
     ) -> Vec2 {
         self.sampled_gyro = self.gyro_sample(s, p, c, projected, dt, gyro, actions, blocked, gain);
-        if !blocked { self.sampled_gyro.velocity = transform(self.sampled_gyro.velocity); }
+        if !blocked {
+            let accel_gain_x = self.sampled_gyro.accel_gain_x;
+            self.sampled_gyro.velocity = transform(self.sampled_gyro.velocity, accel_gain_x);
+        }
         if p.gyro_dest == Dest::Mouse { self.gyro_mouse_delta(s, dt) } else { Vec2::ZERO }
     }
 
@@ -780,14 +802,27 @@ impl Aim {
         // `LINEAR` is the straight line stock JSM draws; the fork's five curves take
         // their shape from their own parameters instead. Note that three of the six
         // never look at `MAX_GYRO_THRESHOLD` at all.
-        if let Some(gain) = gain {
+        let accel_gain_x = if let Some(gain) = gain {
             let multiplier = gain(speed);
             vel_x *= s.min_sens.0 * multiplier;
             vel_y *= s.min_sens.1 * multiplier;
+            // The custom bezier callback is already a relative multiplier; its
+            // two axes always share it.
+            if multiplier.is_finite() { multiplier } else { 1.0 }
         } else {
-            vel_x *= super::cc::sensitivity(c, magnitude, ramp, s.max_threshold, s.min_sens.0, s.max_sens.0);
+            let gain_x = super::cc::sensitivity(c, magnitude, ramp, s.max_threshold, s.min_sens.0, s.max_sens.0);
+            vel_x *= gain_x;
             vel_y *= super::cc::sensitivity(c, magnitude, ramp, s.max_threshold, s.min_sens.1, s.max_sens.1);
-        }
+            // `sensitivity` returns the total multiplier (base min_sens plus
+            // acceleration). Report only the acceleration factor relative to
+            // the x base sensitivity; a zero/non-finite base has no meaningful
+            // ratio and reports no acceleration.
+            if s.min_sens.0 != 0.0 && s.min_sens.0.is_finite() && gain_x.is_finite() {
+                gain_x / s.min_sens.0
+            } else {
+                1.0
+            }
+        };
         if brake < 1.0 {
             if c.brake_axis[0] { vel_x *= brake; }
             if c.brake_axis[1] { vel_y *= brake; }
@@ -796,6 +831,7 @@ impl Aim {
             velocity: Vec2::new(vel_x, vel_y),
             midi_dps,
             curve_dps: if blocked { 0.0 } else { brake_speed },
+            accel_gain_x,
         }
     }
 
