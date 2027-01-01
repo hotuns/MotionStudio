@@ -4,6 +4,7 @@ mod client;
 mod component_removal;
 mod components;
 mod controller_overlay;
+mod crosshair;
 mod game_calibration;
 mod curve_scan;
 mod game_library;
@@ -61,6 +62,7 @@ pub struct AppState {
     pub game_ui: Arc<game_policy::Ui>,
     pub startup_warnings: Vec<String>,
     pub overlay: overlay::Overlay,
+    pub crosshair: crosshair::Display,
     pub dualsense_plugin: Arc<std::sync::atomic::AtomicBool>,
     pub overlay_plugin: controller_overlay::PluginRuntime,
     pub game_calibration: game_calibration::CalibrationWindow,
@@ -1325,6 +1327,7 @@ fn main() {
                 store,
                 settings: Arc::new(Mutex::new(settings)),
                 overlay: overlay::Overlay::start(),
+                crosshair: crosshair::Display::start(&client),
                 overlay_plugin: Default::default(),
                 game_calibration: game_calibration::CalibrationWindow::default(),
                 curve_scan: curve_scan::Scanner::default(),
@@ -1381,6 +1384,7 @@ fn main() {
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 window.state::<AppState>().curve_scan.cancel();
+                window.state::<AppState>().crosshair.close();
                 for label in [binding_window::LABEL, game_calibration::LABEL, controller_overlay::LABEL,quick::MAP,quick::TUNE] {
                     if let Some(floating) = window.get_window(label) {
                         let _ = floating.destroy();

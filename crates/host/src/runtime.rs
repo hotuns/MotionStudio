@@ -2536,6 +2536,7 @@ impl Runtime {
                         }
                     }
                     if down && !*button && !from_snapshot {
+                        self.status.press_parity ^= 1u64 << index;
                         self.status.last_input = motion_core::profile::BUTTONS
                             .get(index as usize)
                             .map(|s| s.to_string());
@@ -2570,6 +2571,9 @@ impl Runtime {
                         && (if index < 4 { next.abs() } else { next.max(0.) }) > 0.6
                         && (axis.abs() <= 0.6 || axis.signum() != next.signum())
                     {
+                        if index >= 4 {
+                            self.status.press_parity ^= 1u64 << (motion_core::profile::BUTTONS.len() + index as usize - 4);
+                        }
                         let input = match (index, next > 0.0) {
                             (0, false) => "left_stick_left",
                             (0, true) => "left_stick_right",
@@ -5711,6 +5715,17 @@ mod tests {
         assert_eq!(runtime.status.input_chord, vec!["south", "left_shoulder"]);
         runtime.input(b(1, true), true).unwrap();
         assert_eq!(runtime.status.input_serial, 2);
+        assert_eq!(runtime.status.press_parity, 1 | (1 << 9));
+        runtime.input(b(0, true), false).unwrap();
+        runtime.input(b(0, true), false).unwrap();
+        assert_eq!(runtime.status.press_parity, 1 << 9);
+        let lt = |value| InputEvent::Axis {
+            index: 4, value, time: SampleTime { host_ns: 2, sensor_ns: 2 },
+        };
+        for value in [100, 22000, 32767, 0] {
+            runtime.input(lt(value), false).unwrap();
+        }
+        assert_eq!(runtime.status.press_parity, (1 << 9) | (1 << motion_core::profile::BUTTONS.len()));
     }
     #[test]
     fn hot_reload_releases_old_keys_and_rejects_invalid_candidate_atomically() {

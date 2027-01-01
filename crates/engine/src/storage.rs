@@ -184,6 +184,7 @@ pub enum OverlayPosition {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ControllerOverlaySettings {
+    pub crosshair: Crosshair,
     /// The desktop WebView and the recording source have independent lifetimes.
     pub enabled: bool,
     pub obs_enabled: bool,
@@ -203,12 +204,57 @@ pub enum OverlayContent {
     KeyMouse,
     Both,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CrosshairShape { Dot, Cross, Ring }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CrosshairMode { Always, Hold, Toggle }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Crosshair {
+    pub enabled: bool,
+    pub shape: CrosshairShape,
+    pub color: String,
+    pub size: u32,
+    pub opacity: u32,
+    pub mode: CrosshairMode,
+    pub button: String,
+    pub monitor: Option<String>,
+}
+impl Default for Crosshair {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            shape: CrosshairShape::Dot,
+            color: "#42ff88".into(),
+            size: 8,
+            opacity: 100,
+            mode: CrosshairMode::Always,
+            button: "left_trigger".into(),
+            monitor: None,
+        }
+    }
+}
+impl Crosshair {
+    pub fn input_index(&self) -> Option<usize> {
+        let buttons = crate::profile::BUTTONS;
+        match self.button.as_str() {
+            "left_trigger" => Some(buttons.len()),
+            "right_trigger" => Some(buttons.len() + 1),
+            other => buttons.iter().position(|&b| b == other),
+        }
+    }
+}
 impl Default for ControllerOverlaySettings {
     fn default() -> Self {
         Self {
             enabled: false,
             obs_enabled: false,
             content: OverlayContent::KeyMouse,
+            crosshair: Crosshair::default(),
             width: 320,
             opacity: 100,
             position: OverlayPosition::BottomLeft,
@@ -219,6 +265,15 @@ impl Default for ControllerOverlaySettings {
 }
 impl ControllerOverlaySettings {
     pub fn validate(&self) -> Result<()> {
+        let c = &self.crosshair;
+        if !(2..=64).contains(&c.size) || !(1..=100).contains(&c.opacity)
+            || c.color.len() != 7 || !c.color.starts_with('#')
+            || !c.color[1..].bytes().all(|b| b.is_ascii_hexdigit())
+            || c.input_index().is_none()
+            || c.monitor.as_ref().is_some_and(|s| s.len() > 256 || s.chars().any(char::is_control))
+        {
+            bail!("游戏准心设置无效");
+        }
         if !(160..=640).contains(&self.width) || !(20..=100).contains(&self.opacity) {
             bail!("悬浮手柄宽度应为 160–640，透明度应为 20–100%");
         }

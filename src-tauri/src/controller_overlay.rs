@@ -44,6 +44,7 @@ pub fn refresh_plugin(app: &AppHandle, state: &AppState) {
         return;
     }
     state.overlay_plugin.replace(None);
+    state.crosshair.hide();
     app.state::<crate::obs_overlay::RecordingSource>().stop();
     crate::quick::close_all(app);
     if let Some(window) = app.get_webview_window(LABEL) {
@@ -109,6 +110,7 @@ pub fn configure(app: &AppHandle, settings: &ControllerOverlaySettings) -> Resul
         return Ok(());
     }
     settings.validate().map_err(text)?;
+    app.state::<AppState>().crosshair.configure(&settings.crosshair)?;
     // Restore the desktop display even if the recording port is occupied at startup.
     let recording = app.state::<crate::obs_overlay::RecordingSource>().configure(app, settings.obs_enabled);
     configure_desktop(app, settings).and(recording)

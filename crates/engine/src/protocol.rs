@@ -532,6 +532,9 @@ pub struct Status {
     #[serde(default)]
     pub light_error: bool,
     pub input_serial: u64,
+    /// One bit per physical button, then LT/RT. Preserve tap parity between UI frames.
+    #[serde(default)]
+    pub press_parity: u64,
     #[serde(default)]
     pub mapping_shortcut_serial: u64,
     #[serde(default)]
@@ -600,6 +603,7 @@ impl Default for Status {
             power: None,
             light_error: false,
             input_serial: 0,
+            press_parity: 0,
             mapping_shortcut_serial: 0,
             mapping_shortcut_start: false,
             pad_shortcuts: vec![],

@@ -873,7 +873,13 @@ pub fn manage(
         return status_inner(app, None);
     }
     let cli = cli_path().ok_or("Install HidHide first, then refresh")?;
-    let before = snapshot(&cli)?;
+    let mut before = snapshot(&cli)?;
+    // HidHideCLI --dev-gaming omits vendor-defined collections. Recheck
+    // the selected path against the same live inventory shown by the UI.
+    if action == "hide" && !xinput && find_device(&before, device_id).is_err() {
+        before.groups = serde_json::from_str(&super::hid_inventory::enumerate()?)
+            .map_err(|e| e.to_string())?;
+    }
     let mut args = Vec::new();
     match action {
         "hide" | "allow" => {

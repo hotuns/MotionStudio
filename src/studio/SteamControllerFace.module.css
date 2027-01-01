@@ -12,7 +12,10 @@
   --edge: var(--text-muted);
 }
 .key[role='button'] { cursor: pointer; }
-.key:focus-visible { outline: none; }
+/* An SVG user unit here is about 12 CSS pixels. Use the shape stroke
+   for focus instead of a browser outline around the entire group. */
+.key[role='button']:focus { outline: none !important; box-shadow: none !important; }
+.key:focus-visible :is(.surface, .cap, .arm) { stroke-width: .22; }
 .surface, .cross, .well, .cap, .arm {
   fill: var(--face, var(--bg-input));
   stroke: var(--edge, var(--text-muted));

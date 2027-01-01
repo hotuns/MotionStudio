@@ -3,6 +3,7 @@ import {useEffect,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import type {ControllerOverlayConfig} from '../types';
 import {defaultControllerOverlay} from '../controller-overlay';
+import {CrosshairSettings} from './CrosshairSettings';
 import {t} from '../i18n';
 import overlayStyles from './ControllerOverlaySettings.module.css';
 
@@ -45,6 +46,8 @@ export function ControllerOverlaySettings({value,busy,onChange}:{
       <h2>悬浮显示与 OBS</h2>
       <p>在桌面校对映射，或将按键和鼠标动作录给观众看。</p>
     </header>
+    {settings.crosshair&&<CrosshairSettings value={settings.crosshair} busy={busy} displays={displays}
+      save={crosshair=>change({crosshair})}/>}
     <section className={overlayStyles.section} aria-label="悬浮显示">
       <div className={overlayStyles.choiceRow}><span>显示位置</span>
         <SegmentedControl value={String(settings.enabled)+String(!!settings.obs_enabled)} aria-label="显示位置">

@@ -26,7 +26,7 @@ mod topology;
 #[cfg(windows)]
 pub mod probe;
 #[cfg(windows)]
-pub use topology::{controller_groups, preview, InterfacePreview};
+pub use topology::{controller_groups, preview, steam_label, steam_slot, InterfacePreview};
 #[cfg(windows)]
 pub fn hide_target_ready(path: &str, target: Option<&str>, ids: &[String]) -> bool {
     if let Some(id) = target {

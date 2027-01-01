@@ -1168,6 +1168,16 @@ Studio assigns it to the latest active contact on press and keeps the
 owner until switch release, independently of contact release.
 No changes to vendor sources, SDL event ordering or sensor timestamps.
 
+## Desktop crosshair
+
+FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be` supplies the timestamped
+`crates/devices/src/raw.rs::RawEvent` input seam via
+`crates/devices/src/sdl_raw.rs::SdlBackend::select_events`. The host tracks
+one parity bit per button or trigger at the existing input-serial edges.
+This preserves toggles across status frames without opening another device,
+consuming inputs or changing mapping timing. Hold uses live input levels.
+The click-through Windows display belongs to the Studio overlay plugin.
+
 ## Steam Controller 2 and selective FlexInput 0.19.0 modules
 
 The repository pin stays at FlexInput 0.16.9
@@ -1186,6 +1196,12 @@ over the base commit for those files only.
   slot. A link-down or full bounded queue ends the session. Both workers
   observe cancellation, including on a silent read. Neither a second SDL
   gamepad nor an all-device native discovery worker is started for it.
+- At the 0.19.0 pin above, `steam_controller::sdl_trigger` maps the maximum
+  raw pull to 32766. The MS SC2 decoder restores that endpoint to 32767
+  before the existing JSM analog stage checks for 1.0. For HidHide,
+  the MS Windows inventory mirrors `steam_controller::is_slot` using PnP
+  usage identifiers and Puck interface numbers, reusing the Valve product
+  check. Each physical slot remains its own hide target. No vendor edits.
 - `crates/devices/src/steam_haptics.rs` supplies trackpad tones, press and
   release, trigger edges, ordinary rumble and paired 0x88 grip streams.
   The output worker is restricted to the selected path, discards queued

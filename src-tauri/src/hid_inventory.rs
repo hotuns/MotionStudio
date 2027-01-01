@@ -81,7 +81,11 @@ pub fn enumerate() -> Result<String, String> {
             }
             let compat = property(set, &info, SPDRP_COMPATIBLEIDS).to_uppercase();
             let is_xinput = id.to_uppercase().contains("&IG_");
-            if !is_xinput
+            let steam = motion_core::visibility::steam_slot(
+                &id,
+                &format!("{compat} {}", property(set, &info, SPDRP_HARDWAREID)),
+            );
+            if !is_xinput && !steam
                 && ![
                     "HID_DEVICE_SYSTEM_GAME",
                     "HID_DEVICE_SYSTEM_JOYSTICK",
@@ -95,7 +99,9 @@ pub fn enumerate() -> Result<String, String> {
             }
             let description = property(set, &info, SPDRP_DEVICEDESC);
             let friendly = property(set, &info, SPDRP_FRIENDLYNAME);
-            let name = if friendly.is_empty() {
+            let name = if steam {
+                motion_core::visibility::steam_label(&id)
+            } else if friendly.is_empty() {
                 description.clone()
             } else {
                 friendly

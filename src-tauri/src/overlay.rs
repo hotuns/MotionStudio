@@ -134,7 +134,7 @@ fn position(work: [i32; 4], size: [i32; 2], margin: i32, corner: OverlayPosition
 }
 
 #[cfg(windows)]
-mod native {
+pub(crate) mod native {
     use super::*;
     use std::{
         mem::zeroed,
@@ -146,7 +146,7 @@ mod native {
         System::LibraryLoader::GetModuleHandleW,
         UI::{HiDpi::*, WindowsAndMessaging::*},
     };
-    unsafe fn target_monitor(name: Option<&str>) -> HMONITOR {
+    pub(crate) unsafe fn target_monitor(name: Option<&str>) -> HMONITOR {
         struct Lookup<'a> { name: &'a str, found: HMONITOR }
         unsafe extern "system" fn visit(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> i32 {
             let lookup = &mut *(data as *mut Lookup<'_>);
@@ -169,7 +169,7 @@ mod native {
         MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST)
     }
 
-    const EX_STYLE: u32 =
+    pub(crate) const EX_STYLE: u32 =
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
     const COLOR_BG: u32 = 0x00231d18;
     const COLOR_FAULT: u32 = 0x002b265f;

@@ -149,7 +149,11 @@ export type CaptureStats = {
   status_build_max_us?:number; writer_snapshot_max_us?:number;
   long_intervals_with_status?:number; long_intervals_with_writer_snapshot?:number;
 };
-export type ControllerOverlayConfig={enabled:boolean;obs_enabled?:boolean;content?:'controller'|'key_mouse'|'both';width:number;opacity:number;position:'top_left'|'top_right'|'bottom_left'|'bottom_right';monitor:string|null;follow_motion:boolean};
+export type CrosshairConfig={
+  enabled:boolean;shape:'dot'|'cross'|'ring';size:number;color:string;opacity:number;
+  mode:'always'|'hold'|'toggle';button:string;monitor:string|null;
+};
+export type ControllerOverlayConfig={crosshair?:CrosshairConfig;enabled:boolean;obs_enabled?:boolean;content?:'controller'|'key_mouse'|'both';width:number;opacity:number;position:'top_left'|'top_right'|'bottom_left'|'bottom_right';monitor:string|null;follow_motion:boolean};
 export type UpdateSource = 'sealos' | 'github';
 export type UiBindings = {buttons:number[];swap_sticks:boolean;gesture:number[];start_pad?:number[]|null;stop_pad?:number[]|null;start_function?:number;stop_function:number};
 export type ControllerLights={mode:'game'|'solid'|'breathe'|'battery'|'layer'|'rainbow'|'pressure';period_secs:number;player_battery:boolean;color:number[];brightness:number;player:number|null;mic_led:number|null};

@@ -52,8 +52,13 @@ impl Decoder {
             }
         }
         let axes = prior.map(|f| f.axes());
-        for (i, value) in frame.axes().into_iter().enumerate() {
+        for (i, mut value) in frame.axes().into_iter().enumerate() {
             if axes.is_none_or(|v| v[i] != value) {
+                // FlexInput's SDL conversion maps raw 32767 to 32766.
+                // Restore the endpoint before JSM tests for exactly 1.0.
+                if i >= 4 && value == i16::MAX - 1 {
+                    value = i16::MAX;
+                }
                 out.push_back(RawEvent::Axis {
                     time,
                     index: i as u8,
@@ -367,6 +372,32 @@ mod tests {
                 &frame(0x42, 10, 0x0880_0000, 1).buttons()[22..24],
                 &[true, true]
             );
+        }
+    }
+
+    #[test]
+    fn full_pull_reaches_both_endpoints_without_changing_sticks() {
+        for report_id in [0x42, 0x45, 0x47] {
+            let mut report = [0u8; 46];
+            report[0] = report_id;
+            let mut decoder = Decoder::default();
+            let mut events = VecDeque::new();
+            for (time, raw, expected) in [(1, 32766i16, 32765), (2, 32767, 32767), (3, 0, 0)] {
+                for offset in [6, 8] {
+                    report[offset..offset + 2].copy_from_slice(&raw.to_le_bytes());
+                }
+                report[10..12].copy_from_slice(&32766i16.to_le_bytes());
+                decoder.push(Frame::decode(&report, time).unwrap(), false, &mut events);
+                for axis in [4, 5] {
+                    assert!(events.iter().any(|event| matches!(event,
+                        RawEvent::Axis {index, value, ..} if *index == axis && *value == expected)));
+                }
+                if time == 1 {
+                    assert!(events.iter().any(|event| matches!(event,
+                        RawEvent::Axis { index: 0, value: 32766, .. })));
+                }
+                events.clear();
+            }
         }
     }
 

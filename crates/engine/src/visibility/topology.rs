@@ -24,6 +24,43 @@ fn has_xinput_tag(id: &str) -> bool {
     id.to_ascii_uppercase().contains("&IG_")
 }
 
+// Match the Windows PnP equivalent of FlexInput's steam_controller::is_slot.
+// A model match alone never authorizes hiding a collection.
+fn steam_product(id: &str) -> Option<u16> {
+    let upper = id.to_ascii_uppercase();
+    let model = upper.strip_prefix("HID\\")?.split('\\').next()?;
+    let pid = model.strip_prefix("VID_28DE&PID_")
+        .or_else(|| model.split_once("_VID&000228DE_PID&").map(|(_, tail)| tail))?;
+    let pid = u16::from_str_radix(pid.split(['&', '_']).next()?, 16).ok()?;
+    flexinput_devices::steam_haptics::is_steam_controller(Some(0x28de), Some(pid)).then_some(pid)
+}
+
+fn puck_interface(id: &str) -> Option<u8> {
+    let upper = id.to_ascii_uppercase();
+    let part = upper.split('\\').nth(1)?.split('&').find_map(|s| s.strip_prefix("MI_"))?;
+    u8::from_str_radix(part, 16).ok().filter(|n| (2..=5).contains(n))
+}
+
+pub fn steam_label(id: &str) -> String {
+    match puck_interface(id).filter(|_| matches!(steam_product(id), Some(0x1304 | 0x1305))) {
+        Some(mi) => format!("Steam Controller 2 · Puck MI_{mi:02}"),
+        None => "Steam Controller 2".to_owned(),
+    }
+}
+
+pub fn steam_slot(id: &str, identifiers: &str) -> bool {
+    let Some(pid) = steam_product(id) else { return false };
+    if matches!(pid, 0x1304 | 0x1305) && puck_interface(id).is_none() {
+        return false;
+    }
+    let ids = identifiers.to_ascii_uppercase();
+    !["SYSTEM_KEYBOARD", "SYSTEM_MOUSE", "UP:0001_U:0002", "UP:0001_U:0006"]
+        .iter().any(|role| ids.contains(role))
+        && ids.split_whitespace().any(|s| s.strip_prefix("HID_DEVICE_UP:FF")
+            .and_then(|s| s.strip_suffix("_U:0001"))
+            .is_some_and(|page| page.len() == 2 && page.bytes().all(|b| b.is_ascii_hexdigit())))
+}
+
 fn hid_roles(id: &str, hardware: &[String], compatible: &[String]) -> (bool, bool, bool) {
     // HID usage and system-role IDs commonly live in HardwareIds; an empty
     // CompatibleIds list is normal for a physical HID collection.
@@ -50,7 +87,7 @@ fn hid_roles(id: &str, hardware: &[String], compatible: &[String]) -> (bool, boo
     ]
     .iter()
     .any(|role| identifiers.contains(role));
-    let gaming = gaming_usage || (!other_input && has_xinput_tag(id));
+    let gaming = gaming_usage || (!other_input && has_xinput_tag(id)) || steam_slot(id, &identifiers);
     let known = gaming || other_input || identifiers.contains("HID_DEVICE_UP:");
     (gaming, other_input, known)
 }
@@ -194,6 +231,9 @@ pub(super) fn resolve<'a>(path: &str, container: Option<&str>, all: &'a [Node]) 
 }
 
 fn related(anchor: &Node, node: &Node) -> bool {
+    if steam_product(&anchor.id).is_some() || steam_product(&node.id).is_some() {
+        return anchor.id.eq_ignore_ascii_case(&node.id);
+    }
     anchor.id.eq_ignore_ascii_case(&node.id) || anchor.family().zip(node.family())
         .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
 }
@@ -340,6 +380,10 @@ pub fn controller_groups() -> Vec<(String, String)> {
     let mut seen = std::collections::BTreeSet::new();
     let mut groups = Vec::new();
     for n in all.iter().filter(|n| n.gaming && !n.other_input && !n.is_virtual()) {
+        if steam_product(&n.id).is_some() {
+            groups.push((n.id.clone(), steam_label(&n.id)));
+            continue;
+        }
         let base = n.family().unwrap_or(&n.id);
         if seen.contains(base) || !matches!(plan(&n.id, &all), Ok(Some(_))) { continue; }
         let label = [base, &n.id].into_iter().filter_map(devnode::locate).find_map(|inst| {
@@ -365,6 +409,11 @@ fn plan(id: &str, all: &[Node]) -> Result<Option<Vec<String>>> {
         !selected.other_input && selected.known,
         "该接口不是可确认的实体手柄接口，不能自动隐藏键盘或鼠标"
     );
+    // Puck slots share one USB parent. The selected HID path identifies
+    // exactly one slot, never include the receiver or sibling collections.
+    if selected.gaming && steam_product(&selected.id).is_some() {
+        return Ok(Some(vec![selected.id.clone()]));
+    }
     if let Some(receiver) = selected.usb_family().filter(|_| selected.is_xinput_game()) {
         return Ok(Some(plan_usb_receiver(receiver, all)?));
     }
@@ -478,6 +527,29 @@ mod tests {
             known: true,
         }
     }
+    #[test]
+    fn steam_vendor_collections_are_individually_hideable() {
+        let usage = "HID_DEVICE_UP:FF00_U:0001";
+        let wired = r"HID\VID_28DE&PID_1302&MI_02\A";
+        assert_eq!(hid_roles(wired, &[usage.into()], &[]), (true, false, true));
+        assert!(steam_slot(r"HID\{GUID}_VID&000228DE_PID&1303\B", usage));
+        assert!(!steam_slot(wired, "HID_DEVICE_UP:FF00_U:0002"));
+        assert!(!steam_slot(wired, &format!("{usage} HID_DEVICE_SYSTEM_KEYBOARD")));
+        assert!(!steam_slot(r"HID\VID_28DE&PID_1205\X", usage));
+        assert!(!steam_slot(r"HID\VID_28DE&PID_1305&MI_01\X", usage));
+        let base = r"USB\VID_28DE&PID_1304\PUCK";
+        let nodes = ["02", "03"].map(|slot| {
+            let id = format!(r"HID\VID_28DE&PID_1304&MI_{slot}\PAD");
+            node(&id, &[base], hid_roles(&id, &[], &[usage.into()]).0, false, false)
+        });
+        assert!(explicit(&nodes[0], &nodes, &[nodes[1].id.clone()]).is_err());
+        assert_ne!(steam_label(&nodes[0].id), steam_label(&nodes[1].id));
+        for n in &nodes {
+            assert!(n.gaming);
+            assert_eq!(plan(&n.id, &nodes).unwrap(), Some(vec![n.id.clone()]));
+        }
+    }
+
     #[test]
     fn gameinput_selects_the_usb_receiver_by_its_container_or_its_game_node() {
         let base = r"USB\VID_4131&PID_3519\ONE";

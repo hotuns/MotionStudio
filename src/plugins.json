@@ -74,13 +74,13 @@
     "notes": "支持八爪鱼 4、5 自适应扳机和八爪鱼 6 Pro 四音圈反馈。"
   },
   "overlay": {
-    "version": "1.0.6",
+    "version": "1.0.7",
     "api": 1,
-    "minHost": "0.38.0",
+    "minHost": "0.40.0",
     "maxHost": "1.0.0",
     "entry": "src/studio/OverlayPlugin.tsx",
     "global": "MSOverlay",
     "component": "OverlayPlugin",
-    "notes": "支持桌面悬浮窗、OBS 浏览器源、动作图和快捷调参面板。"
+    "notes": "支持游戏准心、桌面悬浮窗、OBS 浏览器源、动作图和快捷调参面板。"
   }
 }

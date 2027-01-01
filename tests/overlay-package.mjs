@@ -14,6 +14,22 @@ runInNewContext(code,{window,MSHost:{react,jsx,i18n,lab:{}}},{filename:'overlay.
 const {OverlayPlugin,styles}=window.MSOverlay;
 const render=props=>renderToStaticMarkup(react.createElement(OverlayPlugin,props));
 
+test('desktop crosshair can run alone and shows button options only for conditional display',()=>{
+  const crosshair={enabled:true,color:'#ff0000',shape:'dot',mode:'always',button:'left_trigger',size:8,opacity:70,monitor:null};
+  const settings={controller_overlay:{enabled:false,obs_enabled:false,crosshair}};
+  const view=()=>render({view:'settings',settings,busy:false,change:()=>{}});
+  assert.match(view(),/游戏准心/);
+  assert.match(view(),/空心圆/);
+  assert.doesNotMatch(view(),/value="left_trigger"/);
+  for(const mode of ['toggle','hold']){
+    crosshair.mode=mode;
+    assert.match(view(),/value="left_trigger"/);
+    assert.match(view(),/value="south"/);
+  }
+  crosshair.enabled=false;
+  assert.doesNotMatch(view(),/准心预览/);
+});
+
 test('overlay package includes its controls and styles, with independent display and hotkey settings',()=>{
   const settings={quick_panels:true,controller_overlay:{
     enabled:false,obs_enabled:true,content:'key_mouse',width:320,opacity:100,

@@ -1,0 +1,22 @@
+{
+  "在「悬浮显示与 OBS」开启游戏准心，选择圆点、十字或空心圆，自定义颜色、大小和不透明度。": "Turn on Game crosshair in Overlay & OBS. Pick a dot, cross or ring and adjust color, size and opacity.",
+  "可以始终显示，也可以按住手柄按键显示，或按一下切换。建议使用无边框全屏。": "Keep it visible, hold a controller button or tap to toggle. Borderless fullscreen is recommended.",
+  "修复 SC2 扳机全拉和按键选中黑框，支持隐藏 SC2 专用 HID 接口。": "Fixed SC2 full pulls and black outlines on selected buttons. HidHide now recognizes SC2 vendor HID interfaces.",
+  "游戏准心": "Game crosshair",
+  "准心预览": "Crosshair preview",
+  "准心样式": "Shape",
+  "圆点": "Dot",
+  "十字": "Cross",
+  "空心圆": "Ring",
+  "颜色": "Color",
+  "大小 ·": "Size ·",
+  "不透明度 ·": "Opacity ·",
+  "出现条件": "Show crosshair",
+  "始终显示": "Always",
+  "按住显示": "While held",
+  "观察输入或启动映射后生效，不影响按键原有动作。扳机行程超过 60% 视为按下。": "Works while observing or mapping. The original binding stays active. Triggers count as pressed above 60% travel.",
+  "独立显示在屏幕中央，鼠标可穿透。建议使用无边框窗口模式。": "Shown independently at screen center. Clicks pass through. Borderless windowed mode is recommended.",
+  "游戏准心设置无效": "Invalid crosshair settings",
+  "支持游戏准心、桌面悬浮窗、OBS 浏览器源、动作图和快捷调参面板。": "Game crosshair, desktop overlay, OBS source, action map and quick tuning.",
+  "显示游戏准心、三维手柄和键鼠输出，映射时可打开动作图与快捷调参面板。": "Show a desktop crosshair, 3D controller and input activity. Open the action map and quick tuning while mapping."
+}
