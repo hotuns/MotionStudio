@@ -102,7 +102,16 @@ try {
   await p.keyboard.press('Control+k');
   await p.fill('#finder input', 'SC2');
   assert.equal(await p.locator('#hits a').first().getAttribute('href'), '/docs/steam-controller-2/');
+  await p.fill('#finder input', '游戏准心');
+  assert.equal(await p.locator('#hits a').first().getAttribute('href'), '/docs/crosshair/');
   await p.keyboard.press('Escape');
+  await go('/docs/crosshair/');
+  await p.click('[data-shape="ring"]');
+  assert.equal(await p.locator('#reticle').getAttribute('data-style'), 'ring');
+  await p.fill('#diameter','32');
+  assert.equal(await p.locator('#reticle').evaluate(el => el.clientWidth), 32);
+  await p.click('#restore');
+  assert.equal(await p.locator('#reticle').getAttribute('data-style'), 'dot');
   await go('/changelog/#v0.24.0');
   await p.waitForSelector('details[id="v0.24.0"][open]');
   await p.fill('#changes', 'v0.26.0');

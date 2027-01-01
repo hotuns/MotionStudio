@@ -49,6 +49,11 @@ const prev = chapters[i - 1],
           <p>{c.update}</p>
         </div>
       )}
+      {c.id === 'ref-configuration-overlay' && (
+        <a class="box split" href="/docs/crosshair/">
+          <strong>游戏准心</strong><span class="link">预览样式，设置按住显示 <Arrow size={16} /></span>
+        </a>
+      )}
       <div class="prose" set:html={c.html} />
       {c.id === 'flick' && (
         <section class="demo" id="turn">

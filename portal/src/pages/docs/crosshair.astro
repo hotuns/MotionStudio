@@ -1,0 +1,96 @@
+---
+import Layout from '../../Layout.astro';
+---
+<Layout title="游戏准心设置指南" desc="在 Motion Studio 设置屏幕准心，预览圆点、十字和空心圆，选择按住左扳机显示或用手柄按键切换。">
+  <article class="wrap page guide">
+    <div class="head">
+      <div class="eyebrow"><a href="/docs/">使用文档</a> · Motion Studio v0.40.0 起</div>
+      <h1>游戏准心</h1>
+      <p>想只在开镜时看到准心？把显示条件设为「按住显示」，再选择游戏里的开镜键。松开按键，准心就会消失。</p>
+    </div>
+    <section class="box sample" aria-label="准心样式预览">
+      <div class="screen">
+        <svg id="reticle" width="8" height="8" data-style="dot" aria-hidden="true" style="color:#42ff88">
+          <circle r="4" cx="4" cy="4" fill="currentColor" />
+          <path stroke="currentColor" fill="none" />
+        </svg>
+        <span>网页预览 · 不会更改 MS 设置</span>
+      </div>
+      <form>
+        <div class="row"><strong>试试不同样式</strong><button type="reset" id="restore" class="link">恢复默认</button></div>
+        <div class="shapes">
+          {['圆点','十字','空心圆'].map((label,i)=><button type="button" data-shape={['dot','cross','ring'][i]} aria-pressed={i===0?'true':'false'}>{label}</button>)}
+        </div>
+        <label>颜色 <input id="ink" type="color" value="#42ff88" /><output for="ink">#42FF88</output></label>
+        <label>大小 <input id="diameter" type="range" min="2" max="64" value="8" /><output for="diameter">8 px</output></label>
+        <label>不透明度 <input id="alpha" type="range" min="1" max="100" value="100" /><output for="alpha">100%</output></label>
+      </form>
+    </section>
+    <section class="steps">
+      <h2>在 MS 中开启</h2>
+      <ol>
+        <li>打开「插件 → 悬浮显示与 OBS」，开启「游戏准心」。下方手柄和键鼠的「显示位置」可以保持关闭。</li>
+        <li>选好样式，调整颜色、大小和不透明度。多屏用户可以指定显示器，或让准心跟随前台窗口所在的屏幕。</li>
+        <li>选择出现条件。使用手柄控制时，先进入「观察输入」或启动映射。原来的按键动作仍会传给游戏。</li>
+      </ol>
+      <h2>选择出现条件</h2>
+      <dl>
+        <dt>始终显示</dt><dd>无需连接手柄。准心会一直留在桌面上，离开游戏后也能看到。</dd>
+        <dt>按住显示</dt><dd>例如选择左扳机 LT / L2。按下超过 60% 行程时显示，回到 60% 或以下时隐藏。</dd>
+        <dt>按一下切换</dt><dd>例如选择背键。按一次显示，再按一次隐藏。手柄断开后准心会隐藏，重连后重新按键即可。</dd>
+      </dl>
+      <h2>准心不在画面中央？</h2>
+      <p>准心对齐整块显示器的中心。如果游戏只占屏幕一部分，切换到无边框全屏，并确认显示器选择正确。独占全屏可能盖住桌面悬浮窗。</p>
+      <p>准心不会拦截鼠标，也不会写入 <a class="link" href="/docs/ref-configuration-overlay/">OBS 浏览器源</a>。录制整块屏幕时，准心可能出现在录像里。</p>
+    </section>
+  </article>
+</Layout>
+<script>
+  const form=document.querySelector<HTMLFormElement>('.sample form')!;
+  const mark=document.querySelector<SVGSVGElement>('#reticle')!;
+  const circle=mark.querySelector('circle')!, lines=mark.querySelector('path')!;
+  const inputs=Array.from(form.querySelectorAll('input'));
+  const [ink,size,alpha]=inputs;
+  function draw(shape=mark.dataset.style!){
+    const n=Number(size.value),r=n/2,w=Math.min(4,Math.max(1,n/8));
+    mark.dataset.style=shape;
+    mark.setAttribute('width',String(n));
+    mark.setAttribute('height',String(n));
+    mark.style.color=ink.value;
+    mark.style.opacity=String(Number(alpha.value)/100);
+    mark.setAttribute('stroke-width',String(w));
+    circle.setAttribute('cx',String(r));
+    circle.setAttribute('cy',String(r));
+    circle.setAttribute('r',String(shape==='cross'?0:shape==='dot'?r:r-w/2));
+    circle.setAttribute('fill',shape==='dot'?'currentColor':'none');
+    circle.setAttribute('stroke',shape==='ring'?'currentColor':'none');
+    lines.setAttribute('d',shape==='cross'?'M0 '+r+'H'+n+' M'+r+' 0V'+n:'');
+    form.querySelectorAll<HTMLButtonElement>('[data-shape]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.shape===shape)));
+    form.querySelectorAll('output').forEach((o,i)=>o.value=inputs[i].value.toUpperCase()+['',' px','%'][i]);
+  }
+  form.querySelectorAll<HTMLButtonElement>('[data-shape]').forEach(b=>b.onclick=()=>draw(b.dataset.shape));
+  form.oninput=()=>draw();
+  form.onreset=()=>queueMicrotask(()=>draw('dot'));
+  draw();
+</script>
+<style>
+  .guide{max-width:1000px}
+  .sample{display:grid;grid-template-columns:1.1fr 1fr;gap:28px;padding:20px;margin:30px 0}
+  .screen{position:relative;display:grid;place-items:center;min-height:230px;border-radius:14px;background:linear-gradient(#ffffff0b 1px,transparent 1px) center/24px 24px,linear-gradient(90deg,#ffffff0b 1px,transparent 1px) center/24px 24px,radial-gradient(#40566d,#111d2e)}
+  .screen span{position:absolute;bottom:12px;color:#d1ddeb;font-size:12px}
+  form{display:grid;gap:18px;min-width:0;padding:6px 0}
+  .row,.shapes{display:flex;justify-content:space-between;gap:8px}
+  button{font-size:14px;cursor:pointer}
+  .shapes button{flex:1;padding:8px 0;border:1px solid var(--line);border-radius:9px}
+  .shapes button[aria-pressed=true]{background:#145bc2;color:white}
+  label{display:grid;grid-template-columns:65px 1fr 75px;align-items:center;gap:6px;font-size:14px}
+  input{min-width:0;width:100%;accent-color:#2477dd;cursor:pointer}
+  output{text-align:right;font-variant-numeric:tabular-nums}
+  .steps{max-width:760px;margin:auto;line-height:1.85}
+  h2{margin:32px 0 12px;font-size:23px}
+  ol{padding-left:1.4em;list-style:decimal}
+  li,p{margin:10px 0}
+  dl{display:grid;grid-template-columns:110px 1fr;gap:16px}
+  dt{font-weight:650}dd{margin:0}
+  @media(max-width:740px){.sample{grid-template-columns:1fr;padding:14px;gap:14px}.screen{min-height:180px}dl{grid-template-columns:1fr;gap:6px}dd{margin-bottom:12px}}
+</style>
