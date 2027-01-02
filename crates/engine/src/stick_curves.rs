@@ -181,6 +181,64 @@ impl StickCurves {
     }
 }
 
+/// The shape table of a stick response (mode presets, points or Bezier), before
+/// tuning or output-square shaping. `Linear` has no table: it is the identity.
+fn shape_table(c: &Response) -> Option<Value> {
+    static PRESETS: OnceLock<Value> = OnceLock::new();
+    match c.mode {
+        Mode::Linear => None,
+        Mode::Points => Some(json!(c.points)),
+        Mode::Bezier => Some(json!(crate::bezier::table(&c.bezier))),
+        mode => {
+            let presets = PRESETS.get_or_init(|| {
+                serde_json::from_str(include_str!("../../../src/stick-curve-presets.json"))
+                    .expect("built-in stick curves")
+            });
+            Some(presets[json!(mode).as_str().unwrap()].clone())
+        }
+    }
+}
+
+fn shape_curve(c: &Response) -> Option<VectorResponseCurve> {
+    shape_table(c).map(|table| {
+        VectorResponseCurve::from_params(&HashMap::from([("points".into(), table)]))
+    })
+}
+
+/// Read-only scalar view of a left stick response shape for another consumer
+/// (the counter-steer gain). It deliberately uses only [`shape_table`] /
+/// [`VectorResponseCurve`] and ignores `tuning` (sensitivity, vertical ratio,
+/// preserve-max and output square), which belongs to virtual-pad output. The
+/// result is normalized so the shape always runs 0→1 and full travel reaches 1.
+pub(crate) struct CurveShape {
+    curve: Option<VectorResponseCurve>,
+    full: f32,
+}
+
+impl CurveShape {
+    pub(crate) fn new(c: &Response) -> Self {
+        let curve = shape_curve(c);
+        let full = curve
+            .as_ref()
+            .map(|curve| curve.apply(Vec2::new(1., 0.)).x)
+            .filter(|value| value.is_finite() && *value > f32::EPSILON)
+            .unwrap_or(1.);
+        Self { curve, full }
+    }
+
+    /// Shape output magnitude for `input` in 0..=1, clamped to 0..=1. Linear
+    /// (or a shape whose full-scale output is degenerate) returns the identity.
+    pub(crate) fn eval(&self, input: f32) -> f32 {
+        let s = if input.is_finite() { input.clamp(0., 1.) } else { 0. };
+        let Some(curve) = &self.curve else { return s; };
+        let raw = curve.apply(Vec2::new(s, 0.)).x;
+        if !raw.is_finite() {
+            return s;
+        }
+        (raw / self.full).clamp(0., 1.)
+    }
+}
+
 struct NativeCurve {
     tuning: Tuning,
     boundary: Option<Boundary>,
@@ -190,26 +248,13 @@ struct NativeCurve {
 
 impl NativeCurve {
     fn new(c: &Response) -> Option<Self> {
-        static PRESETS: OnceLock<Value> = OnceLock::new();
-        let table = match c.mode {
-            Mode::Linear if c.tuning == Tuning::default() => return None,
-            Mode::Linear => Value::Null,
-            Mode::Points => json!(c.points),
-            Mode::Bezier => json!(crate::bezier::table(&c.bezier)),
-            mode => {
-                let presets = PRESETS.get_or_init(|| {
-                    serde_json::from_str(include_str!("../../../src/stick-curve-presets.json"))
-                        .expect("built-in stick curves")
-                });
-                presets[json!(mode).as_str().unwrap()].clone()
-            }
-        };
+        if c.mode == Mode::Linear && c.tuning == Tuning::default() {
+            return None;
+        }
         Some(Self {
             tuning: c.tuning,
             boundary: c.tuning.output_square.map(Boundary::new),
-            curve: (!table.is_null()).then(|| {
-                VectorResponseCurve::from_params(&HashMap::from([("points".into(), table)]))
-            }),
+            curve: shape_curve(c),
             last: None,
         })
     }
@@ -282,5 +327,76 @@ impl PadCurves {
         if let Some(curve) = &mut self.right {
             curve.apply(&mut pad.right_x, &mut pad.right_y);
         }
+    }
+}
+
+#[cfg(test)]
+mod curve_shape_tests {
+    use super::*;
+
+    #[test]
+    fn linear_shape_is_identity_and_has_endpoints() {
+        let shape = CurveShape::new(&Response::default());
+        for s in [0., 0.05, 0.2, 0.5, 0.75, 1.] {
+            assert!((shape.eval(s) - s).abs() < 1e-6, "s={s}");
+        }
+    }
+
+    #[test]
+    fn points_shape_is_shared_normalized_and_ignores_tuning() {
+        let points = vec![[0., 0.], [0.5, 0.25], [1., 1.]];
+        let plain = CurveShape::new(&Response { mode: Mode::Points, points: points.clone(), ..Default::default() });
+        assert_eq!(plain.eval(0.), 0.);
+        assert_eq!(plain.eval(1.), 1.);
+        assert!(plain.eval(0.5) < 0.5, "slow low-end shape should sit below linear: {}", plain.eval(0.5));
+        assert!((plain.eval(0.5) - 0.25).abs() < 0.02, "at the control point: {}", plain.eval(0.5));
+        let tuned = CurveShape::new(&Response {
+            mode: Mode::Points,
+            points,
+            tuning: Tuning { sensitivity: 1.8, vertical_ratio: 0.3, preserve_max: true, output_square: Some(0.4) },
+            ..Default::default()
+        });
+        for s in [0., 0.1, 0.25, 0.5, 0.75, 0.9, 1.] {
+            assert_eq!(plain.eval(s), tuned.eval(s), "tuning must not change the boost shape at s={s}");
+        }
+    }
+
+    #[test]
+    fn builtin_presets_have_normalised_endpoints_and_non_linear_midrange() {
+        for mode in [Mode::Slow, Mode::Fast, Mode::SCurve] {
+            let shape = CurveShape::new(&Response { mode, ..Default::default() });
+            assert_eq!(shape.eval(0.), 0., "{mode:?} start");
+            assert_eq!(shape.eval(1.), 1., "{mode:?} end");
+            let deviation = (1..20).map(|i| { let s = i as f32 / 20.; (shape.eval(s) - s).abs() }).fold(0.0f32, f32::max);
+            assert!(deviation > 0.01, "{mode:?} should differ from linear somewhere: {deviation}");
+            let mut previous = 0.;
+            for i in 0..=20 {
+                let value = shape.eval(i as f32 / 20.);
+                assert!(value + 1e-6 >= previous, "{mode:?} non-monotonic at {i}: {value} < {previous}");
+                previous = value;
+            }
+        }
+    }
+
+    #[test]
+    fn bezier_shape_has_endpoints_and_differs_from_linear() {
+        let shape = CurveShape::new(&Response { mode: Mode::Bezier, bezier: vec![[0., 0.], [0.1, 0.35], [0.7, 0.8], [1., 1.]], ..Default::default() });
+        assert_eq!(shape.eval(0.), 0.);
+        assert_eq!(shape.eval(1.), 1.);
+        let deviation = (1..20).map(|i| { let s = i as f32 / 20.; (shape.eval(s) - s).abs() }).fold(0.0f32, f32::max);
+        assert!(deviation > 1e-3, "bezier should differ from linear somewhere: {deviation}");
+    }
+
+    #[test]
+    fn non_unit_full_scale_is_safely_normalised_and_nan_is_safe() {
+        // Bypassing profile validation on purpose: a shape table that tops out
+        // below 1 still maps its own full scale to 1.
+        let shape = CurveShape::new(&Response { mode: Mode::Points, points: vec![[0., 0.], [0.5, 0.4], [1., 0.8]], ..Default::default() });
+        assert_eq!(shape.eval(0.), 0.);
+        assert_eq!(shape.eval(1.), 1.);
+        assert!(shape.eval(0.5) > 0. && shape.eval(0.5) < 1.);
+        assert_eq!(shape.eval(f32::NAN), 0.);
+        assert_eq!(shape.eval(2.0), 1.);
+        assert_eq!(shape.eval(-1.0), 0.);
     }
 }

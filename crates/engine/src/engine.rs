@@ -781,6 +781,9 @@ pub struct Engine {
     gyro_latched: bool,
     physical_pad: Option<PadState>,
     pad_curves: crate::stick_curves::PadCurves,
+    /// Compiled shape of the active profile's `stick_curves.left`, read by the
+    /// counter-steer boost. Rebuilt with `pad_curves` on profile/layer changes.
+    left_opposite_curve: crate::stick_curves::CurveShape,
     gyro_stick: Vec2,
     last_stick_gyro_ns: Option<u64>,
     mouse_gyro_enabled_at: Option<u64>,
@@ -1080,6 +1083,7 @@ impl Engine {
             frame: Frame::default(),
             physical_pad: (profile.virtual_gamepad != GamepadTarget::None).then(PadState::default),
             pad_curves: crate::stick_curves::PadCurves::new(&profile),
+            left_opposite_curve: crate::stick_curves::CurveShape::new(&profile.stick_curves.left),
             base_zone_settings: profile.stick_zones.clone(),
             profile,
             signals,
@@ -1181,6 +1185,9 @@ impl Engine {
         if profile.stick_curves != self.profile.stick_curves
             || profile.gamepad_bindings != self.profile.gamepad_bindings
         {
+            if profile.stick_curves.left != self.profile.stick_curves.left {
+                self.left_opposite_curve = crate::stick_curves::CurveShape::new(&profile.stick_curves.left);
+            }
             let next = crate::stick_curves::PadCurves::new(&profile);
             if self.pad_curves.right_changed(&next) {
                 // Drop the previous carrier without resetting the active IMU filters.
@@ -2301,6 +2308,33 @@ impl Engine {
         gyro.needs_accel()
     }
 
+    /// Snapshot the live left-stick counter-steer inputs for this gyro sample.
+    /// The stick is read passively from the processed control bus: calibration
+    /// and deadzones are already applied. Its amplitude `u` is the same
+    /// direction-pin value A/D actions compare against their threshold
+    /// (`left_stick_left` for x<0, `left_stick_right` for x>0, else 0), so the
+    /// gain starts at the same instant as WASD movement under either direction
+    /// mode. The factor comes from the active (resolved) profile's threshold
+    /// and the cached shape of its `stick_curves.left`; direction sign is
+    /// decided later against the final screen velocity.x. The active profile
+    /// also decides `suppress_accel` for this sample. Nothing here writes
+    /// sticks or signals.
+    fn opposite_stick_gain(&self) -> jsm::OppositeGain {
+        let stick_x = self.input_value("left_stick_x");
+        let amplitude = if stick_x < 0.0 {
+            self.input_value("left_stick_left")
+        } else if stick_x > 0.0 {
+            self.input_value("left_stick_right")
+        } else {
+            0.0
+        };
+        let gain = &self.profile.gyro.motion.left_stick_opposite_gain;
+        let factor = gain.factor(amplitude, |progress| self.left_opposite_curve.eval(progress));
+        // The same switch only matters while `factor` is actually above 1
+        // against the final screen yaw; see OppositeGain::scale.
+        jsm::OppositeGain { stick_x, factor, suppress_accel: gain.suppress_accel }
+    }
+
     fn process_gyro(&mut self, time: SampleTime, value: [f32; 3]) {
         self.gyro_events += 1;
         // A timed trial is output-driven; physical gyro samples must not add
@@ -2353,7 +2387,7 @@ impl Engine {
             c,
         ));
         if !self.profile.gyro.enabled {
-            self.jsm.sample(raw, accel, dt, [false; 2], false, None);
+            self.jsm.sample(raw, accel, dt, [false; 2], false, None, jsm::OppositeGain::default());
             return;
         }
         let reset = self.pressed(&self.profile.gyro.motion.reset_input);
@@ -2410,6 +2444,7 @@ impl Engine {
         }
         if self.measuring.is_none() && self.profile.gyro.uses_jsm_aim() {
             // JSM observes gravity and smoothing even while an activation button blocks output.
+            let opposite = self.opposite_stick_gain();
             let mouse = self.jsm.sample(
                 raw,
                 accel,
@@ -2417,6 +2452,7 @@ impl Engine {
                 tracking,
                 self.active,
                 Some((&mut self.motion.custom_filters, time)),
+                opposite,
             );
             if self.active {
                 // Keep fusion and filter state on the full sensor interval. Only

@@ -32,6 +32,7 @@ export type SensorCalibration={accel_offset:number[];accel_scale:number[];gyro_s
 export type MotionTelemetry={filters?:FilterStatus[];accel_g:number[];accel_fresh:boolean;orientation:number[];orientation_quat?:[number,number,number,number]|null;quantities:number[];rotation_offset:number;rotation_taken:boolean;measured_degrees:number;measurement_peak:number;measuring:string|null;measurement_error:string|null};
 export type FilterAxis='both'|'horizontal'|'vertical';
 export type ButtonStability={enabled:boolean;inputs:string[];axis:FilterAxis;press:boolean;release:boolean;strength:number;hold_ms:number;recover_ms:number};
+export type LeftStickOppositeGain={enabled:boolean;max_gain:number;threshold?:number;suppress_accel?:boolean};
 export type MotionConfig={
   button_stability?:ButtonStability;
   smooth_axis?:FilterAxis; euro_axis?:FilterAxis; idle_axis?:FilterAxis; snap_axis?:FilterAxis; brake_axis?:FilterAxis; script_axis?:FilterAxis;
@@ -43,6 +44,7 @@ export type MotionConfig={
   edge:{mode:'off'|'ramp'|'momentum'|'both';zone:number;blend:number;ramp:number;max_dps:number;momentum:number;decay_s:number;gyro_keep:number;horizontal_only:boolean};
   rotation:{stick:'right'|'left';sensitivity:number;deadzone:number;smooth_ms:number;relative:boolean;return_ms:number;takeover:boolean;takeover_dps:number;outer:number};
   flick:{destination?:'follow'|'mouse'|'right_stick';enabled:boolean;only?:boolean;rotate_only?:boolean;rotate_smooth_override?:number;snap_mode?:'none'|'four'|'eight';snap_strength?:number;snap_range_deg?:number;standalone?:boolean;stick:'right'|'left';enable_input:string|null;pause_input?:string|null;deadzone:number;release_ratio?:number;disengage_ms?:number;time_exponent?:number;smooth_ms:number;release_ease:number;forward_deadzone:number;stabilise_ms:number;speed_gate_ms:number;slow_lock:boolean;suppress:'full'|'deadzone'|'off';stick_aim:boolean;aim_sensitivity:number;max_dps:number;vertical_ratio:number};
+  left_stick_opposite_gain?:LeftStickOppositeGain;
   trackball:{horizontal_input:string|null;vertical_input:string|null;decay:number};bindings:MotionBinding[];turns:TurnBinding[];custom_filters?:CustomFilter[];
 };
 export type StickResponsePoint = [travel:number, speed:number, exponent?:number];

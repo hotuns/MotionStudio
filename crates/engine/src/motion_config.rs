@@ -106,6 +106,13 @@ pub struct MotionConfig {
     pub noise_gate: f32,
     pub edge: Edge,
     pub rotation: Rotation,
+    /// Counter-steer boost: when the left stick points against the final screen
+    /// yaw velocity, raise only that half-axis. Starts strictly above the
+    /// configurable threshold and follows the active left stick curve shape.
+    /// Lives inside `gyro.motion`, so layers that override other gyro leaves
+    /// inherit it through the recursive merge; a layer can still override it.
+    #[serde(skip_serializing_if = "LeftStickOppositeGain::is_default")]
+    pub left_stick_opposite_gain: LeftStickOppositeGain,
     pub flick: Flick,
     pub trackball: Trackball,
     pub bindings: Vec<MotionBinding>,
@@ -147,6 +154,7 @@ impl Default for MotionConfig {
             noise_gate: 0.0,
             edge: Edge::default(),
             rotation: Rotation::default(),
+            left_stick_opposite_gain: LeftStickOppositeGain::default(),
             flick: Flick::default(),
             trackball: Trackball::default(),
             bindings: vec![],
@@ -212,6 +220,75 @@ impl Default for Rotation {
         }
     }
 }
+/// Horizontal yaw sensitivity boost while the left stick pushes against the
+/// gyro turn. Off by default; only the final screen yaw (`velocity.x`) is
+/// scaled, after acceleration and `after_builtin` scripts. Pitch is untouched.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LeftStickOppositeGain {
+    pub enabled: bool,
+    pub max_gain: f32,
+    /// Effective processed left-stick direction-pin amplitude (0..1) above which
+    /// the boost starts. Compared strictly (`u > threshold`), like actions.
+    pub threshold: f32,
+    /// While the boost is actually active on a half-axis (`factor > 1` and the
+    /// stick opposes the final screen yaw), exclude the x acceleration
+    /// multiplier from that side: `x *= factor / accel_gain_x`. Defaults to
+    /// true (the v3 behavior); `false` keeps the older stacking behavior
+    /// `x *= factor` on top of the accelerated rate. Inactive samples are
+    /// identical either way. Always serialized when the section is written so
+    /// an enabled config states the user's choice explicitly; configs without
+    /// this key load as `true`.
+    #[serde(default = "default_suppress_accel")]
+    pub suppress_accel: bool,
+}
+fn default_suppress_accel() -> bool {
+    true
+}
+impl Default for LeftStickOppositeGain {
+    fn default() -> Self {
+        Self { enabled: false, max_gain: 2.0, threshold: 0.5, suppress_accel: true }
+    }
+}
+/// Whether the processed left stick x pushes against the final screen yaw
+/// velocity. Both sides are signed: stick right (+) opposes yaw left (-), and
+/// vice versa. Centred stick, zero output and non-finite values never oppose.
+pub(crate) fn left_stick_opposes_turn(stick_x: f32, velocity_x: f32) -> bool {
+    stick_x.is_finite()
+        && velocity_x.is_finite()
+        && stick_x != 0.0
+        && velocity_x != 0.0
+        && stick_x.is_sign_positive() != velocity_x.is_sign_positive()
+}
+impl LeftStickOppositeGain {
+    pub fn is_default(&self) -> bool {
+        !self.enabled && self.max_gain == 2.0 && self.threshold == 0.5 && self.suppress_accel
+    }
+    /// Gain for a left-stick movement amplitude `u` (the same processed
+    /// left_stick_left/right direction-pin value an action threshold compares).
+    /// Below or at `threshold` the multiplier is 1. Above it, the post-threshold
+    /// progress `s=(u-T)/(1-T)` runs through the active left stick curve shape
+    /// `shape(s)`; t is clamped to 0..1 and the multiplier rises continuously
+    /// from 1 at the threshold to `max_gain` at full travel. The caller decides
+    /// whether the final yaw velocity opposes the stick direction.
+    pub fn factor(&self, amplitude: f32, shape: impl Fn(f32) -> f32) -> f32 {
+        if !self.enabled || !self.max_gain.is_finite() || !amplitude.is_finite() || !self.threshold.is_finite() {
+            return 1.0;
+        }
+        let threshold = self.threshold.clamp(0.0, 0.95);
+        if amplitude <= threshold {
+            return 1.0;
+        }
+        let progress = ((amplitude - threshold) / (1.0 - threshold)).clamp(0.0, 1.0);
+        let curve = shape(progress);
+        if !curve.is_finite() {
+            return 1.0;
+        }
+        let t = curve.clamp(0.0, 1.0);
+        1.0 + (self.max_gain - 1.0) * t
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Flick {
@@ -506,6 +583,8 @@ impl MotionConfig {
             ("相对回归时间", self.rotation.return_ms, 0., 5000.),
             ("接管速度", self.rotation.takeover_dps, 0., 2000.),
             ("外圈交还阈值", self.rotation.outer, 0.05, 1.),
+            ("左摇杆反向增益强度", self.left_stick_opposite_gain.max_gain, 1.0, 3.0),
+            ("左摇杆反向增益触发阈值", self.left_stick_opposite_gain.threshold, 0.0, 0.95),
             ("拨动死区", self.flick.deadzone, 0.05, 1.),
             ("拨动追踪下限比例", self.flick.release_ratio, 0., 1.),
             ("拨动退出延时", self.flick.disengage_ms, 0., 60.),
@@ -567,5 +646,152 @@ impl MotionConfig {
             range("转身时间", b.duration_ms, 0., 5000.)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod opposite_gain_tests {
+    use super::*;
+
+    fn on(max_gain: f32, threshold: f32) -> LeftStickOppositeGain {
+        LeftStickOppositeGain { enabled: true, max_gain, threshold, suppress_accel: true }
+    }
+    fn linear(g: &LeftStickOppositeGain, u: f32) -> f32 {
+        g.factor(u, |s| s)
+    }
+    fn close(value: f32, expected: f32) {
+        assert!((value - expected).abs() < 1e-6, "{value} != {expected}");
+    }
+
+    #[test]
+    fn defaults_are_off_with_two_times_maximum_and_half_threshold() {
+        let g = LeftStickOppositeGain::default();
+        assert!(!g.enabled);
+        assert_eq!(g.max_gain, 2.0);
+        assert_eq!(g.threshold, 0.5);
+        assert!(g.suppress_accel, "acceleration exclusion is the default (v3 behavior)");
+        assert!(g.is_default());
+        assert_eq!(linear(&g, 1.0), 1.0, "off never boosts");
+        assert!(!LeftStickOppositeGain { threshold: 0.4, ..g }.is_default());
+        assert!(!LeftStickOppositeGain { suppress_accel: false, ..g }.is_default());
+    }
+
+    #[test]
+    fn suppress_accel_serialization_round_trips_and_legacy_sections_default_to_true() {
+        // Default section is skipped entirely when serializing the profile.
+        let default_toml = toml::to_string(&MotionConfig::default()).unwrap();
+        assert!(!default_toml.contains("left_stick_opposite_gain"), "default section is not written: {default_toml}");
+        assert_eq!(LeftStickOppositeGain::default().suppress_accel, true);
+        // Enabled old config without `suppress_accel` loads as true and writes it.
+        let legacy: LeftStickOppositeGain = toml::from_str("enabled = true
+max_gain = 2.5
+threshold = 0.1
+").unwrap();
+        assert!(legacy.enabled && legacy.suppress_accel);
+        assert_eq!(legacy.max_gain, 2.5);
+        assert_eq!(legacy.threshold, 0.1);
+        assert!(!legacy.is_default());
+        let written = toml::to_string(&legacy).unwrap();
+        assert!(written.contains("suppress_accel = true"), "enabled section writes the switch: {written}");
+        assert_eq!(toml::from_str::<LeftStickOppositeGain>(&written).unwrap(), legacy);
+        // Explicitly off round-trips as false and is not mistaken for default.
+        let stacked = LeftStickOppositeGain { suppress_accel: false, ..legacy };
+        assert!(!stacked.is_default());
+        let written = toml::to_string(&stacked).unwrap();
+        assert!(written.contains("suppress_accel = false"), "{written}");
+        assert_eq!(toml::from_str::<LeftStickOppositeGain>(&written).unwrap(), stacked);
+        // Disabled but the user turned the switch off: kept so the choice survives.
+        let off_no_suppress = LeftStickOppositeGain { enabled: false, suppress_accel: false, ..Default::default() };
+        assert!(!off_no_suppress.is_default());
+        let written = toml::to_string(&off_no_suppress).unwrap();
+        assert!(written.contains("suppress_accel = false"));
+        assert_eq!(toml::from_str::<LeftStickOppositeGain>(&written).unwrap(), off_no_suppress);
+        // A config predating the switch that lacks the whole table stays the default.
+        assert_eq!(toml::from_str::<LeftStickOppositeGain>("").unwrap(), LeftStickOppositeGain::default());
+    }
+
+    #[test]
+    fn only_a_stick_push_against_the_final_turn_opposes() {
+        assert!(left_stick_opposes_turn(1.0, -1.0));
+        assert!(left_stick_opposes_turn(-1.0, 1.0));
+        assert!(!left_stick_opposes_turn(1.0, 1.0));
+        assert!(!left_stick_opposes_turn(-1.0, -1.0));
+        assert!(!left_stick_opposes_turn(0.0, 1.0));
+        assert!(!left_stick_opposes_turn(1.0, 0.0));
+        assert!(!left_stick_opposes_turn(f32::NAN, 1.0));
+        assert!(!left_stick_opposes_turn(1.0, f32::NAN));
+    }
+
+    #[test]
+    fn threshold_is_strict_and_linear_curve_gives_the_chosen_ramp() {
+        let g = on(2.0, 0.5);
+        // At or below the threshold: no boost, including exactly 0.5.
+        for u in [0.0, 0.1, 0.4999, 0.5] {
+            assert_eq!(linear(&g, u), 1.0, "u={u}");
+        }
+        // Above 0.5: s=(u-0.5)/0.5, k=1+s for max_gain 2 and linear shape.
+        close(linear(&g, 0.55), 1.1);
+        close(linear(&g, 0.6), 1.2);
+        close(linear(&g, 0.75), 1.5);
+        close(linear(&g, 0.8), 1.6);
+        close(linear(&g, 0.9), 1.8);
+        close(linear(&g, 1.0), 2.0);
+        close(linear(&g, 1.5), 2.0);
+    }
+
+    #[test]
+    fn threshold_zero_degrades_to_v1_and_max_gain_scales_the_ramp() {
+        let v1 = on(2.0, 0.0);
+        for u in [0.0, 0.01, 0.1, 0.6, 0.75, 1.0] {
+            close(linear(&v1, u), 1.0 + u);
+        }
+        close(on(3.0, 0.5).factor(0.75, |s| s), 1.0 + 2.0 * 0.5);
+        close(on(2.5, 0.5).factor(0.6, |s| s), 1.0 + 1.5 * 0.2);
+        close(on(3.0, 0.95).factor(1.0, |s| s), 3.0);
+        close(on(3.0, 0.95).factor(0.95, |s| s), 1.0);
+        assert_eq!(linear(&on(1.0, 0.5), 1.0), 1.0);
+    }
+
+    #[test]
+    fn curve_shape_is_applied_to_post_threshold_progress_and_clamped() {
+        let g = on(2.0, 0.5);
+        // Quadratic shape: s=0.2 at u=0.6 -> t=0.04 -> k=1.04.
+        close(g.factor(0.6, |s| s * s), 1.04);
+        // s=0.5 at u=0.75 -> t=0.25 -> k=1.25.
+        close(g.factor(0.75, |s| s * s), 1.25);
+        // A shape outside 0..1 is clamped: negative -> 0 (k=1), >1 -> 1 (k=max).
+        close(g.factor(0.6, |_| -0.5), 1.0);
+        close(g.factor(0.6, |_| 2.0), 2.0);
+        // Non-finite shape output falls back to no boost rather than poisoning rate.
+        assert_eq!(g.factor(0.6, |_| f32::NAN), 1.0);
+        close(g.factor(0.6, |s| s * s), 1.04);
+    }
+
+    #[test]
+    fn non_finite_inputs_and_bad_bounds_stay_safe() {
+        let g = on(2.0, 0.5);
+        assert_eq!(g.factor(f32::NAN, |s| s), 1.0);
+        assert_eq!(g.factor(f32::INFINITY, |s| s), 1.0);
+        assert_eq!(g.factor(0.75, |s| s), 1.5);
+        assert_eq!(on(f32::NAN, 0.5).factor(1.0, |s| s), 1.0);
+        assert_eq!(on(2.0, f32::NAN).factor(1.0, |s| s), 1.0);
+    }
+
+    #[test]
+    fn max_gain_and_threshold_ranges_are_validated() {
+        for (gain, ok) in [(1.0, true), (2.0, true), (3.0, true), (0.99, false), (3.01, false), (f32::NAN, false), (f32::INFINITY, false)] {
+            let m = MotionConfig {
+                left_stick_opposite_gain: LeftStickOppositeGain { enabled: true, max_gain: gain, threshold: 0.5, ..Default::default() },
+                ..Default::default()
+            };
+            assert_eq!(m.validate().is_ok(), ok, "max_gain {gain}");
+        }
+        for (threshold, ok) in [(0.0, true), (0.5, true), (0.95, true), (-0.01, false), (0.96, false), (1.0, false), (f32::NAN, false)] {
+            let m = MotionConfig {
+                left_stick_opposite_gain: LeftStickOppositeGain { enabled: true, max_gain: 2.0, threshold, ..Default::default() },
+                ..Default::default()
+            };
+            assert_eq!(m.validate().is_ok(), ok, "threshold {threshold}");
+        }
     }
 }

@@ -4,6 +4,8 @@
   "相对回归时间": "Relative return time",
   "接管速度": "Takeover speed",
   "外圈交还阈值": "Outer-ring handback threshold",
+  "左摇杆反向增益强度": "Left-stick counter-steer boost strength",
+  "左摇杆反向增益触发阈值": "Left-stick counter-steer boost trigger threshold",
   "Flick 死区": "Flick deadzone",
   "Flick 追踪下限比例": "Flick tracking threshold ratio",
   "Flick 时间": "Flick time",

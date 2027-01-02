@@ -15,6 +15,11 @@ export const settingsCatalog: SettingTarget[] = [
   ...group('motion','motion-sensitivity','gyro.',[
     ['sensitivity','体感灵敏度'], ['vertical_ratio','垂直灵敏度比例'],
   ]),
+  ...group('motion','motion-sensitivity','gyro.motion.left_stick_opposite_gain.',[
+    ['enabled','左摇杆反向增益','反向 对向 左摇杆 陀螺仪 体感 水平 yaw'], ['max_gain','反向增益强度','反向增益倍率 左摇杆 陀螺仪'],
+    ['threshold','反向增益触发阈值','触发阈值 左摇杆 反向增益 移动键 响应曲线'],
+    ['suppress_accel','反向增益时关闭该侧加速度','反向增益 关闭加速度 抑制加速度 加速度互斥 不叠加速度 叠加'],
+  ]),
   ...group('motion','motion-smoothing','gyro.motion.button_stability.',[
     ['enabled','按键防抖（开火/开镜时稳住准星）','按键扰动抑制'],['strength','按键防抖强度','扰动抑制强度'],['axis','抑制作用轴'],
   ]),
