@@ -94,6 +94,7 @@ impl Snapshot {
 }
 
 pub struct Client {
+    radial: crate::radial::Display,
     pub history: history::History,
     app: AppHandle,
     lifecycle: Mutex<()>,
@@ -112,6 +113,7 @@ pub struct Client {
 impl Client {
     pub fn new(app: AppHandle) -> Arc<Self> {
         Arc::new(Self {
+            radial: Default::default(),
             history: Default::default(),
             app,
             lifecycle: Mutex::new(()),
@@ -278,6 +280,7 @@ impl Client {
                 }
             }
             Event::Status { mut status } => {
+                self.radial.update(status.radial_menu.as_ref());
                 let (new_fault, started, stopped, paused, waiting_changed) = {
                     let mut snapshot = self.snapshot.lock().unwrap();
                     #[cfg(debug_assertions)]

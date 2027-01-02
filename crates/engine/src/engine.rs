@@ -1,4 +1,5 @@
 mod output_delay;
+pub mod radial;
 mod handoff;
 pub(crate) mod layer_actions;
 pub(crate) mod jsm;
@@ -426,17 +427,20 @@ impl ActionPins {
                     pins.steps.push(Self::default());
                     pins.steps.last_mut().unwrap()
                 } else { &mut pins };
-                if crate::layers::operation(part).is_some() { continue; }
-                if let Some((pin, depth)) = crate::bindings::pad_output_pin(part) {
-                    pins.pad.push((pin.into(), depth));
-                } else if let Some(delta) = crate::bindings::wheel_delta(part) {
-                    pins.wheel = Some(delta);
-                } else {
-                    pins.keys.push(part.into());
-                }
+                pins.add_output(part);
             }
             pins
         }).collect()
+    }
+    fn add_output(&mut self, part: &str) {
+        if crate::layers::operation(part).is_some() { return; }
+        if let Some((pin, depth)) = crate::bindings::pad_output_pin(part) {
+            self.pad.push((pin.into(), depth));
+        } else if let Some(delta) = crate::bindings::wheel_delta(part) {
+            self.wheel = Some(delta);
+        } else {
+            self.keys.push(part.into());
+        }
     }
     fn hold(&self, pad: &mut Option<PadState>, held: &mut BTreeSet<String>) {
         self.hold_pad(pad);
@@ -749,6 +753,7 @@ fn gyro_graph(profile: &Profile) -> GraphRunner {
 /// The controls graph evaluates edges; the gyro graph runs once per new sample.
 /// Buttons and idle wakeups cannot integrate an old gyro again.
 pub struct Engine {
+    radial: radial::State,
     pub profile: Profile,
     pub clock: SampleClock,
     pub frame: Frame,
@@ -1043,6 +1048,7 @@ impl Engine {
         let mapped_actions = mapped_actions(&profile);
         let (controls, competitions) = controls(&profile, &mapped_actions);
         let mut this = Self {
+            radial: Default::default(),
             input: NativeInput::new(&profile),
             base_input: separate.then(|| NativeInput::new(&profile)),
             action_pins: ActionPins::compile(&mapped_actions),
@@ -1330,6 +1336,10 @@ impl Engine {
                     .insert(key.into(), json!(value));
             }
         }
+        if self.profile.radial_menus != profile.radial_menus {
+            self.cancel_radial();
+            self.radial = Default::default();
+        }
         self.profile = profile;
         self.refresh_sticks(self.stick_time, true);
         // A new threshold or input geometry is not a physical button edge.
@@ -1512,6 +1522,7 @@ impl Engine {
         self.base_positions
     }
     pub fn reset(&mut self) {
+        self.radial = Default::default();
         self.pending_haptic = Default::default();
         self.mouse_gyro_enabled_at = None;
         self.touchpad.reset();
@@ -1992,10 +2003,14 @@ impl Engine {
             state.raw = raw;
             state.active = active;
         }
+        self.update_radial_pulse();
         // Keep held keys across axis reports. Rebuild the union on an edge
         // so two actions sharing a key still release it only after both end.
         if self.keys_dirty {
             self.controls_held.clear();
+            if let Some((_, pins)) = &self.radial.pulse {
+                self.controls_held.extend(pins.keys.iter().cloned());
+            }
             for (pins, state) in self.action_pins.iter().zip(&self.action_states) {
                 if state.active {
                     self.controls_held.extend(pins.selected(state).keys.iter().cloned());
@@ -2109,6 +2124,7 @@ impl Engine {
         self.store_axis(AXES[index as usize], index, value, host_ns, true);
     }
     fn store_axis(&mut self, pin: &str, index: u8, value: i16, now_ns: u64, allow_toggle: bool) {
+        let value = if self.profile.radial_menus.is_empty() { value } else { self.radial.axis(index, value) };
         if allow_toggle {
             self.begin_flick_axis(index, now_ns);
         }
@@ -2130,7 +2146,8 @@ impl Engine {
         match *event {
             InputEvent::Button { index, down, .. } => {
                 if let Some(pin) = BUTTON_PINS.get(index as usize) {
-                    self.set_raw_input(pin, Signal::Bool(down));
+                    let consumed = self.radial_button(index, down, allow_toggle, now_ns);
+                    self.set_raw_input(pin, Signal::Bool(down && !consumed));
                     self.refresh_sticks(now_ns as f64 / 1e9, allow_toggle);
                     self.eval_controls(allow_toggle, now_ns);
                 }
@@ -2590,6 +2607,7 @@ impl Engine {
         self.clear_turn_output();
         self.clear_flick_output();
         self.frame.mouse_delta = [0.; 2];
+        self.cancel_radial();
         self.measuring = Some("trial".into());
         self.trial_scale = Some(scale);
         self.motion.measurement_mode();
@@ -2662,6 +2680,7 @@ impl Engine {
         self.clock.reset();
         self.clear_turn_output();
         self.clear_flick_output();
+        self.cancel_radial();
         self.measuring = Some(axis.into());
         self.motion.measurement_mode();
         self.gyro.graph.nodes[1]

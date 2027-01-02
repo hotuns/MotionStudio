@@ -132,6 +132,7 @@ function defaultTabFor(output: string, virtual: boolean): OutputPickerTab {
 }
 
 export type OutputPickerDialogProps = {
+  pulseOnly?: boolean;
   title: string;
   input: string;
   profile: Profile;
@@ -158,6 +159,7 @@ export type OutputPickerDialogProps = {
 };
 
 export function OutputPickerDialog({
+  pulseOnly = false,
   title,
   input,
   profile,
@@ -329,7 +331,7 @@ export function OutputPickerDialog({
     {id: 'mouse', label: '鼠标'},
     {id: 'pad', label: '手柄', disabled: !virtual},
     ...(gameActions ? [{id: 'actions' as const, label: '游戏动作'}] : []),
-    {id: 'layer', label: '配置层', disabled: outputMode === 'cycle'},
+    ...(!pulseOnly ? [{id: 'layer' as const, label: '配置层', disabled: outputMode === 'cycle'}] : []),
     ...(allowCamera && onApplyCamera ? [{id: 'camera' as const, label: '体感与视角', disabled: !singlePin || wholeStickInput}] : []),
   ];
 
@@ -422,7 +424,7 @@ export function OutputPickerDialog({
             >
               同时输出
             </button>
-            <button
+            {!pulseOnly && <button
               type="button"
               aria-pressed={outputMode === 'cycle'}
               disabled={recordingKey || selected.some(p => p.startsWith('layer:'))}
@@ -433,7 +435,7 @@ export function OutputPickerDialog({
               }}
             >
               按次循环
-            </button>
+            </button>}
           </div>
         )}
       </div>}
@@ -709,7 +711,7 @@ export function OutputPickerDialog({
               </div>
             </div>
 
-            {hasWheel && (
+            {hasWheel && !pulseOnly && (
               <div className={styles.sectionBlock}>
                 <Toggle
                   label="按住连续滚动"

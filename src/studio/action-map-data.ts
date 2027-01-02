@@ -56,6 +56,7 @@ export type ActionMapRow = {
   outputChanged?: boolean;
   passthrough?: boolean;
   activation?: boolean;
+  motion?: boolean;
   removed?: boolean;
 };
 export type ActionMapGroup = {
@@ -132,7 +133,7 @@ function collectRows(profile: Profile, options: ActionMapCardOptions) {
   const key = (input: string) => keyLabel(input, layout, split);
   const label = (input: string) => gyroInputLabel(input, key);
   function add(input: string, action: string, output = '', tag?: string,
-    extra: Partial<Pick<ActionMapRow,'group'|'passthrough'|'activation'>> = {}, source = output) {
+    extra: Partial<Pick<ActionMapRow,'group'|'passthrough'|'activation'|'motion'>> = {}, source = output) {
     const parts = chordParts(input);
     if (!parts.length) return;
     const controls = parts.map(part => {
@@ -170,10 +171,10 @@ function collectRows(profile: Profile, options: ActionMapCardOptions) {
     if (flick.enabled || flick.stick_aim) add(flick.stick + '_stick', t(flick.stick_aim ? '连续瞄准' : '快速转向'));
     for (const b of bindings) {
       const out = outputName(b.output, profile);
-      add(b.input, b.name.trim() || out, out, b.mode === 'hold' ? undefined : t(b.mode === 'turbo' ? '连发' : '输出保持'));
+      add(b.input, b.name.trim() || out, out, b.mode === 'hold' ? undefined : t(b.mode === 'turbo' ? '连发' : '输出保持'), {motion:true});
     }
-    if (trackball?.horizontal_input) add(trackball.horizontal_input, t('保持水平惯性'));
-    if (trackball?.vertical_input) add(trackball.vertical_input, t('保持垂直惯性'));
+    if (trackball?.horizontal_input) add(trackball.horizontal_input, t('保持水平惯性'),'',undefined,{motion:true});
+    if (trackball?.vertical_input) add(trackball.vertical_input, t('保持垂直惯性'),'',undefined,{motion:true});
   }
   for (const turn of turns) {
     add(turn.input, turn.name || t('定角转身'), t({mouse:'鼠标', right_stick:'虚拟右摇杆', both:'鼠标和虚拟右摇杆'}[turn.output]),
@@ -186,7 +187,7 @@ function collectRows(profile: Profile, options: ActionMapCardOptions) {
       if (seen.has(cam.kind)) continue;
       seen.add(cam.kind);
       const activation = cam.kind === 'gyro_hold' || cam.kind === 'gyro_toggle';
-      for (const input of cam.input.split('|')) add(input, cam.label, '', undefined, {activation, group:groups.length + seen.size});
+      for (const input of cam.input.split('|')) add(input, cam.label, '', undefined, {activation, motion:true, group:groups.length + seen.size});
     }
   }
   const gyroSummary = !g.enabled ? t('体感已关闭') : [
@@ -207,7 +208,7 @@ function section(base: Profile, options: ActionMapCardOptions, id?: string) {
   const {rows, gyroSummary, label} = collectRows(profile, options);
   const name = layer?.name || options.layerName || t('基础层');
   const hint = layer ? layerHint(base, layer, label) : '';
-  return {rows, name, hint, gyroSummary};
+  return {rows, name, hint, gyroSummary, gyroEnabled:profile.gyro.enabled};
 }
 
 // Match occurrences independently, including disabled bindings and removed native passthroughs.
@@ -279,7 +280,7 @@ export function buildActionMapData(base: Profile, options: ActionMapCardOptions)
   const layout = options.layout === 'steam' ? 'Steam Controller 2' : options.layout === 'ps' ? 'PlayStation' : 'Xbox';
   return {
     title:base.name.trim() || 'Motion Studio', subtitle:main.name + '  ·  ' + layout,
-    target:t(cardGamepadNames[base.virtual_gamepad]), hint:main.hint, gyroSummary:main.gyroSummary,
+    target:t(cardGamepadNames[base.virtual_gamepad]), hint:main.hint, gyroSummary:main.gyroSummary, gyroEnabled:main.gyroEnabled,
     boundControls, groups, rows, layers, totalCount:rows.length,
   };
 }

@@ -40,6 +40,10 @@ export function restoreProfile(source:Profile,defaults:Profile,scope:Exclude<Res
     }
     const single=scope==='input';
     if(single&&!input) return p;
+    if(p.radial_menus){
+      p.radial_menus=p.radial_menus.filter(m=>single&&m.button!==input);
+      if(!p.radial_menus.length) delete p.radial_menus;
+    }
     const matches=(row:{input:string})=>!single||row.input===input;
     // An action referenced by a layer is part of its activation condition.
     p.actions=p.actions.filter(a=>!matches(a)||actionUsers(p,a).length>0);

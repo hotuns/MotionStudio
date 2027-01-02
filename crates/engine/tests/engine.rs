@@ -14,6 +14,7 @@ fn profile() -> Profile {
     Profile {
         layers: vec![],
         layer_reset_input: None,
+        radial_menus: vec![],
         stick_zones: Default::default(),
         stick_curves: Default::default(),
         stick_rebound_ms: None,

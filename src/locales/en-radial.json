@@ -1,0 +1,19 @@
+{
+  "请为每个轮盘至少设置一个输出": "Assign at least one output to each menu",
+  "轮盘菜单": "Radial menus",
+  "按住唤出键，用摇杆选择，松开唤出键执行一次。摇杆回中再松开可取消。": "Hold the menu button, aim with the stick, then release the button to trigger once. Center the stick before releasing to cancel.",
+  "应用到配置": "Apply to profile",
+  "＋ 新建轮盘": "＋ New menu",
+  "应用后将删除这个配置中的全部轮盘。": "Applying will remove all radial menus from this profile.",
+  "唤出键": "Menu button",
+  "选择摇杆": "Selection stick",
+  "扇区数量": "Segments",
+  "删除当前轮盘？": "Delete this menu?",
+  "缩小轮盘将移除末尾已配置的扇区。": "Reducing the segment count will remove configured segments at the end.",
+  "扇区": "Segment",
+  "＋ 选择输出": "＋ Choose output",
+  "显示名称": "Display name",
+  "清空扇区": "Clear segment",
+  "轮盘独占唤出键，打开时接管所选摇杆。保存并启动映射后生效，建议使用无边框全屏。": "The menu reserves its button and takes over the selected stick while open. Save and start mapping to use it. Borderless fullscreen is recommended.",
+  "删除轮盘": "Delete menu"
+}

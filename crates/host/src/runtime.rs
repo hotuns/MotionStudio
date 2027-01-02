@@ -238,6 +238,7 @@ pub struct Runtime {
     last_scan: Option<ScanSummary>,
     missing_since: Option<Instant>,
     last_status: Instant,
+    last_radial: Option<(usize, Option<usize>)>,
     status_build_started: Option<Instant>,
     output_watch: Option<Instant>,
     last_advance: Instant,
@@ -334,6 +335,9 @@ impl Runtime {
 
     fn status_snapshot(&self) -> Status {
         let mut status = self.status.clone();
+        if status.emitting && !status.ui_navigation && !self.output_paused() {
+            status.radial_menu = self.engine.as_ref().and_then(Engine::radial_view);
+        }
         if self.connected_input().is_some() {
             status.power = self.sdl.as_ref().and_then(Capture::power);
             status.light_error = self.sdl.as_ref().is_some_and(Capture::light_error);
@@ -409,6 +413,7 @@ impl Runtime {
             last_scan: None,
             missing_since: None,
             last_status: Instant::now(),
+            last_radial: None,
             status_build_started: None,
             output_watch: None,
             precision: None,
@@ -3732,9 +3737,12 @@ impl Runtime {
                     .max(self.last_feedback.duration_since(start).as_micros() as u64);
             }
         }
-        if self.last_status.elapsed()
-            >= Duration::from_millis(if self.training.is_some() { 16 } else if self.status.ui_navigation { 33 } else { 66 })
-        {
+        let radial = self.engine.as_ref().and_then(Engine::radial_selection);
+        let interval = if self.training.is_some() || radial != self.last_radial {
+            16
+        } else if self.status.ui_navigation { 33 } else { 66 };
+        if self.last_status.elapsed() >= Duration::from_millis(interval) {
+            self.last_radial = radial;
             let start = Instant::now();
             if self.precision.is_some() {
                 let interrupted = self.output_paused() || self.status.ui_navigation;

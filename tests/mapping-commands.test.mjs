@@ -395,6 +395,23 @@ test('action-map share card groups actions, chords, and gyro controls into a val
 });
 
 const guideOptions = {layout:'xbox', theme:'light', style:'guide', showOutputs:false};
+test('standalone mapping cards keep the spatial palette across themes and controller artwork',()=>{
+  const p=makeProfile();
+  p.gyro.enabled=true;
+  p.gyro.activation='left_trigger';
+  p.actions=[
+    {name:'Interact',input:'south',output:'key:F'},
+    {name:'Reload',input:'east',trigger:'long',output:'key:R'},
+  ];
+  for(const layout of ['ps','xbox','steam']) for(const theme of ['light','dark']){
+    const svg=buildActionMapSvg(p,{...guideOptions,style:'controller',theme,layout});
+    assert.match(svg,/pattern id="dots" width="24"/);
+    assert.ok(svg.includes(theme==='light'?'#f2542d':'#ff6647'));
+    assert.ok(svg.includes(theme==='light'?'#2563eb':'#60a5fa'));
+    assert.match(svg,/#7c3aed/);
+    assert.doesNotMatch(svg,/undefined|NaN|var\(--/);
+  }
+});
 
 test('share guide merges alternate inputs and keeps chords, tags and destinations distinct', () => {
   const p = makeProfile('xbox_360');

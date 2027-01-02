@@ -1168,6 +1168,18 @@ Studio assigns it to the latest active contact on press and keeps the
 owner until switch release, independently of contact release.
 No changes to vendor sources, SDL event ordering or sensor timestamps.
 
+## Radial menus
+
+At FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be`, MS calls
+`crates/core/src/menu.rs::radial_unit` and `crates/core/src/touchzones.rs::locate_unit`
+for clockwise stick coordinates and sector lookup. The graph evaluator in
+`crates/engine/src/eval/modules/menu.rs::eval_menu_node` is crate-private and
+requires graph snapshots and the collector bus. MS adapts the timestamped button
+and axis FIFO in `crates/engine/src/engine/radial.rs`, centering the first sector
+at twelve o'clock, retaining selection across small boundary movements, and
+merging a single release pulse with existing action outputs. The stick stays
+reserved until recentered. The Windows overlay only displays engine state.
+
 ## Desktop crosshair
 
 FlexInput `c69f53ad3bca4ed34ef5f2d63509addaa7c767be` supplies the timestamped

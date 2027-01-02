@@ -19,9 +19,8 @@ export const steamAnchors = {
 const scale = 18, dx = 560-32*scale, dy = 350-30.5*scale;
 export const steamCardPoint = ([x,y]:readonly [number,number]) => [dx+x*scale,dy+y*scale] as const;
 
-export function steamCardArtwork(bound:Set<string>, p:Record<string,string>) {
-  const fill = (name:string) => bound.has(name) ? p.ctrlBoundFill : p.ctrlFill;
-  const ink = (name:string) => bound.has(name) ? p.ctrlText : p.ctrlLabel;
+export function steamCardArtwork(bound:Set<string>, p:Record<string,string>,
+  fill:(key:string)=>string, ink:(key:string)=>string) {
   const label = (key:string,x:number,y:number,text:string) =>
     `<text x="${x}" y="${y+.51}" font-size="1.54" text-anchor="middle" font-weight="700" fill="${ink(key)}">${text}</text>`;
   const path = (d:string,key:string) =>

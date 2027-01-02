@@ -1,4 +1,7 @@
 {
+  "新增轮盘菜单": "New radial menus",
+  "在基础层「按键映射」设置轮盘。按住唤出键，用摇杆选择，松开执行。先回中再松开可取消。": "Set up a radial menu in base-layer Button mapping. Hold the menu button, aim with a stick and release to trigger. Center the stick first to cancel.",
+  "分享键位图改版，使用不同颜色区分游戏动作、体感和特殊触发。": "Redesigned shared layouts use distinct colors for game actions, gyro and special triggers.",
   "全新简洁模式": "Redesigned Simple mode",
   "直接点击 3D 手柄上的按键或下方键帽改键，也可以先选动作，再指定按键。": "Click a button on the 3D controller or a tile below to remap it. You can also select an action first, then assign a button.",
   "可开关键位标注，一键恢复模型视角。主窗口换用无边框设计。": "Toggle button labels or reset the camera in one click. The main window now has a frameless design.",

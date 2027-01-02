@@ -1,7 +1,7 @@
 import {Dialog} from './Controls';
 import styles from './ReleaseNotesDialog.module.css';
 
-export const RELEASE_NOTES_VERSION = '0.41.0';
+export const RELEASE_NOTES_VERSION = '0.42.0';
 const RELEASE_NOTES_STORAGE_KEY = 'motion-studio-seen-release-notes';
 
 export function hasSeenReleaseNotes(): boolean {
@@ -35,10 +35,10 @@ export function ReleaseNotesDialog({onClose}: {onClose: () => void}) {
     >
       <div className={styles.content}>
         <section className={styles.highlights}>
-          <h3>全新简洁模式</h3>
+          <h3>新增轮盘菜单</h3>
           <ul>
-            <li>直接点击 3D 手柄上的按键或下方键帽改键，也可以先选动作，再指定按键。</li>
-            <li>可开关键位标注，一键恢复模型视角。主窗口换用无边框设计。</li>
+            <li>在基础层「按键映射」设置轮盘。按住唤出键，用摇杆选择，松开执行。先回中再松开可取消。</li>
+            <li>分享键位图改版，使用不同颜色区分游戏动作、体感和特殊触发。</li>
           </ul>
         </section>
       </div>

@@ -16,6 +16,7 @@ import {
 import {MappingStatusPanel} from './MappingStatusPanel';
 import {actionTemplates} from './action-templates';
 import {SimpleMappingView} from './SimpleMappingView';
+import {RadialMenus} from './RadialMenus';
 import {GameActionsView} from './GameActionsView';
 import type {UiMode} from './ui-mode';
 import {buildMappingOverview, physicalControl, type OverviewEntry} from './controller-mapping-overview';
@@ -255,6 +256,9 @@ export function ActionMappings({
       {unavailable&&<p role="status" className="studio-muted" translate="no">{unavailable}</p>}
       {view === 'actions' ? (
         <section aria-label="手柄映射概览" data-pad-zone="mapping-overview">
+          {!layerId && !touchOnly && <RadialMenus key={profileId} profile={profile} device={device} blocked={blocked}
+            onUpdate={onUpdate} capture={capture} onCaptureOutput={onCaptureOutput}
+            onAssignEscape={onAssignEscape} onCancelCapture={onCancelCapture}/>}
           {status && status.profile_id===profileId && (status.emitting || status.state==='faulted') &&
             <MappingStatusPanel status={status} profileId={profileId} />}
           <SimpleMappingView onResetInput={onResetInput} initialTouch={initialTouch} initialStick={initialStick}

@@ -208,6 +208,8 @@ pub struct Profile {
     pub layers: Vec<crate::layers::Layer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer_reset_input: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub radial_menus: Vec<crate::engine::radial::Menu>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -802,6 +804,7 @@ impl Profile {
             bail!("配置名需为 1–100 个字符");
         }
         self.input.validate()?;
+        crate::engine::radial::validate(&self.radial_menus)?;
         crate::gamepad_bindings::validate(self.gamepad_bindings.as_deref().unwrap_or_default())?;
         self.trigger_stages.validate()?;
         self.feedback.validate()?;

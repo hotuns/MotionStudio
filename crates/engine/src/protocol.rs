@@ -488,6 +488,8 @@ pub struct Status {
     pub active_layers: Vec<String>,
     #[serde(default)]
     pub mapping: Vec<MappingStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radial_menu: Option<crate::engine::radial::View>,
     #[serde(default)]
     pub visibility: crate::visibility::VisibilityStatus,
     #[serde(default)]
@@ -574,6 +576,7 @@ impl Default for Status {
             binding_capture: false,
             active_layers: vec![],
             mapping: vec![],
+            radial_menu: None,
             visibility: Default::default(),
             output_backend: None,
             output_gamepad: None,

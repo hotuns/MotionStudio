@@ -5,6 +5,7 @@ mod component_removal;
 mod components;
 mod controller_overlay;
 mod crosshair;
+mod radial;
 mod game_calibration;
 mod curve_scan;
 mod game_library;

@@ -13,6 +13,12 @@ const p={...defaults,name:'custom',virtual_gamepad:'xbox_360',actions:[
   gyro:{enabled:true,motion:{flick:{enabled:true}},stick_full_scale_dps:800,right_stick_curve:{enabled:true}},
   input:{ltrig_max:0.8,lstick_center:[0.1,0]},touchpad:{enabled:true},
   layers:[{id:'second',input:'action:keep',settings:{touchpad:{enabled:false},gyro:{enabled:false}},actions:[],disabled_inputs:[]}]};
+test('reset removes only menus reserved by the reset inputs',()=>{
+ const source={...p,radial_menus:[{button:'south'},{button:'back'}]};
+ assert.deepEqual(restoreProfile(source,defaults,'input','','south').radial_menus,[{button:'back'}]);
+ assert.equal(restoreProfile(source,defaults,'actions','').radial_menus,undefined);
+ assert.equal(source.radial_menus.length,2);
+});
 test('one input leaves chords and unrelated mappings alone',()=>{
  const next=restoreProfile(p,defaults,'input','','south');
  assert.deepEqual(next.actions,p.actions.slice(1));

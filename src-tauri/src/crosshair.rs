@@ -107,7 +107,7 @@ fn pixels(c: &Crosshair) -> Vec<u32> {
 }
 
 #[cfg(windows)]
-mod native {
+pub(crate) mod native {
     use super::*;
     use crate::overlay::native::{target_monitor, EX_STYLE};
     use std::{
@@ -118,7 +118,10 @@ mod native {
     use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
 
     unsafe fn paint(hwnd: HWND, c: &Crosshair, pos: POINT) -> bool {
-        let n = c.size as i32;
+        present(hwnd, pos, c.size as i32, |_, bits| bits.copy_from_slice(&pixels(c)))
+    }
+
+    pub(crate) unsafe fn present(hwnd: HWND, pos: POINT, n: i32, paint: impl FnOnce(HDC, &mut [u32])) -> bool {
         let mut info: BITMAPINFO = zeroed();
         info.bmiHeader = BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -139,8 +142,7 @@ mod native {
         if !bmp.is_null() {
             let old = SelectObject(dc, bmp);
             if !bits.is_null() && !old.is_null() {
-                let data = pixels(c);
-                std::ptr::copy_nonoverlapping(data.as_ptr(), bits.cast(), data.len());
+                paint(dc, std::slice::from_raw_parts_mut(bits.cast(), (n*n) as usize));
                 let blend = BLENDFUNCTION {
                     BlendOp: 0,
                     BlendFlags: 0,

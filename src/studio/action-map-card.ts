@@ -32,14 +32,15 @@ function textMetrics(size: number, weight: number) {
   return width;
 }
 
-function controllerArtworkSvg(layout: ActionMapCardLayout, bound: Set<string>, palette: Record<string, string>): string {
-  if (layout === 'steam') return steamCardArtwork(bound, palette);
+function controllerArtworkSvg(layout: ActionMapCardLayout, bound: Set<string>, palette: Record<string, string>, highlights: Map<string,string>): string {
   const ps = layout === 'ps';
   const face = ps ? dualShockLabels : {north:'Y',east:'B',south:'A',west:'X'};
 
-  const fillOf = (ctrl: string) => (bound.has(ctrl) ? palette.ctrlBoundFill : palette.ctrlFill);
-  const strokeOf = (ctrl: string) => (bound.has(ctrl) ? palette.leader : palette.ctrlStroke);
-  const textOf = (ctrl: string) => (bound.has(ctrl) ? palette.ctrlText : palette.ctrlLabel);
+  const fillOf = (ctrl:string) => highlights.get(ctrl) ?? palette.ctrlFill;
+  const strokeOf = (ctrl:string) => highlights.get(ctrl) ?? palette.ctrlStroke;
+  const textOf = (ctrl:string) => !bound.has(ctrl) ? palette.ctrlLabel :
+    highlights.get(ctrl) === palette.special ? palette.onSpecial : palette.ctrlText;
+  if (layout === 'steam') return steamCardArtwork(bound,palette,fillOf,textOf);
   const dpadTransform = ps ? ' transform="translate(-132 -158)"' : '';
   const lsX = ps ? 424 : 292;
   const lsY = ps ? 450 : 298;
@@ -111,11 +112,21 @@ function controllerArtworkSvg(layout: ActionMapCardLayout, bound: Set<string>, p
 // The same self-contained SVG is used in WebView previews, quick view and PNG export.
 // All positions are in logical pixels. Measure before placing a row so no interactive
 // tooltip or ellipsis is needed to recover a key, modifier or long action name.
+// Standalone SVG images cannot inherit the WebView's CSS variables. Mirror
+// studio.css for both export themes, independently of the current UI theme.
 const themes = {
-  light: {paper:'#ffffff', ink:'#142039', sub:'#536680', rule:'#dfe7f2', tint:'#e9f1ff', wash:'#f6f9fe',
-    accent:'#225dce', key:'#205bc4', edge:'#bfd6fb', danger:'#b22b39', shell:'#c6d4e9', rubber:'#374760'},
-  dark: {paper:'#151e29', ink:'#eef6fb', sub:'#b8c6d2', rule:'#303e4a', tint:'#183b40', wash:'#101923',
-    accent:'#56e0cd', key:'#8cefdc', edge:'#33575b', danger:'#ff9fa9', shell:'#263445', rubber:'#0d141c'},
+  light: {
+    paper:'#ffffff', wash:'#f5f7fb', ink:'#111827', sub:'#3b4758', muted:'#66758a',
+    glass:'rgba(255,255,255,.95)', rule:'rgba(15,27,46,.085)', dot:'rgba(17,24,39,.085)',
+    accent:'#2563eb', motion:'#f2542d', special:'#7c3aed', onSpecial:'#ffffff', danger:'#dc2626',
+    shell:'#d8e1ed', rubber:'#e9eef6', onColor:'#ffffff',
+  },
+  dark: {
+    paper:'#181e27', wash:'#141921', ink:'#f4f7fb', sub:'#c0cad6', muted:'#8b97a7',
+    glass:'rgba(25,31,40,.94)', rule:'rgba(255,255,255,.11)', dot:'rgba(255,255,255,.045)',
+    accent:'#60a5fa', motion:'#ff6647', special:'#7c3aed', onSpecial:'#ffffff', danger:'#e55b66',
+    shell:'#3b4758', rubber:'#0d1015', onColor:'#0d1015',
+  },
 };
 
 type Block = {svg:string; height:number};
@@ -146,19 +157,30 @@ export function buildActionMapSvg(profile: Profile, options: ActionMapCardOption
   const c = themes[options.theme];
   const W = spatial ? 1240 : 720;
   const pad = 32;
-  const inner = W - 2 * pad;
+  const inset = 20;
+  const inner = W - 2 * (pad + inset);
+  const isLight = options.theme === 'light';
+  const tone = (row: ActionMapRow) => row.removed ? c.danger :
+    row.motion ? c.motion :
+    row.triggerTag || row.keys.length > 1 || row.destination.startsWith('layer:') ? c.special : c.accent;
+  const highlights = new Map<string,string>();
+  for (const row of data.rows) {
+    for (const key of row.controls) {
+      if (!highlights.has(key) || tone(row) === c.motion) highlights.set(key,tone(row));
+    }
+  }
   const art = controllerArtworkSvg(options.layout, data.boundControls, {
-    shellStroke:c.shell, shellDetail:c.shell, shellInner:c.rubber, ctrlStroke:c.rubber,
-    ctrlFill:options.theme === 'light' ? '#27374e' : '#0a1019',
-    ctrlLabel:'#eef6fb', ctrlText:options.theme === 'light' ? '#ffffff' : '#092324',
-    ctrlBoundFill:c.accent, leader:c.accent,
-  });
+    special:c.special, onSpecial:c.onSpecial, shellStroke:c.shell, shellDetail:c.shell, shellInner:c.rubber, ctrlStroke:c.muted,
+    ctrlFill:c.wash, ctrlLabel:c.sub, ctrlText:c.onColor,
+  },highlights);
   const controller = (x:number,y:number,w:number) => at(x,y,
     `<g transform="scale(${w/1120})">${art}</g>`);
   const text = (x:number, y:number, value:string, size:number, color=c.ink, weight=500, align='start') =>
     `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" text-anchor="${align}" fill="${color}">${esc(value)}</text>`;
   const box = (x:number,y:number,w:number,h:number,fill:string,r=0,stroke='none') =>
     `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" stroke="${stroke}"/>`;
+  const surface = (x:number,y:number,w:number,h:number,r=20) =>
+    `<g opacity=".38">${box(x,y+5,w,h,c.rule,r)}</g>` + box(x,y,w,h,c.glass,r,c.rule);
   const paragraph = (value:string, max:number, size:number, color=c.ink, weight=500):Block => {
     const step = size + 7;
     const lines = wrap(value.replace(/\s+/g,' '),max-3,textMetrics(size,weight));
@@ -174,21 +196,24 @@ export function buildActionMapSvg(profile: Profile, options: ActionMapCardOption
       svg += at(x,y,content);
       x += w+7;
     };
-    const label = (value:string) => {
+    const label = (value:string,color=c.sub) => {
       for (const part of wrap(value,max-2,measureLabel)) {
-        place(Math.ceil(measureLabel(part)),text(0,size+5,part,size-1,c.sub));
+        place(Math.ceil(measureLabel(part)),text(0,size+5,part,size-1,color));
       }
     };
     rows.forEach((row,i) => {
       if (i) label(t('或'));
-      if (row.triggerTag) label(row.triggerTag);
+      const color = tone(row);
+      const ink = (color === c.special && !isLight) || (color === c.motion && isLight) ? c.ink : color;
+      if (row.triggerTag) label(row.triggerTag,ink);
       row.keys.forEach((key,j) => {
         if (j) label('+');
         const face = ['south','east','north','west'].includes(row.controls[j]);
         for (const part of wrap(key,max-21,measure)) {
-          const w = face ? height : Math.max(height,Math.ceil(measure(part))+18);
-          const chip = face ? box(0,0,w,height,c.accent,height/2) : box(0,0,w,height,c.tint,7,c.edge);
-          place(w,chip + text(w/2,size+5,part,size,face ? (options.theme === 'light' ? '#fff' : '#092324') : c.key,600,'middle'));
+          const w = Math.max(height,Math.ceil(measure(part))+(face?10:18));
+          const chip = face ? box(0,0,w,height,color,height/2) :
+            `<g fill-opacity=".09" stroke-opacity=".32">${box(0,0,w,height,color,10,color)}</g>`;
+          place(w,chip + text(w/2,size+5,part,size,face ? (color===c.special?c.onSpecial:c.onColor) : ink,600,'middle'));
         }
       });
     });
@@ -201,7 +226,7 @@ export function buildActionMapSvg(profile: Profile, options: ActionMapCardOption
     const last = outputs ? Math.round(inner * .74) : inner+18;
     const nameX = byKey ? first : 0, keyX = byKey ? 0 : first;
     const nameW = (byKey ? last-first : first) - 18, keyW = (byKey ? first : last-first) - 18;
-    let svg = text(nameX,29,t('游戏动作'),16,c.sub) + text(keyX,29,label,16,c.sub);
+    let svg = text(nameX,29,t('游戏动作'),16,c.sub,650) + text(keyX,29,label,16,c.sub,650);
     if (outputs) svg += text(last,29,t('动作输出'),16,c.sub);
     let y = 45;
     for (const line of rows) {
@@ -211,35 +236,54 @@ export function buildActionMapSvg(profile: Profile, options: ActionMapCardOption
       const input = keys(line,keyW,17);
       const output = outputs ? paragraph(row.output || '',inner-last,17,c.sub) : {svg:'',height:0};
       const h = Math.max(name.height,input.height,output.height) + 22;
-      svg += box(0,y,inner,1,c.rule);
+      svg += box(0,y,inner,1,c.rule) + box(-12,y+h/2-9,4,18,tone(row),2);
       for (const [x,block] of [[nameX,name],[keyX,input],[last,output]] as const) {
         svg += at(x,y+(h-block.height)/2,block.svg);
       }
       y += h;
     }
-    return {svg,height:y};
+    return {svg:surface(-inset,0,inner+2*inset,y+5,22)+svg,height:y+5};
   };
 
-  const titleWidth = spatial ? inner : 370;
-  const title = paragraph(data.title,titleWidth,34,c.ink,750);
-  const sub = paragraph(data.subtitle,titleWidth,17,c.sub);
-  const gyro = paragraph(data.gyroSummary,titleWidth,17,c.accent,600);
-  const labelHeight = title.height + sub.height + gyro.height + 18;
-  const header = spatial ? labelHeight + 38 : Math.max(192,labelHeight + 48);
-  let svg = box(0,0,W,header,'url(#wash)');
-  if (!spatial) {
-    svg += `<g clip-path="url(#banner)"><circle cx="547" cy="${header/2}" r="129" fill="none" stroke="${c.accent}" stroke-opacity=".05" stroke-width="34"/>` +
-      `<g transform="rotate(-6 547 ${header/2})">${controller(418,header/2-81,260)}</g></g>`;
-  }
-  let y = (header-labelHeight)/2;
+  const titleWidth = spatial ? inner-452 : 362;
+  const title = paragraph(data.title,titleWidth,spatial?36:32,c.ink,750);
+  const sub = paragraph(data.subtitle,titleWidth,17,c.sub,600);
+  const gyroWidth = spatial ? 436 : titleWidth;
+  const gyro = paragraph(data.gyroSummary,gyroWidth-40,16,c.ink,600);
+  const gyroColor = data.gyroEnabled ? c.motion : c.muted;
+  const gyrow = Math.min(gyroWidth,Math.ceil(textMetrics(16,600)(data.gyroSummary))+40);
+  const labelHeight = title.height + sub.height + 4;
+  const header = spatial ? Math.max(labelHeight,gyro.height+56)+48 : Math.max(212,labelHeight+gyro.height+79);
+  const stage = (x:number,y:number,w:number) => {
+    const cx=x+w/2, cy=y+w*0.3125;
+    return `<circle cx="${cx}" cy="${cy}" r="${w*.32}" fill="${c.accent}" opacity=".05"/>
+      <circle cx="${cx}" cy="${cy}" r="${w*.385}" fill="none" stroke="${c.accent}" stroke-opacity=".14"/>
+      <ellipse cx="${cx}" cy="${y+w*.606}" rx="${w*.44}" ry="${w*.047}" fill="url(#base)"/>` + controller(x,y,w);
+  };
+  let svg = spatial ? '' : stage(420,header/2-81,260);
+  let y = (header-labelHeight-(spatial?0:gyro.height+27))/2;
   svg += at(pad,y,title.svg);
   y += title.height + 4;
   svg += at(pad,y,sub.svg);
-  y += sub.height + 14;
-  svg += at(pad,y,gyro.svg);
+  y += sub.height + 13;
+  const gx = spatial ? W-pad-gyrow : pad;
+  const gy = spatial ? (header-gyro.height-56)/2 : y;
+  svg += surface(gx,gy,gyrow,gyro.height+14,18) +
+    `<circle cx="${gx+15}" cy="${gy+7+gyro.height/2}" r="5" fill="${gyroColor}"/>` +
+    at(gx+27,gy+7,gyro.svg);
+  if (spatial) {
+    let right = W-pad;
+    const baseline = gy+gyro.height+51;
+    for (const [label,color] of [[t('组合键与特殊动作'),c.special],[t('体感'),c.motion],[t('游戏动作'),c.accent]]) {
+      svg += text(right,baseline,label,15,c.sub,600,'end');
+      right -= Math.ceil(textMetrics(15,600)(label))+13;
+      svg += `<circle cx="${right}" cy="${baseline-5}" r="5" fill="${color}"/>`;
+      right -= 22;
+    }
+  }
   y = header;
   function append(block:Block, gap=0) {
-    svg += at(pad,y+gap,block.svg);
+    svg += at(pad+inset,y+gap,block.svg);
     y += gap+block.height;
   }
   if (data.hint) {
@@ -248,8 +292,9 @@ export function buildActionMapSvg(profile: Profile, options: ActionMapCardOption
   }
 
   function spatialGroup(group: ActionMapGroup, width:number):Block {
-    let svg = text(0,16,group.title,15,c.sub,600);
-    let y = 24;
+    width -= 32;
+    let svg = text(0,19,group.title,15,c.sub,650);
+    let y = 32;
     const measure = textMetrics(16,600);
     const keyW = Math.min(175, Math.max(48, ...group.rows.map(row =>
       Math.ceil(measure(row.badge) + (row.triggerTag ? measure(row.triggerTag)+12 : 0))+24)));
@@ -258,11 +303,12 @@ export function buildActionMapSvg(profile: Profile, options: ActionMapCardOption
       const name = paragraph(row.action,width-keyW-12,19,c.ink,700);
       const out = paragraph(row.output ?? '',width-keyW-12,15,c.sub);
       const h = Math.max(badge.height,name.height+out.height);
+      if (y>32) svg += box(0,y-7,width,1,c.rule);
       svg += at(0,y+(h-badge.height)/2,badge.svg);
       svg += at(keyW+12,y+(h-name.height-out.height)/2,name.svg + at(0,name.height,out.svg));
-      y += h+10;
+      y += h+14;
     }
-    return {height:y,svg};
+    return {height:y+10,svg:surface(0,0,width+32,y+10)+at(16,7,svg)};
   }
 
   function spatialMap() {
@@ -274,9 +320,9 @@ export function buildActionMapSvg(profile: Profile, options: ActionMapCardOption
       const height = groups.reduce((sum,item) => sum+item.block.height+15,0);
       return {side,groups,height};
     });
-    const h = Math.max(artH+20,...columns.map(col => col.height));
+    const h = Math.max(artH+90,...columns.map(col => col.height));
     const artY = (h-artH)/2;
-    let body = controller(artX,artY,artW);
+    let body = stage(artX,artY,artW);
     for (const {side,groups,height} of columns) {
       const left = side === 'left';
       const x = left ? pad : W-pad-width;
@@ -292,18 +338,19 @@ export function buildActionMapSvg(profile: Profile, options: ActionMapCardOption
         // Keep the label endpoints in physical order when the two columns differ in height.
         top = Math.max(top,Math.min(ey-block.height/2,h-remaining));
         body += at(x,top,block.svg);
-        const fromY = top+Math.min(block.height/2,44);
-        const bend = left ? artX : artX+artW;
-        body += `<path d="M${start} ${fromY} L${bend} ${ey} H${ex}" fill="none" stroke="${c.accent}" stroke-width="1.8" opacity=".65"/>` +
-          `<circle cx="${ex}" cy="${ey}" r="5" fill="${c.accent}" stroke="${c.paper}" stroke-width="2"/>`;
+        const fromY = Math.max(top+28,Math.min(ey,top+block.height-28));
+        const bend = left ? artX+28 : artX+artW-28;
+        const color = group.rows.every(row => tone(row) === tone(group.rows[0])) ? tone(group.rows[0]) : c.muted;
+        body += `<path d="M${start} ${fromY} L${bend} ${ey} H${ex}" fill="none" stroke="${color}" stroke-width="1.8" opacity=".65"/>` +
+          `<circle cx="${ex}" cy="${ey}" r="5" fill="${color}" stroke="${c.paper}" stroke-width="2"/>`;
         top += block.height+15;
         remaining -= block.height+15;
       }
     }
-    svg += at(0,y+20,body);
-    y += h+29;
+    svg += at(0,y+6,body);
+    y += h+15;
     for (const group of data.groups.filter(g => g.side === 'bottom')) {
-      svg += box(0,y,W,1,c.rule);
+      y += 10;
       append(table(group.rows.map(row => [row]),true,group.title));
       y += 8;
     }
@@ -314,27 +361,31 @@ export function buildActionMapSvg(profile: Profile, options: ActionMapCardOption
   if (data.rows.length === 0) append(paragraph(t('无自定义按键映射'),inner,18,c.sub),20);
   for (const layer of data.layers) {
     y += 16;
-    svg += box(0,y,W,1,c.rule);
+    svg += box(pad,y+18,5,30,c.special,3);
     append(paragraph(layer.name,inner,24,c.ink,700),19);
-    append(paragraph(layer.hint,inner,17,c.accent,600),6);
+    if (layer.hint) append(paragraph(layer.hint,inner,17,c.sub,600),6);
     if (layer.gyroSummary) append(paragraph(layer.gyroSummary,inner,17,c.sub),5);
+    y += 14;
     const changes = layer.rows.filter(row => !row.activation);
     if (changes.length) append(table(guideRows(changes)));
     else if (!layer.gyroSummary) append(paragraph(t('按键与基础层相同'),inner,17,c.sub),12);
   }
   y += 15;
   const footer = options.showOutputs ? t('输出') + ' · ' + data.target : t('自定义键位');
-  svg += box(0,y,W,54,c.wash) + box(0,y,W,1,c.rule) + text(pad,y+33,'Motion Studio',17,c.ink,700) +
-    text(W-pad,y+33,footer,16,c.sub,500,'end');
-  const H = Math.ceil(y+54);
+  svg += at(pad,y+13,`<path d="M0 14h6l5-12 7 22 5-13h8" fill="none" stroke="${c.accent}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>`) +
+    text(pad+43,y+32,'Motion Studio',17,c.ink,700) + text(W-pad,y+32,footer,16,c.sub,550,'end');
+  const H = Math.ceil(y+56);
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="${font}" data-theme="${options.theme}">
+<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="${font}" style="font-variant-numeric:tabular-nums" data-theme="${options.theme}">
 <defs>
-  <linearGradient id="wash"><stop stop-color="${c.wash}"/><stop offset="1" stop-color="${c.tint}"/></linearGradient>
+  <radialGradient id="canvas" cy="44%" r="72%">${isLight ?
+    '<stop stop-color="#ffffff"/><stop offset=".56" stop-color="#f2f5fa"/><stop offset="1" stop-color="#e7edf5"/>' :
+    '<stop stop-color="#2563eb" stop-opacity=".11"/><stop offset="1" stop-color="#2563eb" stop-opacity="0"/>'}</radialGradient>
+  <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="12" cy="12" r="1" fill="${c.dot}"/></pattern>
+  <radialGradient id="base"><stop stop-color="${c.muted}" stop-opacity=".28"/><stop offset="1" stop-color="${c.muted}" stop-opacity="0"/></radialGradient>
   <linearGradient id="shell" x2="0" y2="1"><stop stop-color="${c.paper}"/><stop offset="1" stop-color="${c.shell}"/></linearGradient>
-  <clipPath id="banner">${box(0,0,W,header,c.wash)}</clipPath>
 </defs>
-${box(0,0,W,H,c.paper)}${svg}</svg>`;
+${box(0,0,W,H,isLight?c.paper:'#0d1015')}${box(0,0,W,H,'url(#canvas)')}${box(0,0,W,H,'url(#dots)')}${svg}</svg>`;
 }
 
 // Standalone images in the packaged WebView must use img-src data:.
