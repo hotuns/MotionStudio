@@ -1,4 +1,7 @@
 {
+  "全新简洁模式": "Redesigned Simple mode",
+  "直接点击 3D 手柄上的按键或下方键帽改键，也可以先选动作，再指定按键。": "Click a button on the 3D controller or a tile below to remap it. You can also select an action first, then assign a button.",
+  "可开关键位标注，一键恢复模型视角。主窗口换用无边框设计。": "Toggle button labels or reset the camera in one click. The main window now has a frameless design.",
   "原始角速度": "Raw angular velocity",
   "内置滤波之前": "Before built-in processing",
   "内置滤波之后": "After built-in processing",
