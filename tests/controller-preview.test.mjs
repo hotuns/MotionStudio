@@ -16,7 +16,7 @@ const compiled=await build({
     builder.onResolve({filter:/^(three|react(?:\/.*)?)$/},args=>({path:import.meta.resolve(args.path),external:true}));
   }}],
 });
-const {loadParts,updateParts}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+const {loadParts,partControlId,updateParts}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 const accent=new Color('#8bd12a');
 
 for(const model of ['xbox-one','xbox-360','dualsense','dualshock-4','switch-pro','steam-controller']) {
@@ -84,4 +84,29 @@ test('SC2 pads follow separate surfaces and the model releases paddles, grips an
   updateParts(parts,accent);
   assert.equal(right.node.visible,false);
   assert.ok(right.node.position.equals(right.restPosition));
+});
+
+test('Big Three and SC2 3D models expose clickable control IDs and selection highlights',async()=>{
+  const expectedControls={
+    'dualsense':['south','east','west','north','left_trigger','right_trigger','left_shoulder','right_shoulder','left_stick','right_stick','touchpad'],
+    'xbox-one':['south','east','west','north','left_trigger','right_trigger','left_shoulder','right_shoulder','left_stick','right_stick'],
+    'switch-pro':['south','east','west','north','left_trigger','right_trigger','left_shoulder','right_shoulder','left_stick','right_stick','misc1'],
+    'steam-controller':['south','east','west','north','left_trigger','right_trigger','left_shoulder','right_shoulder','left_stick','right_stick','touchpad','misc2','left_paddle1','left_paddle2','right_paddle1','right_paddle2','grip_l','grip_r','misc1'],
+  };
+  for(const [model,required] of Object.entries(expectedControls)) {
+    const bytes=await readFile(new URL('../src/studio/controller-models/'+model+'.glb',import.meta.url));
+    const {scene}=await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');
+    const parts=loadParts(scene);
+    const controls=new Set(parts.map(p=>partControlId(p.name,p.node.userData.pad)).filter(Boolean));
+    for(const id of required) {
+      assert.ok(controls.has(id),`${model} must expose clickable 3D control ${id}`);
+    }
+    updateParts(parts,accent,undefined,{selected:'left_trigger',motion:new Set(['right_trigger'])});
+    const lt=parts.find(p=>p.name==='left_trigger');
+    const rt=parts.find(p=>p.name==='right_trigger');
+    assert.ok(lt.materials.some(m=>m.emissiveIntensity>0.6),`${model} selected left_trigger highlight`);
+    assert.ok(rt.materials.some(m=>m.emissiveIntensity>0.25),`${model} motion right_trigger highlight`);
+    updateParts(parts,accent);
+    assert.ok(lt.materials.every(m=>m.emissiveIntensity===0));
+  }
 });

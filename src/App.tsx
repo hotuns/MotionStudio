@@ -610,11 +610,13 @@ export default function App() {
     void run(()=>startMapping(false,false));
   },[chooseLanguage,devicesOpen,native,draft?.id,device,devicePath,snapshot?.engine_ready,status?.state,busy,run]);
 
-  // One attempt per selected device per opening. A manual stop must stay stopped.
+  // Keep read-only live observation active whenever the 3D mapping stage, motion tab, or device overlay is visible.
+  // One attempt per selected device per view entry; a manual stop stays stopped.
   const previewPath=useRef('');
+  const livePreviewActive = !chooseLanguage && !wizardOpen && (devicesOpen || (page === 'games' && (gameTab === 'actions' || gameTab === 'motion')));
   useEffect(()=>{
     if(!native || busy || inFlight.current || !snapshot?.engine_ready || !status)return;
-    if(!devicesOpen){
+    if(!livePreviewActive){
       if(!previewPath.current || calibrating)return;
       const path=previewPath.current;
       previewPath.current='';
@@ -644,7 +646,7 @@ export default function App() {
       await invoke('start_mapping',{id:draft.id,devicePath,emit:false,remember:false,resumeObservation:true});
       await syncEngineSnapshot();
     });
-  },[devicesOpen,native,busy,snapshot?.engine_ready,status,calibrating,canPauseObservation,
+  },[livePreviewActive,native,busy,snapshot?.engine_ready,status,calibrating,canPauseObservation,
     captureActive,measuring,calibrationBlocked,draft?.id,devicePath,device,run]);
   useEffect(()=>{gestureSerial.current=status?.input_serial??0;},[snapshot?.restart_count]);
   useEffect(()=>{
@@ -2086,6 +2088,9 @@ export default function App() {
       language={workspace?.settings.language??getLanguage()} languageDisabled={busy||!workspace||!!capture}
       uiMode={uiMode} onUiMode={changeUiMode}
       updateVersion={studioUpdate.release?.version}
+      updating={studioUpdate.activity === 'downloading' || studioUpdate.activity === 'installing'}
+      updateDisabled={!!updateBlocked}
+      onInstallUpdate={() => { if (!updateBlocked) void run(studioUpdate.install); }}
       onLanguage={language=>void run(()=>saveLanguage(language))}
       onSave={() => { if (dirty && !locked && !captureActive) void run(saveDraft); }}
       onApply={() => { if (!locked && !captureActive && canApply) void run(applyProfile); }}

@@ -255,7 +255,7 @@ export function ActionMappings({
       {unavailable&&<p role="status" className="studio-muted" translate="no">{unavailable}</p>}
       {view === 'actions' ? (
         <section aria-label="手柄映射概览" data-pad-zone="mapping-overview">
-          {(uiMode === 'pro' || (status && status.profile_id===profileId && (status.emitting || status.state==='faulted'))) &&
+          {status && status.profile_id===profileId && (status.emitting || status.state==='faulted') &&
             <MappingStatusPanel status={status} profileId={profileId} />}
           <SimpleMappingView onResetInput={onResetInput} initialTouch={initialTouch} initialStick={initialStick}
             profile={overview.profile}

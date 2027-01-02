@@ -138,6 +138,9 @@ type Props = {
   uiMode: UiMode;
   onUiMode: (mode: UiMode) => void;
   updateVersion?: string;
+  onInstallUpdate?: () => void;
+  updating?: boolean;
+  updateDisabled?: boolean;
   setupNotice?: ReactNode;
   errorNotice?: ReactNode;
   faulted?: boolean;
@@ -189,10 +192,11 @@ export function StudioShell(props: Props) {
   function showHint(target:EventTarget){
     const button=(target as Element).closest('button');
     const label=button?.querySelector('span');
-    if(!button||button.hasAttribute('data-device-trigger')||(!layout.dock&&label?.textContent===button.ariaLabel&&label.scrollWidth<=label.clientWidth)){setHint(null);return;}
+    const utility=button?.hasAttribute('data-dock-utility');
+    if(!button||button.hasAttribute('data-device-trigger')||(!layout.dock&&!utility&&label?.textContent===button.ariaLabel&&label.scrollWidth<=label.clientWidth)){setHint(null);return;}
     const rect=button.getBoundingClientRect();
     const text=[button.ariaLabel,button.dataset.shortcut].filter(Boolean).join(' · ');
-    setHint({text,y:Math.max(36,Math.min(innerHeight-36,rect.top+rect.height/2))});
+    setHint({text,y:Math.max(24,Math.min(innerWidth-24,rect.left+rect.width/2))});
   }
   useLayoutEffect(()=>setHint(null),[layout.dock,props.page,props.language,moreOpen]);
   const pinned=props.pinned??[];
@@ -202,7 +206,24 @@ export function StudioShell(props: Props) {
   const lastSystemTab = useRef<SystemTab>('settings');
   useLayoutEffect(()=>{if(systemTab)lastSystemTab.current=systemTab},[systemTab]);
   const openSystem = () => props.onNavigate(lastSystemTab.current);
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+  const [maximized, setMaximized] = useState(false);
+  const tauriWindow = isTauri();
+
+  useEffect(() => {
+    if (!tauriWindow) return;
+    const win = getCurrentWindow();
+    let active = true;
+    const syncMax = () => {
+      void win.isMaximized().then(v => { if (active) setMaximized(v); }).catch(() => {});
+    };
+    syncMax();
+    const unlisten = win.onResized(syncMax);
+    return () => {
+      active = false;
+      void unlisten.then(fn => fn()).catch(() => {});
+    };
+  }, [tauriWindow]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const palette = useRef<HTMLDialogElement>(null);
@@ -214,7 +235,7 @@ export function StudioShell(props: Props) {
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f0f1f3' : '#101210');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f1f4f9' : '#0d1015');
     try {
       localStorage.setItem('motion-studio-theme', theme);
     } catch {
@@ -369,27 +390,24 @@ export function StudioShell(props: Props) {
               </button>)}
             </div>
           </div>
-          <div className={styles.navGroup}>
-            <button type="button" className={styles.supportButton} aria-label={t('支持开发')} aria-haspopup="dialog" onClick={props.support.show}>
-              <StudioIcon name="heart" size={18}/><span>支持开发</span>
+          <div className={styles.utilityGroup}>
+            <button type="button" data-dock-utility className={styles.supportButton} aria-label={t('支持开发')} aria-haspopup="dialog" onClick={props.support.show}>
+              <StudioIcon name="heart" size={17}/><span>支持开发</span>
             </button>
-            <button type="button" aria-label={t('全局搜索')} data-shortcut={props.studioKeys.search?shortcutLabel(props.studioKeys.search):undefined} aria-haspopup="dialog" onClick={openSearch}>
-              <StudioIcon name="search" size={18}/><span>全局搜索</span>{props.studioKeys.search&&<kbd>{shortcutLabel(props.studioKeys.search)}</kbd>}
+            <button type="button" data-dock-utility data-destination aria-current={systemTab&&!pinnedActive?'page':undefined} aria-label={t('系统设置')} onClick={openSystem}>
+              <StudioIcon name="settings" size={17}/><span>系统设置</span>
             </button>
-            <button type="button" data-destination aria-current={systemTab&&!pinnedActive?'page':undefined} aria-label={t('系统设置')} onClick={openSystem}>
-              <StudioIcon name="settings" size={18}/><span>系统设置</span>
+            <button type="button" data-dock-utility aria-label={t('更多')} aria-haspopup="dialog" aria-expanded={moreOpen} onClick={()=>setMoreOpen(true)}>
+              <StudioIcon name="more" size={17}/><span>更多</span>
             </button>
-            <button type="button" aria-label={t('更多')} aria-haspopup="dialog" aria-expanded={moreOpen} onClick={()=>setMoreOpen(true)}>
-              <StudioIcon name="more" size={18}/><span>更多</span>
-            </button>
-            <button type="button" className={styles.toggle} aria-expanded={!layout.dock} aria-label={toggleLabel} aria-keyshortcuts={canToggle?'Control+B':undefined}
+            <button type="button" data-dock-utility className={styles.toggle} aria-expanded={!layout.dock} aria-label={toggleLabel} aria-keyshortcuts={canToggle?'Control+B':undefined}
               data-shortcut={canToggle?'Ctrl+B':undefined} onClick={layout.toggle}>
-              <StudioIcon name="panel" size={18}/><span>{toggleLabel}</span>{canToggle&&<kbd>Ctrl+B</kbd>}
+              <StudioIcon name="panel" size={17}/><span>{toggleLabel}</span>{canToggle&&<kbd>Ctrl+B</kbd>}
             </button>
           </div>
         </nav>
-        {hint&&<div className={styles.hint} style={{top:hint.y}} aria-hidden="true" translate="no">{hint.text}</div>}
       </aside>
+      {hint&&<div className={styles.hint} style={{left:hint.y}} aria-hidden="true" translate="no">{hint.text}</div>}
       {moreOpen&&<dialog ref={more} aria-label={t('更多')} className={styles.more}
         onCancel={event=>{event.preventDefault();closeMore();}} onClose={()=>setMoreOpen(false)}
         onClick={event=>{if(event.target===more.current)closeMore();}}>
@@ -414,70 +432,159 @@ export function StudioShell(props: Props) {
       </dialog>}
       <div className={styles.workspace}>
         <header className={styles.toolbar} data-pad-zone="toolbar">
-          <div className={styles.profileTools}>
-            <h1 className={styles.srOnly}>{heading.label}</h1>
-            <div className={styles.profileSelect} data-profile-picker>
-              <CurrentProfilePicker
-                value={props.profileId}
-                activeId={props.outputOn ? props.activeProfileId : null}
-                detectedGame={props.detectedGame}
-                profiles={props.profiles}
-                games={props.games}
-                disabled={blocked}
-                onSelect={props.onSelectProfile}
-                onChooseCommunity={props.onChooseCommunity}
-                onCreate={props.onNewProfile}
-                onOpenLibrary={props.onOpenLibrary ?? (() => props.onNavigate('profiles'))}
-                onRenameCurrent={props.onRenameCurrent}
-                onDuplicateCurrent={props.onDuplicateCurrent}
-                onCopyCurrentCode={props.onCopyCurrentCode}
-                onExportCurrent={props.onExportCurrent}
-                onImportConfig={props.onImportConfig}
-              />
-              {props.dirty && <span className={styles.dirtyDot} title="有未保存的修改" />}
-            </div>
-            <div className={styles.layerSlot} ref={setLayerSlot}/>
-            <UiModeSwitch mode={props.uiMode} onChange={props.onUiMode} disabled={props.capturing} />
-            {props.layerControls}
-          </div>
-          <div className={styles.toolbarActions}>
-            {(props.uiMode === 'pro' || props.gamepadOn) && <button type="button" className={styles.gamepadMode}
-              aria-label={t('手柄操作界面')} title={t('手柄操作界面')} aria-pressed={props.gamepadOn} onClick={props.onGamepad}
-              disabled={outputBlocked || (!props.gamepadOn && !props.gamepadAvailable)}>
-              <StudioIcon name="controllerStatus" size={19}/>
-            </button>}
-            <button type="button" className={styles.calibrationAction + ' secondary-btn'}
-              aria-label="陀螺仪静止校准" title={calibrationHint}
-              disabled={calibration.blocked} onClick={calibration.onStart}>
-              <StudioIcon name="gyro" size={16} />
-              <span>{props.calibrating ? '正在校准…' : '静止校准'}</span>
+          {tauriWindow && (
+            <div
+              className={styles.dragStrip}
+              data-tauri-drag-region
+              onDoubleClick={() => { void getCurrentWindow().toggleMaximize().catch(() => {}); }}
+            />
+          )}
+          <div className={styles.omniPill}>
+            <button
+              type="button"
+              className={styles.brandMark}
+              aria-label="Motion Studio"
+              title="Motion Studio"
+              onClick={() => props.onNavigate('games')}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M6.5 9.5v7.5M12 5.5v13M17.5 7.5v10" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+              </svg>
             </button>
-            <div className={styles.outputControls}>
-              {props.onTogglePause && <button type="button" className={styles.gamepadMode}
-                disabled={outputBlocked || props.outputDisabled} onClick={props.onTogglePause}
-                aria-label={t(props.mappingPaused?'恢复映射':'暂停映射')}
-                title={t(props.mappingPaused?'恢复映射，等待原手柄连接':'暂停映射，虚拟手柄回中并保持连接，隐藏设置继续生效')}>
-                {props.mappingPaused ? <StudioIcon name="play" size={17}/> :
-                  <svg width="17" height="17" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                    <rect x="3" y="2" width="3.5" height="12" rx="1"/><rect x="9.5" y="2" width="3.5" height="12" rx="1"/>
-                  </svg>}
+            <span className={styles.omniDivider} aria-hidden="true" />
+            <div className={styles.profileTools}>
+              <h1 className={styles.srOnly}>{heading.label}</h1>
+              <div className={styles.profileSelect} data-profile-picker>
+                <CurrentProfilePicker
+                  value={props.profileId}
+                  activeId={props.outputOn ? props.activeProfileId : null}
+                  detectedGame={props.detectedGame}
+                  profiles={props.profiles}
+                  games={props.games}
+                  disabled={blocked}
+                  onSelect={props.onSelectProfile}
+                  onChooseCommunity={props.onChooseCommunity}
+                  onCreate={props.onNewProfile}
+                  onOpenLibrary={props.onOpenLibrary ?? (() => props.onNavigate('profiles'))}
+                  onRenameCurrent={props.onRenameCurrent}
+                  onDuplicateCurrent={props.onDuplicateCurrent}
+                  onCopyCurrentCode={props.onCopyCurrentCode}
+                  onExportCurrent={props.onExportCurrent}
+                  onImportConfig={props.onImportConfig}
+                />
+                {props.dirty && <span className={styles.dirtyDot} title="有未保存的修改" />}
+              </div>
+              <div className={styles.layerSlot} ref={setLayerSlot}/>
+              {props.layerControls}
+            </div>
+            <span className={styles.omniDivider} aria-hidden="true" />
+            <div className={styles.toolbarActions}>
+              <UiModeSwitch mode={props.uiMode} onChange={props.onUiMode} disabled={props.capturing} />
+              {(props.uiMode === 'pro' || props.gamepadOn) && <button type="button" className={styles.gamepadMode}
+                aria-label={t('手柄操作界面')} title={t('手柄操作界面')} aria-pressed={props.gamepadOn} onClick={props.onGamepad}
+                disabled={outputBlocked || (!props.gamepadOn && !props.gamepadAvailable)}>
+                <StudioIcon name="controllerStatus" size={18}/>
               </button>}
-              <button type="button" data-running={stopAction} className={styles.mappingAction + ' ' + (stopAction ? 'danger-btn' : 'primary-btn')}
-                disabled={outputBlocked || props.outputDisabled} onClick={stopAction ? props.onStopMapping : props.onStartMapping}>
-                <StudioIcon name={stopAction ? 'stop' : 'play'} size={16}/>{actionLabel}
+              <button type="button" className={styles.calibrationAction}
+                aria-label="陀螺仪静止校准" title={calibrationHint}
+                disabled={calibration.blocked} onClick={calibration.onStart}>
+                <StudioIcon name="gyro" size={15} />
+                <span>{props.calibrating ? '正在校准…' : '静止校准'}</span>
+              </button>
+              <div className={styles.outputControls} data-running={props.outputOn} data-faulted={props.faulted}>
+                {props.onTogglePause && <button type="button" className={styles.gamepadMode}
+                  disabled={outputBlocked || props.outputDisabled} onClick={props.onTogglePause}
+                  aria-label={t(props.mappingPaused?'恢复映射':'暂停映射')}
+                  title={t(props.mappingPaused?'恢复映射，等待原手柄连接':'暂停映射，虚拟手柄回中并保持连接，隐藏设置继续生效')}>
+                  {props.mappingPaused ? <StudioIcon name="play" size={16}/> :
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                      <rect x="3" y="2" width="3.5" height="12" rx="1"/><rect x="9.5" y="2" width="3.5" height="12" rx="1"/>
+                    </svg>}
+                </button>}
+                <button type="button" data-running={stopAction} className={styles.mappingAction}
+                  disabled={outputBlocked || props.outputDisabled} onClick={stopAction ? props.onStopMapping : props.onStartMapping}>
+                  <span className={styles.liveOrb} aria-hidden="true" />
+                  <span>{props.outputOn && !props.waiting && !props.preparing ? outputLabel : actionLabel}</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                className={styles.omniSearchBtn}
+                onClick={openSearch}
+                title={t('全局搜索')}
+                aria-label={t('全局搜索')}
+              >
+                <StudioIcon name="search" size={14} />
+                {props.studioKeys.search && <kbd>{shortcutLabel(props.studioKeys.search)}</kbd>}
               </button>
             </div>
           </div>
-          {props.errorNotice}
-          {props.updateVersion && !props.faulted && <aside className={styles.updateNotice} aria-label="软件更新提醒">
-            <span className={styles.updateNoticeIcon}><StudioIcon name="refresh" size={20}/></span>
-            <div className={styles.updateNoticeText} role="status" aria-live="polite">
-              <strong>{t('发现新版本 v{0}').replace('{0}', props.updateVersion)}</strong>
-              <p>看看更新了什么，可直接下载安装。</p>
+          {tauriWindow && (
+            <div className={styles.windowControls} role="group" aria-label="窗口控制">
+              <button
+                type="button"
+                className={styles.winBtn}
+                aria-label="最小化"
+                title="最小化"
+                onClick={() => { void getCurrentWindow().minimize().catch(() => {}); }}
+              >
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M2 6h8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={styles.winBtn}
+                aria-label={maximized ? '还原窗口' : '最大化'}
+                title={maximized ? '还原窗口' : '最大化'}
+                onClick={() => { void getCurrentWindow().toggleMaximize().catch(() => {}); }}
+              >
+                {maximized ? (
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                    <rect x="2.2" y="3.8" width="6" height="6" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
+                    <path d="M4.2 3.8V2.8A1 1 0 0 1 5.2 1.8h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-1" stroke="currentColor" strokeWidth="1.3" />
+                  </svg>
+                ) : (
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                    <rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.4" stroke="currentColor" strokeWidth="1.3" />
+                  </svg>
+                )}
+              </button>
+              <button
+                type="button"
+                className={`${styles.winBtn} ${styles.winClose}`}
+                aria-label="关闭窗口"
+                title="关闭窗口"
+                onClick={() => { void getCurrentWindow().close().catch(() => {}); }}
+              >
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M2.6 2.6 9.4 9.4M9.4 2.6 2.6 9.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
+              </button>
             </div>
-            <button type="button" className="primary-btn" onClick={openUpdates}>查看更新<StudioIcon name="arrow" size={16}/></button>
-          </aside>}
-          {props.setupNotice}
+          )}
+          {(props.errorNotice || (props.updateVersion && !props.faulted) || props.setupNotice) && (
+            <div className={styles.omniNotices}>
+              {props.errorNotice}
+              {props.updateVersion && !props.faulted && <aside className={styles.updateNotice} aria-label="软件更新提醒">
+                <span className={styles.updateNoticeIcon}><StudioIcon name="refresh" size={20}/></span>
+                <div className={styles.updateNoticeText} role="status" aria-live="polite">
+                  <strong>{t('发现新版本 v{0}').replace('{0}', props.updateVersion)}</strong>
+                  <p>{props.updating ? '正在下载并安装更新，请稍候…' : '点击立即更新将直接下载并安装。'}</p>
+                </div>
+                <button type="button" className="ghost-btn" onClick={openUpdates}>查看详情</button>
+                <button
+                  type="button"
+                  className="primary-btn"
+                  disabled={props.updateDisabled || props.updating}
+                  onClick={props.onInstallUpdate ?? openUpdates}
+                >
+                  {props.updating ? '正在更新…' : '立即更新'}
+                </button>
+              </aside>}
+              {props.setupNotice}
+            </div>
+          )}
         </header>
         {props.controllerNavigation}
         <div className={styles.scrollArea} ref={scrollArea} data-pad-scroll>

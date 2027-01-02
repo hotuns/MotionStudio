@@ -1,12 +1,120 @@
+:global(:root),
+:global(:root[data-theme='light']) {
+  --pad-shell-top: #ffffff;
+  --pad-shell-mid: #f3f6fb;
+  --pad-shell-bot: #dfe6f2;
+  --pad-shell-stroke: #cbd5e4;
+  --pad-core-top: #2a3140;
+  --pad-core-bot: #161b25;
+  --pad-btn-fill: rgba(255, 255, 255, 0.94);
+  --pad-btn-stroke: #bcc8da;
+  --pad-shoulder-fill: #272e3c;
+  --pad-shoulder-stroke: #3c4659;
+  --pad-shoulder-text: #eef3fa;
+  --pad-stick-base: #1b202b;
+  --pad-stick-knob: #2b3344;
+  --pad-stick-ring: #3d475c;
+}
+
+:global(:root[data-theme='dark']) {
+  --pad-shell-top: #262d3a;
+  --pad-shell-mid: #1d232e;
+  --pad-shell-bot: #141922;
+  --pad-shell-stroke: #394457;
+  --pad-core-top: #141820;
+  --pad-core-bot: #0c0f15;
+  --pad-btn-fill: #232a36;
+  --pad-btn-stroke: #435066;
+  --pad-shoulder-fill: #1b212b;
+  --pad-shoulder-stroke: #3a4559;
+  --pad-shoulder-text: #dce5f2;
+  --pad-stick-base: #12161e;
+  --pad-stick-knob: #222937;
+  --pad-stick-ring: #374357;
+}
+
 .visualizer {
   width: 100%;
-  padding: 0.8rem 0;
+  padding: 0.25rem 0;
+}
+
+.layoutPicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 6px 2px 11px;
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--panel-shadow);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+
+.layoutPicker select {
+  min-height: 24px;
+  padding: 1px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-1) 85%, transparent);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.layoutPicker select:focus-visible {
+  outline: 2px solid var(--accent);
 }
 
 .controllerSvg {
   width: 100%;
   height: auto;
   display: block;
+  overflow: visible;
+}
+
+.floorShadow {
+  fill: rgba(15, 27, 46, 0.085);
+}
+
+:global(:root[data-theme='dark']) .floorShadow {
+  fill: rgba(0, 0, 0, 0.36);
+}
+
+.shell {
+  stroke: var(--pad-shell-stroke);
+  stroke-width: 2.2;
+  vector-effect: non-scaling-stroke;
+}
+
+.darkDeck {
+  stroke: rgba(255, 255, 255, 0.08);
+  stroke-width: 1.2;
+  pointer-events: none;
+}
+
+.speakerDots {
+  fill: rgba(15, 27, 46, 0.26);
+}
+
+:global(:root[data-theme='dark']) .speakerDots {
+  fill: rgba(255, 255, 255, 0.22);
+}
+
+.shellLine,
+.detailLine {
+  fill: none;
+  stroke: color-mix(in srgb, var(--pad-shell-stroke) 68%, transparent);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
 }
 
 .interactive {
@@ -18,61 +126,37 @@
 .interactive:hover .triggerTrack,
 .interactive:hover .stickBase {
   stroke: var(--accent);
-  filter: drop-shadow(0 0 12px color-mix(in srgb, var(--accent) 28%, transparent));
+  filter: drop-shadow(0 0 12px color-mix(in srgb, var(--accent) 26%, transparent));
 }
 
-.shell {
-  fill: color-mix(in srgb, var(--bg-btn-hover) 72%, rgba(255, 255, 255, 0.08));
-  stroke: color-mix(in srgb, var(--accent) 22%, var(--border-strong));
-  stroke-width: 3;
-  vector-effect: non-scaling-stroke;
-  filter: drop-shadow(0 24px 28px rgba(0, 0, 0, 0.32));
-}
-
-.shellLine {
-  fill: none;
-  stroke: color-mix(in srgb, var(--accent) 24%, var(--border-strong));
-  stroke-width: 3;
-  vector-effect: non-scaling-stroke;
-  filter: drop-shadow(0 18px 24px rgba(0, 0, 0, 0.24));
-}
-
-.centerPanel {
-  fill: color-mix(in srgb, var(--bg-input) 72%, rgba(255, 255, 255, 0.05));
-  stroke: var(--border-strong);
-  stroke-width: 2.2;
-  vector-effect: non-scaling-stroke;
-}
-
+/* Triggers & Bumpers (sculpted dark cap finish like real DualSense) */
 .triggerTrack {
-  fill: color-mix(in srgb, var(--bg-input) 70%, rgba(255, 255, 255, 0.08));
-  stroke: var(--border-strong);
+  fill: var(--pad-shoulder-fill);
+  stroke: var(--pad-shoulder-stroke);
   stroke-width: 2;
-  transition: fill 120ms ease, stroke 120ms ease;
+  transition: fill 140ms ease, stroke 140ms ease, filter 140ms ease;
   vector-effect: non-scaling-stroke;
 }
 
 .triggerTrackBound {
-  fill: color-mix(in srgb, var(--telemetry-green) 14%, transparent);
-  stroke: color-mix(in srgb, var(--telemetry-green) 86%, white 8%);
+  stroke: color-mix(in srgb, var(--accent) 72%, var(--pad-shoulder-stroke));
 }
 
 .triggerTrackSelected {
-  fill: color-mix(in srgb, var(--accent) 20%, transparent);
-  stroke: var(--accent);
-  filter: drop-shadow(0 0 12px color-mix(in srgb, var(--accent) 34%, transparent));
+  fill: var(--motion-coral);
+  stroke: var(--motion-coral);
+  filter: drop-shadow(0 4px 14px color-mix(in srgb, var(--motion-coral) 42%, transparent));
 }
 
 .triggerFill {
-  fill: var(--live-input);
+  fill: var(--motion-coral);
 }
 
-.triggerLabel,
-.controlText {
-  font-size: 28px;
+.triggerLabel {
+  font-size: 24px;
   font-weight: 700;
-  fill: var(--text-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  fill: var(--pad-shoulder-text);
+  font-family: 'Segoe UI Variable', system-ui, sans-serif;
   text-anchor: middle;
   dominant-baseline: central;
   user-select: none;
@@ -80,156 +164,158 @@
 }
 
 .triggerLabelSelected {
-  fill: var(--accent);
+  fill: #ffffff;
 }
 
-.controlTextCompact {
-  font-size: 20px;
-  letter-spacing: 0.04em;
-}
-
+/* Face buttons, D-pad & Touchpad */
 .control {
-  fill: color-mix(in srgb, var(--bg-input) 72%, rgba(255, 255, 255, 0.08));
-  stroke: var(--border-strong);
-  stroke-width: 2.2;
-  transition: fill 120ms ease, stroke 120ms ease, filter 120ms ease;
+  fill: var(--pad-btn-fill);
+  stroke: var(--pad-btn-stroke);
+  stroke-width: 2;
+  transition: fill 140ms ease, stroke 140ms ease, filter 140ms ease;
   vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 2px 3px rgba(15, 27, 46, 0.07));
 }
 
 .controlCompact {
-  stroke-width: 1.8;
-}
-
-.paddleControl {
-  stroke-width: 1.9;
-}
-
-.paddleText {
-  font-size: 18px;
-  letter-spacing: 0.04em;
+  stroke-width: 1.7;
 }
 
 .controlBound {
-  fill: color-mix(in srgb, var(--telemetry-green) 14%, transparent);
-  stroke: color-mix(in srgb, var(--telemetry-green) 86%, white 8%);
+  fill: color-mix(in srgb, var(--accent) 9%, var(--pad-btn-fill));
+  stroke: color-mix(in srgb, var(--accent) 68%, var(--pad-btn-stroke));
 }
 
-.controlSelected {
-  fill: color-mix(in srgb, var(--accent) 20%, transparent);
-  stroke: var(--accent);
-  filter: drop-shadow(0 0 13px color-mix(in srgb, var(--accent) 36%, transparent));
-}
-
+.controlSelected,
 .controlPressed {
-  fill: color-mix(in srgb, var(--accent) 20%, transparent);
-  stroke: var(--accent);
-  filter: drop-shadow(0 0 13px color-mix(in srgb, var(--accent) 36%, transparent));
+  fill: color-mix(in srgb, var(--motion-coral) 16%, var(--pad-btn-fill));
+  stroke: var(--motion-coral);
+  filter: drop-shadow(0 0 14px color-mix(in srgb, var(--motion-coral) 34%, transparent));
+}
+
+.controlText {
+  font-size: 25px;
+  font-weight: 650;
+  fill: var(--text-mid);
+  font-family: 'Segoe UI Variable', system-ui, sans-serif;
+  text-anchor: middle;
+  dominant-baseline: central;
+  user-select: none;
+  pointer-events: none;
+}
+
+.controlTextCompact {
+  font-size: 18px;
+  letter-spacing: 0.03em;
 }
 
 .controlTextSelected,
 .controlTextPressed {
-  fill: var(--accent);
+  fill: var(--motion-coral);
+  font-weight: 750;
 }
 
+/* Sculpted Dark Analog Sticks */
 .stickBase {
-  fill: color-mix(in srgb, var(--bg-input) 72%, rgba(255, 255, 255, 0.08));
-  stroke: var(--border-strong);
-  stroke-width: 2.5;
-  transition: fill 120ms ease, stroke 120ms ease;
+  fill: var(--pad-stick-base);
+  stroke: var(--pad-stick-ring);
+  stroke-width: 2.2;
+  transition: fill 140ms ease, stroke 140ms ease, filter 140ms ease;
   vector-effect: non-scaling-stroke;
 }
 
 .stickBaseBound {
-  fill: color-mix(in srgb, var(--telemetry-green) 14%, transparent);
-  stroke: color-mix(in srgb, var(--telemetry-green) 86%, white 8%);
+  stroke: color-mix(in srgb, var(--accent) 72%, var(--pad-stick-ring));
 }
 
 .stickBaseSelected {
-  fill: color-mix(in srgb, var(--accent) 20%, transparent);
-  stroke: var(--accent);
-  filter: drop-shadow(0 0 13px color-mix(in srgb, var(--accent) 36%, transparent));
+  stroke: var(--motion-coral);
+  filter: drop-shadow(0 0 14px color-mix(in srgb, var(--motion-coral) 36%, transparent));
 }
 
 .stickRing {
-  fill: color-mix(in srgb, var(--bg-input) 58%, transparent);
-  stroke: var(--border-1);
-  stroke-width: 1.6;
+  fill: rgba(255, 255, 255, 0.03);
+  stroke: var(--pad-stick-ring);
+  stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
 }
 
 .stickRingBound {
-  stroke: color-mix(in srgb, var(--telemetry-green) 70%, transparent);
+  stroke: color-mix(in srgb, var(--accent) 60%, var(--pad-stick-ring));
 }
 
 .stickKnob {
-  fill: color-mix(in srgb, var(--text-strong) 84%, var(--bg-input));
-  stroke: var(--border-strong);
-  stroke-width: 2.2;
+  fill: var(--pad-stick-knob);
+  stroke: #4b5770;
+  stroke-width: 2;
   transition: cx 70ms linear, cy 70ms linear, fill 120ms ease, stroke 120ms ease;
   vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.35));
+}
+
+.stickKnob ~ .controlText {
+  fill: #cbd5e1;
 }
 
 .stickKnobSelected,
 .stickKnobPressed {
-  fill: color-mix(in srgb, var(--accent) 20%, transparent);
-  stroke: var(--accent);
+  fill: color-mix(in srgb, var(--motion-coral) 30%, var(--pad-stick-knob));
+  stroke: var(--motion-coral);
 }
 
 .sideMuted {
   opacity: 0.28;
 }
 
+.bindingCount rect {
+  fill: var(--accent-primary);
+  stroke: var(--bg-2);
+  stroke-width: 3;
+}
 
-/* Neutral technical linework follows the reference in either application theme. */
-.shell {
-  fill: var(--bg-panel, var(--bg-input));
-  stroke: var(--text-strong);
-  stroke-width: 1.8;
-  filter: none;
+.bindingCount[data-selected='true'] rect {
+  fill: var(--motion-coral);
 }
-.shellLine, .detailLine {
-  fill: none;
-  stroke: var(--text-muted);
-  stroke-width: 1;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
-  pointer-events: none;
-  filter: none;
-}
-.control, .triggerTrack, .stickBase, .stickRing, .stickKnob {
-  fill: var(--bg-panel, var(--bg-input));
-  stroke: var(--text-muted);
-  stroke-width: 1.1;
-}
-.controlText { fill: var(--text-strong); font-family: system-ui, sans-serif; font-size: 54px; font-weight: 500; }
-.controlTextCompact { font-size: 30px; }
-.triggerLabel { font-size: 19px; font-weight: 500; }
-.paddleText { font-size: 18px; }
-.controlBound, .triggerTrackBound, .stickBaseBound, .stickRingBound { fill:var(--bg-1-5); stroke:var(--border-strong); }
-.controlSelected, .controlPressed, .triggerTrackSelected, .stickBaseSelected, .stickKnobSelected, .stickKnobPressed {
-  fill: color-mix(in srgb, var(--accent) 20%, var(--bg-input));
-  stroke: var(--accent);
-}
-.controlTextSelected { fill: var(--accent); }
-.controlPressed, .stickKnobPressed { fill:color-mix(in srgb,var(--live-input) 28%,var(--bg-input)); stroke:var(--live-input); }
-.controlTextPressed { fill: var(--live-input); }
 
-.buttonIcon { fill: var(--bg-panel, var(--bg-input)); stroke: var(--text-strong); stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: none; }
-.buttonIconActive { stroke: var(--accent); }
-
-.bindingCount { pointer-events: none; }
-.bindingCountInteractive { cursor: pointer; pointer-events: all; }
-.bindingCount rect { fill: var(--accent-primary, var(--accent)); stroke: var(--bg-2); stroke-width: 1.4; vector-effect: non-scaling-stroke; }
 .bindingCount text {
-  fill: var(--btn-primary-text, #fff); font: 700 35px system-ui, sans-serif; font-variant-numeric: tabular-nums;
-  text-anchor: middle; dominant-baseline: central; user-select: none; pointer-events: none;
+  fill: #ffffff;
+  font-size: 22px;
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
 }
-.bindingCountInteractive:hover rect, .bindingCount[data-selected='true'] rect { stroke: var(--text-strong); }
 
-.layoutPicker { display: inline-flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; }
-.layoutPicker select { width: auto; min-height: 30px; padding: 3px 8px; border: 1px solid var(--panel-border); border-radius: var(--control-radius); background: var(--bg-2); color: var(--text-strong); font: inherit; }
-.extensions { display: flex; justify-content: safe center; max-width: 100%; gap: 4px; overflow-x: auto; }
-.extensions > * { flex: none; padding: 3px 6px; border: 1px solid var(--panel-border); border-radius: 5px; background: var(--bg-2); color: var(--text-mid); font: 600 11px/1.4 system-ui, sans-serif; }
-.extensions [data-pressed='true'] { border-color: var(--live-input); background: var(--live-input); color: var(--live-label); }
-.interactive:focus-visible { outline: 2px solid var(--accent); }
+.bindingCountInteractive {
+  cursor: pointer;
+}
+
+.extensions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.extensions > * {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--panel-border);
+  background: var(--glass-bg);
+  color: var(--text-mid);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.extensions button {
+  cursor: pointer;
+}
+
+.extensions [data-pressed='true'] {
+  border-color: var(--motion-coral);
+  color: var(--motion-coral);
+}

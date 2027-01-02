@@ -5,6 +5,14 @@ import { t } from '../i18n';
 import { padInputLabel } from './controller-catalog';
 
 export type ControllerLayout = 'xbox' | 'ps';
+export type ControllerModelId =
+  | 'dualSense'
+  | 'dualShock4'
+  | 'xboxOne'
+  | 'xbox360'
+  | 'switchPro'
+  | 'steamController';
+
 export type ControllerIdentity = Pick<OverlayDevice, 'name' | 'vendor' | 'product'> & {
   buttons?: readonly string[];
   steam_controller?:boolean;
@@ -24,7 +32,7 @@ export function editorController(device:Device|null, mode:FlydigiInput, previous
   return {...device, inputPending:true};
 }
 
-export function controllerModel(device: ControllerIdentity) {
+export function controllerModel(device: ControllerIdentity): ControllerModelId {
   if (isTriton(device)) return 'steamController';
   const { vendor, product, name } = device;
   if ((vendor === 0x054c && [0x0ce6, 0x0df2].includes(product)) || /dualsense/i.test(name)) return 'dualSense';
@@ -32,6 +40,46 @@ export function controllerModel(device: ControllerIdentity) {
   if ((vendor === 0x057e && product === 0x2009) || /switch\s+pro/i.test(name)) return 'switchPro';
   if ((vendor === 0x045e && [0x028e, 0x0719].includes(product)) || /xbox\s*360/i.test(name)) return 'xbox360';
   return 'xboxOne';
+}
+
+export const switchProLabels: Record<string, string> = {
+  south: 'B',
+  east: 'A',
+  west: 'Y',
+  north: 'X',
+  back: '−',
+  start: '+',
+  guide: 'HOME',
+  misc1: '截图',
+  left_shoulder: 'L',
+  right_shoulder: 'R',
+  left_trigger: 'ZL',
+  right_trigger: 'ZR',
+  left_stick_click: 'LS',
+  right_stick_click: 'RS',
+};
+
+export function modelControlLabel(
+  input: string,
+  model: ControllerModelId,
+  split = false,
+  device?: ControllerIdentity | null,
+): string {
+  if (model === 'steamController') {
+    const sc = steamLabel(input);
+    if (sc) return sc;
+    return controllerInputLabel(input, 'xbox', true, device);
+  }
+  if (model === 'switchPro') {
+    if (switchProLabels[input]) return t(switchProLabels[input]);
+    return controllerInputLabel(input, 'xbox', split, device)
+      .replace(/^LT\b/, 'ZL')
+      .replace(/^RT\b/, 'ZR')
+      .replace(/^LB\b/, 'L')
+      .replace(/^RB\b/, 'R');
+  }
+  const layout: ControllerLayout = model === 'dualSense' || model === 'dualShock4' ? 'ps' : 'xbox';
+  return controllerInputLabel(input, layout, split, device);
 }
 
 export function detectedLayout(device?: ControllerIdentity | null): ControllerLayout {

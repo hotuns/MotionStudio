@@ -10,6 +10,7 @@ import styles from './ControllerStatusSvg.module.css';
 type ControllerStatusSvgProps = {
   bindingCounts?: ReadonlyMap<string, number>
   controlHints?: ReadonlyMap<string, string>
+  motionControls?: ReadonlySet<string>
   showBindingCounts?: boolean
   device?: (Pick<OverlayDevice,'buttons'> & ControllerIdentity) | null
   layout?: ControllerLayout
@@ -76,12 +77,59 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 function ShellArtwork({ps}: {ps: boolean}) {
   return (
     <g aria-hidden="true">
-      <path className={styles.shell} d={controllerShell[ps ? 'ps' : 'xbox']} />
-      <path className={styles.shellLine} d={GENERIC_PATHS.leftGrip} />
-      <path className={styles.shellLine} d={GENERIC_PATHS.rightGrip} />
+      <defs>
+        <linearGradient id="ms-shell-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="var(--pad-shell-top, #ffffff)" />
+          <stop offset="62%" stopColor="var(--pad-shell-mid, #f1f5fb)" />
+          <stop offset="100%" stopColor="var(--pad-shell-bot, #dce4f0)" />
+        </linearGradient>
+        <linearGradient id="ms-grip-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="var(--pad-core-top, #272e3b)" />
+          <stop offset="100%" stopColor="var(--pad-core-bot, #151a23)" />
+        </linearGradient>
+        <linearGradient id="ms-lightbar" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.95" />
+          <stop offset="100%" stopColor="#60a5fa" stopOpacity="0.25" />
+        </linearGradient>
+        <filter id="ms-pad-shadow" x="-12%" y="-10%" width="124%" height="128%">
+          <feDropShadow dx="0" dy="22" stdDeviation="20" floodColor="#0f1b2e" floodOpacity="0.14" />
+          <feDropShadow dx="0" dy="4" stdDeviation="6" floodColor="#0f1b2e" floodOpacity="0.06" />
+        </filter>
+      </defs>
+      {/* Ambient floor shadow */}
+      <ellipse cx="562" cy="676" rx="310" ry="18" className={styles.floorShadow} />
+      {/* Sculpted outer ceramic body */}
+      <path className={styles.shell} d={controllerShell[ps ? 'ps' : 'xbox']} fill="url(#ms-shell-grad)" filter="url(#ms-pad-shadow)" />
+      {ps ? (
+        <>
+          {/* DualSense signature dark lower deck & inner grip trim */}
+          <path
+            className={styles.darkDeck}
+            fill="url(#ms-grip-dark)"
+            d="M172 648 L314 510 C338 394 374 334 428 314 H696 C750 334 786 394 810 510 L952 648 L958 654 L792 512 Q730 572 663 550 H459 Q394 568 332 512 L166 654 Z"
+          />
+          <path
+            className={styles.darkDeck}
+            fill="url(#ms-grip-dark)"
+            d="M332 512 C346 404 380 344 432 324 H692 C744 344 778 404 792 512 Q730 572 663 550 H459 Q394 568 332 512 Z"
+          />
+          {/* DualSense subtle blue touchpad edge lightbars */}
+          <path d="M424 156 L438 265" stroke="url(#ms-lightbar)" strokeWidth="5.5" strokeLinecap="round" />
+          <path d="M700 156 L686 265" stroke="url(#ms-lightbar)" strokeWidth="5.5" strokeLinecap="round" />
+          {/* Speaker micro-grille dots */}
+          <g className={styles.speakerDots}>
+            <circle cx="546" cy="292" r="2.3" /><circle cx="557" cy="292" r="2.3" /><circle cx="568" cy="292" r="2.3" /><circle cx="579" cy="292" r="2.3" />
+            <circle cx="551.5" cy="300" r="2.3" /><circle cx="562.5" cy="300" r="2.3" /><circle cx="573.5" cy="300" r="2.3" />
+          </g>
+        </>
+      ) : (
+        <>
+          <path className={styles.shellLine} d={GENERIC_PATHS.leftGrip} />
+          <path className={styles.shellLine} d={GENERIC_PATHS.rightGrip} />
+        </>
+      )}
       <g transform={ps ? "translate(-132 -158)" : undefined}>
-        <circle className={styles.detailLine} cx={424} cy={456} r={77} />
-        <rect className={styles.detailLine} x={402} y={435} width={44} height={42} rx={3} />
+        <circle className={styles.detailLine} cx={424} cy={456} r={74} />
       </g>
     </g>
   )
@@ -267,6 +315,7 @@ export function pressedControllerButtons(status?: ControllerStatusSvgProps['stat
 export default function Controller({
   bindingCounts,
   controlHints,
+  motionControls,
   showBindingCounts = true,
   showAllControls = false,
   layout,
@@ -285,7 +334,7 @@ export default function Controller({
   const steam = isTriton(device);
   const isPs = !steam && (layout ?? detectedLayout(device)) === 'ps';
   const mapping = (control: string, fallbackTitle?: string): SharedControlProps => ({
-    bound: bindingCounts?.has(control),
+    bound: bindingCounts?.has(control) || motionControls?.has(control),
     selected: control === selectedControl,
     onSelect: (showAllControls || bindingCounts?.has(control)) && onSelectControl ? () => onSelectControl(control) : undefined,
     onHover: onHoverControl ? hovered => onHoverControl(hovered ? control : null) : undefined,

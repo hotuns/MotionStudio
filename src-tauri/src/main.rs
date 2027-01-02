@@ -1219,6 +1219,18 @@ async fn export_diagnostics(state: State<'_, AppState>, path: PathBuf) -> Result
         motion_core::storage::atomic_write(&path, &serde_json::to_vec_pretty(&report).map_err(text)?).map_err(text)
     }).await
 }
+static INSTANCE_MUTEX: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+pub fn release_instance_mutex() {
+    let handle = INSTANCE_MUTEX.swap(std::ptr::null_mut(), std::sync::atomic::Ordering::SeqCst);
+    if !handle.is_null() {
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(handle);
+        }
+    }
+}
+
 fn main() {
     if let Some(code) = uninstall::dispatch() {
         std::process::exit(code);
@@ -1245,6 +1257,7 @@ fn main() {
         }
         return;
     }
+    INSTANCE_MUTEX.store(instance, std::sync::atomic::Ordering::SeqCst);
     let startup = || -> anyhow::Result<_> {
         let layout = distribution::detect()?;
         let next = layout.redirect(&std::env::current_exe()?)?;

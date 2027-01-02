@@ -273,7 +273,6 @@ export function GameProfilesPage(props: Props) {
         onToggleOnlyChanges={() => setOnlyChanges(current => !current)}
       />
     )}
-    {tab==='actions'&&props.uiMode==='pro'&&<p className={styles.profileContext}>{virtual ? '点击手柄按键即可改键，也可以一键填入标准手柄布局。' : '把手柄按键映射成游戏里的键盘或鼠标操作。'}</p>}
     {tab==='actions'&&props.uiMode==='simple'&&proFeatures.length>0&&<div className={settingStyles.shared}>
       <p className={settingStyles.notice}>{t('当前配置包含专业功能（{0}），切到专业模式可完整编辑。').replace('{0}',proFeatures.map(item=>t(item)).join('、'))}</p>
       <button type="button" className="ghost-btn" disabled={blocked||!!capture} onClick={()=>props.onUiMode('pro')}>切换专业模式</button>

@@ -14,13 +14,15 @@
       {
         "label": "main",
         "title": "Motion Studio",
-        "theme": "Dark",
-        "width": 1280,
-        "height": 840,
+        "theme": "Light",
+        "decorations": false,
+        "shadow": true,
+        "width": 1360,
+        "height": 860,
         "center": true,
         "preventOverflow": true,
-        "minWidth": 960,
-        "minHeight": 640
+        "minWidth": 1180,
+        "minHeight": 740
       }
     ],
     "security": {

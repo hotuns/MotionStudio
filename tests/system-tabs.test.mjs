@@ -387,8 +387,10 @@ test('overlay appears only as an enabled plugin pin and has its own active entry
 });
 
 test('sidebar keeps plugin management accessible without pins and groups secondary actions under More',()=>{
-  const sidebar=render('games','pro').match(/<nav\b.*?<\/nav>/s)[0];
-  assert.match(sidebar,/配置编辑.*游戏与配置.*自动切换.*全局输出.*前往插件管理.*支持开发.*全局搜索.*系统设置.*更多.*收起侧栏/s);
+  const html=render('games','pro');
+  const sidebar=html.match(/<nav\b.*?<\/nav>/s)[0];
+  assert.match(sidebar,/配置编辑.*游戏与配置.*自动切换.*全局输出.*前往插件管理.*支持开发.*系统设置.*更多.*收起侧栏/s);
+  assert.match(html.match(/<header\b.*?<\/header>/s)[0],/aria-label="全局搜索"/);
   assert.match(render('profiles','simple','en'),/aria-current="page" aria-label="Games &amp; profiles"/);
   assert.doesNotMatch(sidebar,/配置管理|图文教程|快速上手/);
   assert.doesNotMatch(sidebar,/aria-keyshortcuts="Control\+B"/);

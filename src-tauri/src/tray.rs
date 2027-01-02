@@ -7,6 +7,7 @@ use tauri::{
 
 pub struct TrayMenu {
     open: MenuItem<Wry>,
+    restart: MenuItem<Wry>,
     quit: MenuItem<Wry>,
 }
 
@@ -28,18 +29,19 @@ pub fn confirm_exit(window: &tauri::Window, language: Language) -> bool {
     }
 }
 
-fn labels(language: Language) -> (&'static str, &'static str) {
+fn labels(language: Language) -> (&'static str, &'static str, &'static str) {
     if language == Language::En {
-        ("Open Motion Studio", "Exit Motion Studio")
+        ("Open Motion Studio", "Restart Motion Studio", "Exit Motion Studio")
     } else {
-        ("打开 Motion Studio", "退出 Motion Studio")
+        ("打开 Motion Studio", "重启软件", "退出 Motion Studio")
     }
 }
 
 pub fn update_language(app: &AppHandle, language: Language) {
     if let Some(menu) = app.try_state::<TrayMenu>() {
-        let (open, quit) = labels(language);
+        let (open, restart, quit) = labels(language);
         let _ = menu.open.set_text(open);
+        let _ = menu.restart.set_text(restart);
         let _ = menu.quit.set_text(quit);
     }
 }
@@ -145,7 +147,7 @@ pub fn sync_tray(
     let end = PredefinedMenuItem::separator(&app).map_err(crate::text)?;
     let menu = Menu::with_items(
         &app,
-        &[&items.open, &sep, &action, &profiles, &end, &items.quit],
+        &[&items.open, &sep, &action, &profiles, &end, &items.restart, &items.quit],
     )
     .map_err(crate::text)?;
     icon.set_menu(Some(menu)).map_err(crate::text)
@@ -167,11 +169,12 @@ fn restore(app: &AppHandle) {
 }
 
 pub fn install(app: &AppHandle, language: Language) -> anyhow::Result<()> {
-    let (open_label, quit_label) = labels(language);
+    let (open_label, restart_label, quit_label) = labels(language);
     let open = MenuItem::with_id(app, "studio-open", open_label, true, None::<&str>)?;
+    let restart = MenuItem::with_id(app, "studio-restart", restart_label, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "studio-quit", quit_label, true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &separator, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &separator, &restart, &quit])?;
     let icon = app
         .default_window_icon()
         .ok_or_else(|| anyhow::anyhow!("Missing tray icon"))?;
@@ -182,6 +185,10 @@ pub fn install(app: &AppHandle, language: Language) -> anyhow::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "studio-open" => restore(app),
+            "studio-restart" => {
+                crate::release_instance_mutex();
+                app.restart();
+            }
             "studio-quit" => app.exit(0),
             id if matches!(id, "studio-start" | "studio-stop")
                 || id.starts_with("studio-profile:") =>
@@ -203,7 +210,7 @@ pub fn install(app: &AppHandle, language: Language) -> anyhow::Result<()> {
             }
         })
         .build(app)?;
-    app.manage(TrayMenu { open, quit });
+    app.manage(TrayMenu { open, restart, quit });
     Ok(())
 }
 
