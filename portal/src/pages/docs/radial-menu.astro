@@ -1,0 +1,97 @@
+---
+import Layout from '../../Layout.astro';
+const actions = ['急救包','标记','换弹','武器','背包','地图','手雷','互动','护甲','道具','语音','任务'];
+---
+<Layout title="轮盘菜单设置指南" desc="用一个手柄按键唤出 4、6、8 或 12 格轮盘，摇杆选方向，松开执行。在线体验轮盘，学习绑定道具、武器和快捷指令。">
+  <article class="wrap page guide">
+    <div class="head">
+      <div class="eyebrow"><a href="/docs/">使用文档</a> · Motion Studio v0.42.0 起</div>
+      <h1>轮盘菜单</h1>
+      <p>把常用道具放在一个键上。按住 View，右摇杆推向「急救包」，保持方向并松开 View，就能用一次急救包。想取消，先让摇杆回中。</p>
+    </div>
+    <section class="box sample" aria-label="轮盘交互示例">
+      <div class="wheel" role="group" aria-label="选择扇区">
+        <svg viewBox="0 0 320 320" aria-hidden="true"></svg>
+        {actions.map((name,i) => <button class="slice" hidden={i>=8} aria-pressed="false">{name}</button>)}
+        <button id="center">回中取消</button>
+      </div>
+      <div>
+        <div class="eyebrow">在线试用</div>
+        <h2>选一个方向试试</h2>
+        <p>点击轮盘上的动作，再点「松开唤出键」。网页仅模拟操作，不会发送按键或更改配置。</p>
+        <div class="sizes" role="group" aria-label="扇区数量">
+          {[4,6,8,12].map(n=><button data-size={n} aria-pressed={n===8}>{n} 格</button>)}
+        </div>
+        <p id="result" role="status">摇杆已回中</p>
+        <button id="release">松开唤出键</button>
+      </div>
+    </section>
+    <section class="prose">
+      <h2>设置第一个轮盘</h2>
+      <ol>
+        <li>在「配置编辑」选择游戏配置，切回基础层，打开「按键映射 → 轮盘菜单」。</li>
+        <li>选择唤出键和用来选方向的摇杆。建议先选一个闲置背键，用右摇杆选择，左摇杆仍能控制移动。</li>
+        <li>选好格数，点击扇区，选择输出并填写显示名称。例如游戏里按 Q 使用急救包，就把正上方绑定为 Q，命名为「急救包」。</li>
+        <li>点击「应用到配置」，保存并启动映射。建议在无边框全屏下试用，独占全屏可能遮住轮盘。</li>
+      </ol>
+      <h2>一个配置可以放几个轮盘？</h2>
+      <p>最多 8 个，每个使用不同的唤出键。例如左背键打开 4 格武器轮盘，右背键打开 8 格道具轮盘。每格可以绑定键盘、鼠标、滚轮或同时输出的组合。绑定虚拟手柄按键前，先在配置中启用虚拟手柄。</p>
+      <h2>原来的按键和摇杆还能用吗？</h2>
+      <p>轮盘独占唤出键。要恢复这个键原来的映射，请删除对应轮盘、应用并保存。轮盘打开时，所选摇杆暂停原映射，关闭后回中即可恢复。选择空白扇区不会发送动作。</p>
+    </section>
+  </article>
+</Layout>
+<script>
+  const wheel=document.querySelector<HTMLElement>('.wheel')!;
+  const svg=wheel.querySelector('svg')!;
+  const slices=Array.from(wheel.querySelectorAll<HTMLButtonElement>('.slice'));
+  const sizes=Array.from(document.querySelectorAll<HTMLButtonElement>('.sizes button'));
+  const result=document.querySelector('#result')!;
+  let selected=-1;
+  function pick(i:number) {
+    selected=i;
+    slices.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+    Array.from(svg.children).forEach((p,j)=>p.setAttribute('fill',i===j?'var(--accent)':'var(--raised)'));
+    result.textContent=i<0?'摇杆已回中':'已选中 · '+slices[i].textContent;
+  }
+  function draw(n:number) {
+    sizes.forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.size)===n)));
+    svg.replaceChildren();
+    const point=(i:number,r:number)=>[160+r*Math.sin(i*2*Math.PI/n),160-r*Math.cos(i*2*Math.PI/n)];
+    slices.forEach((b,i)=>{
+      b.hidden=i>=n;
+      if(b.hidden)return;
+      const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+      path.setAttribute('d','M'+point(i-.5,157)+'A157 157 0 0 1 '+point(i+.5,157)+'L'+point(i+.5,66)+'A66 66 0 0 0 '+point(i-.5,66)+'Z');
+      path.onclick=()=>pick(i);
+      svg.append(path);
+      const [x,y]=point(i,111);
+      b.style.left=x/3.2+'%';
+      b.style.top=y/3.2+'%';
+      b.onclick=()=>pick(i);
+    });
+    pick(-1);
+  }
+  sizes.forEach(b=>b.onclick=()=>draw(Number(b.dataset.size)));
+  document.querySelector<HTMLButtonElement>('#center')!.onclick=()=>pick(-1);
+  document.querySelector<HTMLButtonElement>('#release')!.onclick=()=>{
+    const message=selected<0?'已取消，未执行动作':'模拟执行 · '+slices[selected].textContent;
+    pick(-1);
+    result.textContent=message;
+  };
+  draw(8);
+</script>
+<style>
+  .sample{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:32px;padding:clamp(14px,3vw,36px)}
+  .wheel{width:min(100%,420px);aspect-ratio:1;position:relative;margin:auto;container-type:inline-size}
+  .wheel svg{display:block;width:100%;stroke:var(--panel);stroke-width:3;cursor:pointer}
+  .wheel button{position:absolute;transform:translate(-50%,-50%);font-size:clamp(11px,4cqw,16px);font-weight:650;white-space:nowrap;padding:0}
+  #center{left:50%;top:50%;border-radius:50%;width:38%;aspect-ratio:1;background:var(--wash);color:var(--accent)}
+  .sizes{display:flex;gap:6px;flex-wrap:wrap}
+  .sizes button,#release{border-radius:12px;padding:8px 12px;background:var(--raised)}
+  .sizes button[aria-pressed=true],#release{background:var(--accent);color:var(--ink);font-weight:650}
+  .slice[aria-pressed=true]{color:var(--ink)}
+  .sample p{color:var(--sub);margin:16px 0}
+  #result{color:var(--accent)}
+  @media(max-width:760px){.sample{grid-template-columns:1fr;gap:14px}}
+</style>

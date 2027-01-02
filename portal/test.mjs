@@ -102,9 +102,23 @@ try {
   await p.keyboard.press('Control+k');
   await p.fill('#finder input', 'SC2');
   assert.equal(await p.locator('#hits a').first().getAttribute('href'), '/docs/steam-controller-2/');
+  await p.fill('#finder input', '轮盘菜单');
+  assert.equal(await p.locator('#hits a').first().getAttribute('href'), '/docs/radial-menu/');
   await p.fill('#finder input', '游戏准心');
   assert.equal(await p.locator('#hits a').first().getAttribute('href'), '/docs/crosshair/');
   await p.keyboard.press('Escape');
+  await go('/docs/radial-menu/');
+  for (const n of [4,6,8,12]) {
+    await p.click('[data-size="'+n+'"]');
+    assert.equal(await p.locator('.slice:visible').count(),n);
+    await p.locator('.slice').first().click();
+    await p.click('#release');
+    assert.equal(await p.textContent('#result'),'模拟执行 · 急救包');
+    await p.locator('.slice').nth(n-1).click();
+    await p.click('#center');
+    await p.click('#release');
+    assert.equal(await p.textContent('#result'),'已取消，未执行动作');
+  }
   await go('/docs/crosshair/');
   await p.click('[data-shape="ring"]');
   assert.equal(await p.locator('#reticle').getAttribute('data-style'), 'ring');

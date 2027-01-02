@@ -4,6 +4,7 @@ export function GET({ site }) {
     '',
     'docs/',
     'docs/touchpad/',
+    'docs/radial-menu/',
     'docs/crosshair/',
     'docs/steam-controller-2/',
     'download/',
